@@ -30,6 +30,15 @@ export function oneriDurumu(yanit) {
   };
 }
 
+/* Paragrafta geçen ama onay beklediği için çeviriye girmeyen sözlük kayıtları.
+   null: yok, hiçbir şey söylenmez. */
+export function bekleyenNotu(bekleyen) {
+  if (!Array.isArray(bekleyen) || bekleyen.length === 0) return null;
+  const ad = bekleyen.length > 1 ? "terimler" : "terim";
+  return `Onay bekleyen ${ad} bu çeviriye girmedi: `
+    + bekleyen.map((b) => `${b.source} → ${b.target}`).join(", ");
+}
+
 export function hataMetni(durum, detay) {
   if (durum === 409) return detay || "Bölüm bu arada değişmiş; sayfayı yenileyin.";
   if (durum === 0) return "Sunucuya ulaşılamadı.";

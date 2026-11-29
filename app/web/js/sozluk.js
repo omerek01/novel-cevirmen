@@ -806,6 +806,10 @@ export function renderGlossary(terms) {
       cipler.appendChild(cip(`+${ek.yazimlar.length} YAZIM`, "gloss-cip-yazim", ek.yazimlar.join(", ")));
     }
     if (incelenecekler.has(anahtarla(source))) cipler.appendChild(cip("İNCELE", "gloss-cip-incele", "İnceleme listesinde"));
+    // Listede görünen kayıt "kural" sanılıyordu; tutulan kayıt onaylanana dek çeviriye girmez.
+    if (kok.durum === "tutuldu") {
+      cipler.appendChild(cip("TUTULDU", "inceleme-tutuldu", "Kapıya takıldı: çeviride kullanılmıyor. Onaylarsan kural olur."));
+    }
 
     row.append(src, arrow, tgt, cipler);
     row.setAttribute("aria-label", `${source} → ${tgt.textContent}. Ayrıntı için aç`);

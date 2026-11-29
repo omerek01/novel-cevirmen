@@ -3,7 +3,7 @@
 import { bildir } from "./bildirim.js";
 import { bolumuTazele } from "./terim-paneli.js";
 import {
-  MODLAR, hataMetni, kaydetGovdesi, oneriDurumu, oneriGovdesi,
+  MODLAR, bekleyenNotu, hataMetni, kaydetGovdesi, oneriDurumu, oneriGovdesi,
 } from "./paragraf-oneri-yardimci.js";
 
 async function postJson(yol, govde) {
@@ -41,12 +41,15 @@ export function oneriDugmesi(url, sira, mod, { mevcutGoster = false } = {}) {
     dugme.disabled = true;
     durum.textContent = MODLAR[mod].bekleme;
     kap.querySelector(".paragraf-oneri-panel")?.remove();
+    kap.querySelector(".paragraf-oneri-bekleyen")?.remove();
     const r = await postJson("/api/chapter/paragraf/oneri", oneriGovdesi(url, sira, mod));
     dugme.disabled = false;
     if (!r.ok) {
       durum.textContent = hataMetni(r.durum, r.veri?.detail);
       return;
     }
+    const not = bekleyenNotu(r.veri?.bekleyen);
+    if (not) kap.appendChild(bekleyenKutusu(not, r.veri.slug, r.veri.bekleyen, dugme));
     const d = oneriDurumu(r.veri);
     if (d.tur === "yok") {
       durum.textContent = d.metin;
@@ -58,6 +61,36 @@ export function oneriDugmesi(url, sira, mod, { mevcutGoster = false } = {}) {
     }));
   });
   return kap;
+}
+
+/* Onay bekleyen kayıt prompt'a girmez; okur bunu görmezse "sözlükte var, yine başka
+   çevirdi" sanır. Onay okurun kararıdır: kayıt yalnız düğmeye basılınca kural olur. */
+function bekleyenKutusu(not, slug, bekleyen, dugme) {
+  const kutu = document.createElement("div");
+  kutu.className = "paragraf-oneri-bekleyen";
+  const p = document.createElement("p");
+  p.className = "gloss-hint";
+  p.textContent = not;
+  const onay = document.createElement("button");
+  onay.type = "button";
+  onay.className = "pill";
+  onay.textContent = "Onayla ve yeniden çevir";
+  onay.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    onay.disabled = true;
+    for (const b of bekleyen) {
+      const r = await postJson(`/api/book/${encodeURIComponent(slug)}/glossary/review`,
+        { source: b.source, karar: "onayla" });
+      if (!r.ok) {
+        onay.disabled = false;
+        bildir(hataMetni(r.durum, r.veri?.detail));
+        return;
+      }
+    }
+    dugme.click(); // kutuyu kaldırır, öneriyi artık kural olan kayıtla yeniden ister
+  });
+  kutu.append(p, onay);
+  return kutu;
 }
 
 function metinBlogu(etiket, metin, sinif) {

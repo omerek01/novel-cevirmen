@@ -1533,6 +1533,12 @@ def paragraf_onerisi(req: ParagrafOneriRequest) -> dict:
     slug = library.resolve_slug(bolum["book_slug"])
     sozluk = glossary.ceviri_sozlugu(slug)
     kosullar = glossary.ceviri_kosullari(slug)
+    # Kapıda TUTULAN kayıt prompt'a girmez; okur "sözlükte var, yine başka çevirdi" demesin
+    # diye paragrafta geçenler söylenir (canlı vaka 1978: Pièce de Résistance → "Başyapıt").
+    tum = glossary.get_glossary(slug)
+    tutulan = {k: tum[k] for k in glossary.tutulan_kaynaklar(slug) if k in tum}
+    bekleyen = [{"source": s, "target": tutulan[s]}
+                for s in translate_mod.metinde_gecen_terimler(tutulan, en[req.sira])]
     try:
         with api_durum.islem("paragraf_" + req.mod, req.url):
             if req.mod == "onar":
@@ -1554,7 +1560,7 @@ def paragraf_onerisi(req: ParagrafOneriRequest) -> dict:
     except TranslateError as exc:
         raise _pipeline_http_error(exc)
     return {"sira": req.sira, "mevcut": tr[req.sira], "aday": aday or None,
-            "model": model, "kalan": kalan, "mod": req.mod}
+            "model": model, "kalan": kalan, "mod": req.mod, "slug": slug, "bekleyen": bekleyen}
 
 
 @app.post("/api/chapter/paragraf/kaydet")

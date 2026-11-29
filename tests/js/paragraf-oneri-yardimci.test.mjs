@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  damgaOzeti, damgaSatiri, hataMetni, kaydetGovdesi, oneriDurumu, oneriGovdesi,
+  bekleyenNotu, damgaOzeti, damgaSatiri, hataMetni, kaydetGovdesi, oneriDurumu, oneriGovdesi,
 } from "../../app/web/js/paragraf-oneri-yardimci.js";
 
 test("bilinmeyen mod yeniden çeviriye düşer", () => {
@@ -38,4 +38,13 @@ test("damga: bilinmeyen ve boş fark sessiz, değişen kayıt satırı", () => {
   assert.equal(damgaSatiri({ source: "Hollow", eski: "Kovan", yeni: "Oyuk" }),
     "Hollow: “Kovan” → “Oyuk”");
   assert.match(damgaSatiri({ source: "X", eski: "Y", yeni: null }), /artık yok/);
+});
+
+test("onay bekleyen terim: yoksa sessiz, varsa çeviriye girmediği söylenir", () => {
+  assert.equal(bekleyenNotu(undefined), null);
+  assert.equal(bekleyenNotu([]), null);
+  assert.equal(bekleyenNotu([{ source: "Pièce de Résistance", target: "Mukavemet Parçası" }]),
+    "Onay bekleyen terim bu çeviriye girmedi: Pièce de Résistance → Mukavemet Parçası");
+  assert.match(bekleyenNotu([{ source: "A", target: "B" }, { source: "C", target: "D" }]),
+    /terimler bu çeviriye girmedi: A → B, C → D$/);
 });

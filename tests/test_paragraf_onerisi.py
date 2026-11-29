@@ -135,6 +135,44 @@ def test_paragraf_anahtari_bolum_cevirisini_etkilemez(monkeypatch):
     assert tur.turlar == []
 
 
+def _tut(kaynak, karsilik):
+    """Kaydı kapıda TUTULMUŞ (onay bekleyen, prompt dışı) hâle getir."""
+    import sqlite3
+
+    from core import db, glossary
+
+    glossary.set_term("paragraf-kitap", kaynak, karsilik)
+    with sqlite3.connect(db.db_path()) as c:
+        c.execute("UPDATE glossary SET durum='tutuldu' WHERE book_slug=? AND source=?",
+                  ("paragraf-kitap", kaynak))
+
+
+@pytest.mark.parametrize("mod", ["yeniden", "onar"])
+def test_oneri_cevirmeye_girmeyen_bekleyen_terimi_bildirir(monkeypatch, mod):
+    # Canlı vaka (1978): "Pièce de Résistance -> Mukavemet Parçası" onay beklerken prompt'a
+    # girmiyordu; paragraf her yeniden çeviride "Başyapıt" oldu, okur sebebini göremedi.
+    _bolum(kaynak="One.\n\nSunny called it the [Pièce de Résistance].\n\nThree.")
+    _tut("Pièce de Résistance", "Mukavemet Parçası")
+    _tut("Silver Tower", "Gümüş Kule")  # paragrafta geçmiyor: listeye girmez
+    gorulen = {}
+
+    def sahte(*a, **kw):
+        gorulen["sozluk"] = kw.get("glossary", a[3] if len(a) > 3 else None)
+        return {"translation": "Sunny ona [Başyapıt] dedi.", "aday": "x", "model": "m", "kalan": []}
+    monkeypatch.setattr(translate, "translate_chapter", sahte)
+    monkeypatch.setattr(translate, "paragraf_onar", sahte)
+    r = _client().post("/api/chapter/paragraf/oneri", json={"url": URL, "sira": 1, "mod": mod})
+    assert r.json()["bekleyen"] == [{"source": "Pièce de Résistance", "target": "Mukavemet Parçası"}]
+    assert r.json()["slug"] == "paragraf-kitap"
+    assert "Pièce de Résistance" not in gorulen["sozluk"]  # karar okurun: hâlâ prompt dışı
+
+
+def test_bekleyen_terim_yoksa_liste_bos(monkeypatch):
+    _bolum()
+    monkeypatch.setattr(translate, "translate_chapter", lambda *a, **k: {"translation": "X"})
+    assert _client().post("/api/chapter/paragraf/oneri", json={"url": URL, "sira": 1}).json()["bekleyen"] == []
+
+
 def test_bolunen_paragraf_tek_paragrafa_indirilir(monkeypatch):
     _bolum()
     monkeypatch.setattr(translate, "translate_chapter",

@@ -63,6 +63,41 @@ def test_kunyeden_onarim_onerisi_kabul_edilince_paragraf_degisir(sayfa):
     assert sayfa.evaluate("document.documentElement.scrollWidth") <= 390
 
 
+def test_onay_bekleyen_terim_soylenir_ve_onaylaninca_yeniden_istenir(sayfa):
+    # Tutulan kayıt prompt'a girmez (canlı vaka 1978: Pièce de Résistance → "Başyapıt");
+    # öneri bunu söyler, düğme kaydı GERÇEK uçla onaylar ve öneriyi yeniden ister.
+    url, tr = _hazirla(sayfa)
+    with sqlite3.connect(db.db_path()) as c:
+        slug = c.execute("SELECT book_slug FROM chapters WHERE url=?", (url,)).fetchone()[0]
+        c.execute("UPDATE glossary SET durum='tutuldu', inceleme='bekliyor' WHERE book_slug=? AND source=?",
+                  (slug, "Silver Tower"))
+    istekler = []
+
+    def cevap(route):
+        govde = json.loads(route.request.post_data)
+        istekler.append(govde)
+        bekleyen = [] if len(istekler) > 1 else [{"source": "Silver Tower", "target": "Gümüş Kule"}]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({
+            "sira": govde["sira"], "mevcut": tr[govde["sira"]], "aday": f"Öneri {len(istekler)}.",
+            "model": "deneme", "kalan": [], "mod": govde["mod"], "slug": slug, "bekleyen": bekleyen}))
+    sayfa.route("**/api/chapter/paragraf/oneri", cevap)
+    _bolumu_ac(sayfa)
+    sayfa.locator("#readerBody p[data-idx='1']").dblclick()
+    kaynak = sayfa.locator("#readerBody .paragraf-oneri-kaynak").first
+    kaynak.get_by_role("button", name="Bu paragrafı yeniden çevir").click()
+    kutu = kaynak.locator(".paragraf-oneri-bekleyen")
+    expect(kutu).to_contain_text("Onay bekleyen terim bu çeviriye girmedi: Silver Tower → Gümüş Kule")
+    dugme = kutu.get_by_role("button", name="Onayla ve yeniden çevir")
+    assert dugme.bounding_box()["height"] >= 44
+    dugme.click()
+    expect(kaynak.locator(".paragraf-oneri-panel .aday p")).to_have_text("Öneri 2.")
+    expect(kutu).to_have_count(0)
+    with sqlite3.connect(db.db_path()) as c:
+        assert c.execute("SELECT durum, inceleme FROM glossary WHERE book_slug=? AND source=?",
+                         (slug, "Silver Tower")).fetchone() == (None, "onaylandi")
+    assert sayfa.evaluate("document.documentElement.scrollWidth") <= 390
+
+
 def test_kaynak_satirindan_yeniden_ceviri_atlaninca_metin_degismez(sayfa):
     url, tr = _hazirla(sayfa)
     _oneri_taklidi(sayfa, tr, "Bambaşka bir çeviri.")
