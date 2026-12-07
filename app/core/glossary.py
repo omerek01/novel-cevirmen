@@ -11,11 +11,14 @@ import logging
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import uuid
 from collections import defaultdict
 from itertools import combinations
+from pathlib import Path
 
 from . import db
 
@@ -2466,49 +2469,96 @@ def _onbellekli(
     return {k: v for k, v in saklanan[2].items() if k in kaynaklar}, taze
 
 
-def _agir_nedenler(
-    book_slug: str, satir_listesi: list[dict], kaynaklar: set[str], bayat_kabul: bool = False
-) -> tuple[dict, dict, bool]:
-    """(ihlaller, grafik nedenleri, ikisi de taze mi)."""
+def _agir_hesapla(book_slug: str, parcalar: list[str], kaynaklar: set[str]) -> dict[str, dict]:
+    """İnceleme listesinin ağır parçaları: {parça: sonuç} (`ihlal` · `karsilik` · `grafik`)."""
     from . import sozluk_kapi, varlik_grafigi
 
-    def grafik_hesapla():
+    def bir(parca: str) -> dict:
+        if parca == "ihlal":
+            return sozluk_kapi.ihlal_supheleri(book_slug, kaynaklar)
+        if parca == "karsilik":
+            return sozluk_kapi.karsilik_supheleri(book_slug, kaynaklar)
         try:
             # Grafik yoksa boş döner; grafik hatası inceleme listesini düşürmemeli.
             return varlik_grafigi.kalite_nedenleri(book_slug)
         except sqlite3.Error:
             return {}
 
+    return {p: bir(p) for p in parcalar}
+
+
+_AYRI_SUREC_KILIDI = threading.Lock()
+
+
+def _ayri_surecte(book_slug: str, parcalar: list[str], kaynaklar: set[str]) -> dict[str, dict]:
+    """`_agir_hesapla`yı AYRI, düşük öncelikli bir Python sürecinde koşturur.
+
+    Ölçüldü (sunucu, 2026-12-07): hesap sunucu sürecinin iş parçacığındayken dakikalarca GIL'i
+    tutuyor, öteki istekler her SQLite adımında GIL'i geri almak için bekliyordu: uyarı ucu
+    64 sn, önbellekteki bölüm 3 dk'da dönmedi (uygulama "kasıyor"). Ayrı süreçte sunucu
+    yalnız sonucu bekler. Aynı anda tek süreç: e2-micro'nun belleği iki kopyayı kaldırmaz."""
+    with _AYRI_SUREC_KILIDI:
+        r = subprocess.run(
+            [sys.executable, "-c", "from core.glossary import _cocuk_hesap; _cocuk_hesap()",
+             book_slug, *parcalar],
+            input=json.dumps(sorted(kaynaklar)), capture_output=True, text=True, errors="replace",
+            cwd=Path(__file__).resolve().parent.parent, timeout=1800,
+        )
+    if r.returncode:
+        raise RuntimeError(f"ayrı süreçte {parcalar} hesaplanamadı: {r.stderr[-800:]}")
+    return json.loads(r.stdout)
+
+
+def _cocuk_hesap() -> None:
+    """`_ayri_surecte`nin çocuk süreç tarafı: argv = kitap, parçalar · stdin = kaynaklar (JSON)."""
+    if hasattr(os, "nice"):
+        os.nice(19)
+    kitap, *parcalar = sys.argv[1:]
+    json.dump(_agir_hesapla(kitap, parcalar, set(json.load(sys.stdin))), sys.stdout, default=sorted)
+
+
+def _agir_nedenler(
+    book_slug: str, satir_listesi: list[dict], kaynaklar: set[str], bayat_kabul: bool = False
+) -> tuple[dict, dict, bool]:
+    """(ihlaller, grafik nedenleri, ikisi de taze mi). Hesap ayrı süreçte (`_ayri_surecte`)."""
     ozet = _sozluk_ozeti(satir_listesi)
+    imzalar = {
+        "ihlal": _imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(created_at), "
+                               "SUM(LENGTH(COALESCE(glossary_leaks, ''))) FROM chapters WHERE book_slug = ?"),
+        # Karşılık sapması şüphesi (Faz A2/A10) AYRI parça: kendi künye sütununa bakar, imzası
+        # da o sütundan; bir kayıt hem ihlal hem sapma şüphesi taşıyabilir (iki ayrı neden).
+        "karsilik": _imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(created_at), "
+                                  "SUM(LENGTH(COALESCE(karsilik_sapmasi, ''))) FROM chapters WHERE book_slug = ?"),
+        # Karakter defteri de grafik nedeni üretir: işlenen bölüm değişince liste bayat kalmasın.
+        # İki imza AYRI sorgu: defter tablosu yoksa grafik imzası yine çalışmalı.
+        "grafik": (_imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(updated_at), MAX(created_at) "
+                                 "FROM varlik_bag WHERE book_slug = ?"),
+                   _imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(updated_at) FROM defter_isleme WHERE book_slug = ?"),
+                   # Ad tutarlılığı açık kategori politikasına bağlıdır; ekleme/silme/değiştirme
+                   # sözlük sürümünü artırmaz, bu yüzden politika ayrıca imzaya girer.
+                   tuple(sorted(politikalar(book_slug).items()))),
+    }
+    hesaplanan: dict[str, dict] = {}
+
+    def hesapla(parca: str):
+        def calis() -> dict:
+            # Eskiyen bütün parçalar TEK çocuk süreçte: her açılış (içe aktarmalar) saniyeler sürer.
+            if parca not in hesaplanan:
+                eski = {p for p, imza in imzalar.items()
+                        if not _taze_mi(_AGIR_ONBELLEK.get((book_slug, p)), ozet, imza)}
+                hesaplanan.update(_ayri_surecte(book_slug, sorted(eski | {parca}), kaynaklar))
+            return hesaplanan[parca]
+        return calis
+
     ihlaller, ihlal_taze = _onbellekli(
-        book_slug, "ihlal", ozet,
-        _imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(created_at), "
-                      "SUM(LENGTH(COALESCE(glossary_leaks, ''))) FROM chapters WHERE book_slug = ?"),
-        kaynaklar, lambda: sozluk_kapi.ihlal_supheleri(book_slug, kaynaklar), bayat_kabul,
-    )
-    # Karşılık sapması şüphesi (Faz A2/A10) AYRI parça: kendi künye sütununa bakar, imzası
-    # da o sütundan; bir kayıt hem ihlal hem sapma şüphesi taşıyabilir (iki ayrı neden).
+        book_slug, "ihlal", ozet, imzalar["ihlal"], kaynaklar, hesapla("ihlal"), bayat_kabul)
     karsilik, karsilik_taze = _onbellekli(
-        book_slug, "karsilik", ozet,
-        _imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(created_at), "
-                      "SUM(LENGTH(COALESCE(karsilik_sapmasi, ''))) FROM chapters WHERE book_slug = ?"),
-        kaynaklar, lambda: sozluk_kapi.karsilik_supheleri(book_slug, kaynaklar), bayat_kabul,
-    )
+        book_slug, "karsilik", ozet, imzalar["karsilik"], kaynaklar, hesapla("karsilik"), bayat_kabul)
     for kaynak, n in karsilik.items():
         ihlaller = {**ihlaller, f"{kaynak}\x00karsilik": {**n, "kaynak": kaynak}}
     ihlal_taze = ihlal_taze and karsilik_taze
     grafik, grafik_taze = _onbellekli(
-        book_slug, "grafik", ozet,
-        # Karakter defteri de grafik nedeni üretir: işlenen bölüm değişince liste bayat kalmasın.
-        # İki imza AYRI sorgu: defter tablosu yoksa grafik imzası yine çalışmalı.
-        (_imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(updated_at), MAX(created_at) "
-                       "FROM varlik_bag WHERE book_slug = ?"),
-         _imza_sorgusu(book_slug, "SELECT COUNT(*), MAX(updated_at) FROM defter_isleme WHERE book_slug = ?"),
-         # Ad tutarlılığı açık kategori politikasına bağlıdır; ekleme/silme/değiştirme
-         # sözlük sürümünü artırmaz, bu yüzden politika ayrıca imzaya girer.
-         tuple(sorted(politikalar(book_slug).items()))),
-        kaynaklar, grafik_hesapla, bayat_kabul,
-    )
+        book_slug, "grafik", ozet, imzalar["grafik"], kaynaklar, hesapla("grafik"), bayat_kabul)
     return ihlaller, grafik, ihlal_taze and grafik_taze
 
 

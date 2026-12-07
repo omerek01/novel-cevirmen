@@ -46,6 +46,14 @@ def temp_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _agir_hesap_ayni_surecte(monkeypatch):
+    """Üründe inceleme listesinin ağır hesabı ayrı süreçte koşar (`glossary._ayri_surecte`); testlerde
+    aynı süreçte, sahte hesaplar (monkeypatch) görünsün diye. Ayrı süreç yolu kendi testinde sınanır."""
+    from core import glossary
+    monkeypatch.setattr(glossary, "_ayri_surecte", glossary._agir_hesapla)
+
+
+@pytest.fixture(autouse=True)
 def _sozluk_bekleme(request, monkeypatch):
     """ÜRÜNDE bekleme her zaman açıktır (`glossary.bekleme_acik` -> True: onaysız aday kural olmaz).
 

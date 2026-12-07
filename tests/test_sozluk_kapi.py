@@ -317,6 +317,10 @@ def test_ihlal_suphesi_bugunku_olcutle_yeniden_olcer():
 
 
 
+# Toplama anında alınır: conftest her testte bunu aynı süreçteki hesaba çevirir.
+GERCEK_AYRI_SUREC = glossary._ayri_surecte
+
+
 # ---------- karşılık sapması şüphesi (Faz A2/A10) ----------
 def _sapmali_bolum(no, ceviri, model="gemini-3.6-flash", kunye=True):
     cache.save_chapter(f"https://x/{no}", {
@@ -324,6 +328,16 @@ def _sapmali_bolum(no, ceviri, model="gemini-3.6-flash", kunye=True):
         "translation": ceviri, "source": "They climbed the Iron Ridge at dawn.", "model": model,
         "karsilik_sapmasi": {"Iron Ridge": "Demir Sırt"} if kunye else {},
     })
+
+
+def test_agir_hesap_ayri_surecte_ayni_sonucu_verir():
+    # Üründe inceleme listesinin ağır hesabı ayrı süreçte koşar (sunucunun GIL'ini tutmasın).
+    glossary.set_term(KITAP, "Iron Ridge", "Demir Sırt")
+    _sapmali_bolum(1, "Şafakta Demir Tepe'ye tırmandılar.")
+    _sapmali_bolum(2, "Şafakta Demir Tepe'ye tırmandılar.")
+    beklenen = sozluk_kapi.karsilik_supheleri(KITAP, {"Iron Ridge"})
+    assert beklenen
+    assert GERCEK_AYRI_SUREC(KITAP, ["karsilik"], {"Iron Ridge"}) == {"karsilik": json.loads(json.dumps(beklenen))}
 
 
 def test_karsilik_suphesi_israrli_farkli_karsiligi_raporlar():
