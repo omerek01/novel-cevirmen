@@ -489,7 +489,9 @@ function dogrulamaSatiri(slug) {
   otoEtiket.className = "profil-secim inceleme-otomatik";
   const oto = document.createElement("input");
   oto.type = "checkbox";
-  oto.checked = true;
+  // Sunucudaki değer gelene kadar belirsiz ve kilitli: "işaretli" varsayılanı, sunucu yavaşken
+  // durum isteği düşünce kapalı ayarı açık gösteriyordu (canlı vaka 2026-12-07).
+  oto.indeterminate = oto.disabled = true;
   otoEtiket.append(oto, document.createTextNode("Yeni terimleri kendiliğinden doğrula"));
   oto.addEventListener("change", async () => {
     const istenen = oto.checked;
@@ -527,7 +529,10 @@ function izle(slug, satir, durumMetni, baslat, durdur, oto, elle = false) {
       v = null;
     }
     if (v) {
-      if (typeof v.otomatik === "boolean") oto.checked = v.otomatik;
+      if (typeof v.otomatik === "boolean") {
+        oto.checked = v.otomatik;
+        oto.indeterminate = oto.disabled = false;
+      }
       // Sıradaki otomatik iş henüz başlamadı: düğme onu hemen (elle) başlatır.
       baslat.disabled = v.calisiyor && !v.bekliyor;
       durdur.hidden = !v.calisiyor;
