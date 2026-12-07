@@ -144,3 +144,100 @@ def test_uclar_yasak_tanim_politika():
     assert c.put(f"/api/book/{KITAP}/glossary/politika", json={"politikalar": {"kisi": "x"}}).status_code == 400
     veri = c.get(f"/api/book/{KITAP}/glossary").json()
     assert veri["yasaklar"] == {"daemon": ["Şeytan"]} and veri["politikalar"] == {"kisi": "ingilizce"}
+
+
+# ---------- otomatik doğrulama ayarı, ayrı model, inceleme modu (2026-12-07) ----------
+@pytest.fixture
+def arka_plan(monkeypatch):
+    """Arka plan işini gerçek modelsiz koşturur; `kitabi_dogrula` çağrılarının kapsamını toplar."""
+    import time
+
+    monkeypatch.setenv("SOZLUK_DOGRULAMA", "1")
+    monkeypatch.setattr(translate, "ceviri_anahtari_var_mi", lambda *_: True)
+    monkeypatch.setattr(sozluk_dogrulama, "ARKA_PLAN_BEKLEME_SN", 0.0)
+    monkeypatch.setattr(sozluk_dogrulama, "_YOKLAMA_SN", 0.01)
+    cagrilar = []
+    monkeypatch.setattr(sozluk_dogrulama, "kitabi_dogrula",
+                        lambda slug, kapsam, **k: cagrilar.append(kapsam) or [])
+
+    def bitir():
+        for _ in range(300):
+            if KITAP not in sozluk_dogrulama._CALISAN:
+                return
+            time.sleep(0.01)
+        raise AssertionError("arka plan işi bitmedi")
+
+    yield cagrilar, bitir
+    sozluk_dogrulama.inceleme_bildir(KITAP, False)
+    sozluk_dogrulama.durdur(KITAP)
+    bitir()
+
+
+def test_otomatik_kapaliyken_kendiliginden_baslamaz_elle_baslar(arka_plan):
+    cagrilar, bitir = arka_plan
+    sozluk_dogrulama.otomatigi_ayarla(False)
+    glossary.merge_terms(KITAP, {"Abyss": "Uçurum"}, "auto", 4)
+    assert sozluk_dogrulama.arka_planda_dogrula(KITAP) is False
+    assert sozluk_dogrulama.bekleyenleri_dogrula(KITAP) == [] and cagrilar == []
+    assert sozluk_dogrulama.arka_planda_dogrula(KITAP, "bekleyen", bekle=0) is True
+    bitir()
+    assert cagrilar == ["bekleyen"]
+    sozluk_dogrulama.otomatigi_ayarla(True)
+    assert sozluk_dogrulama.durum(KITAP)["otomatik"] is True
+
+
+def test_inceleme_acikken_otomatik_is_bekler_kapaninca_surer(arka_plan):
+    import time
+
+    cagrilar, bitir = arka_plan
+    sozluk_dogrulama.inceleme_bildir(KITAP, True)
+    assert sozluk_dogrulama.arka_planda_dogrula(KITAP) is True
+    time.sleep(0.15)
+    d = sozluk_dogrulama.durum(KITAP)
+    assert cagrilar == [] and d["bekliyor"] and d["inceleme"]
+    # Bölüm öncesi senkron yol da liste açıkken model çağırmaz (çeviri bekletilmez).
+    glossary.merge_terms(KITAP, {"Abyss": "Uçurum"}, "auto", 4)
+    assert sozluk_dogrulama.bekleyenleri_dogrula(KITAP) == [] and cagrilar == []
+    sozluk_dogrulama.inceleme_bildir(KITAP, False)
+    bitir()
+    assert cagrilar == ["yeni"]
+
+
+def test_elle_istek_bekleyen_otomatik_isi_istenen_kapsamla_hemen_baslatir(arka_plan):
+    cagrilar, bitir = arka_plan
+    sozluk_dogrulama.inceleme_bildir(KITAP, True)
+    assert sozluk_dogrulama.arka_planda_dogrula(KITAP) is True
+    assert sozluk_dogrulama.arka_planda_dogrula(KITAP) is False  # ikinci otomatik tetik yok sayılır
+    assert sozluk_dogrulama.arka_planda_dogrula(KITAP, "bekleyen", bekle=0) is True
+    bitir()
+    assert cagrilar == ["bekleyen"]
+
+
+def test_inceleme_modu_yoklama_gelmezse_kendiliginden_biter(monkeypatch):
+    sozluk_dogrulama.inceleme_bildir(KITAP, True)
+    assert sozluk_dogrulama.inceleniyor(KITAP)
+    monkeypatch.setattr(sozluk_dogrulama, "INCELEME_SURESI_SN", 0.0)
+    assert not sozluk_dogrulama.inceleniyor(KITAP)
+    sozluk_dogrulama.inceleme_bildir(KITAP, False)
+
+
+def test_dogrulama_modeli_ayari_secili_zinciri_ezer():
+    from core import settings
+
+    assert sozluk_dogrulama.cevirinin_zinciri() == translate.secili_zincir()
+    settings.set(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "vertex/gemini-3.8-flash")
+    assert sozluk_dogrulama.cevirinin_zinciri() == translate.zincir_kur("vertex/gemini-3.8-flash")
+    settings.set(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "uydurma-model")
+    assert sozluk_dogrulama.cevirinin_zinciri() == translate.secili_zincir()
+
+
+def test_uc_otomatik_ayar_ve_inceleme_modu():
+    from fastapi.testclient import TestClient
+
+    import server
+
+    c = TestClient(server.app)
+    assert c.post("/api/settings/sozluk-dogrulama", json={"acik": False}).json() == {"otomatik": False}
+    assert c.get(f"/api/book/{KITAP}/glossary/verify").json()["otomatik"] is False
+    assert c.post(f"/api/book/{KITAP}/glossary/inceleme", json={"acik": True}).json()["inceleme"] is True
+    assert c.post(f"/api/book/{KITAP}/glossary/inceleme", json={"acik": False}).json()["inceleme"] is False

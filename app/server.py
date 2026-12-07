@@ -1184,6 +1184,30 @@ def glossary_verification_status(slug: str) -> dict:
     return sozluk_dogrulama.durum(library.resolve_slug(slug))
 
 
+class IncelemeModu(BaseModel):
+    acik: bool
+
+
+@app.post("/api/book/{slug}/glossary/inceleme")
+def glossary_inceleme_modu(slug: str, req: IncelemeModu) -> dict:
+    """İnceleme listesi açık/kapalı yoklaması: açıkken otomatik doğrulama başlamaz, bekler."""
+    canonical = library.resolve_slug(slug)
+    sozluk_dogrulama.inceleme_bildir(canonical, req.acik)
+    return sozluk_dogrulama.durum(canonical)
+
+
+class OtomatikDogrulama(BaseModel):
+    acik: bool
+
+
+@app.post("/api/settings/sozluk-dogrulama")
+def set_otomatik_dogrulama(req: OtomatikDogrulama) -> dict:
+    """Çeviri akışının kendiliğinden başlattığı sözlük doğrulamasını aç/kapa (yeniden başlatma
+    gerekmez). Kapalıyken yeni otomatik terimler doğrulanmadan bekler; elle doğrulama çalışır."""
+    sozluk_dogrulama.otomatigi_ayarla(req.acik)
+    return {"otomatik": sozluk_dogrulama.otomatik_acik()}
+
+
 @app.delete("/api/book/{slug}/glossary/verify")
 def stop_glossary_verification(slug: str) -> dict:
     """Süren doğrulamayı durdur (o ana kadar alınan sonuçlar kalır)."""

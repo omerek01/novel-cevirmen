@@ -155,6 +155,73 @@ const GUNCELLEME_UST_SINIR = 10;
 let guncellemeZamanlayici = null;
 let guncellemeDenemesi = 0;
 
+// İNCELEME MODU (2026-12-07, kullanıcı isteği): liste açıkken arka planda gelen değişiklik
+// listeyi kendiliğinden yeniden ÇİZMEZ ("Liste değişti — Yenile" çıkar) ve sunucu otomatik
+// sözlük doğrulamasını bekletir. Sunucu modu son yoklamadan 75 sn sonra kendisi bitirir;
+// açıkken 30 sn'de bir yoklanır, kapanınca bir kez "kapandı" denir. Kullanıcının kendi
+// kararları (Doğru/Reddet/Düzenle, elle doğrulama) listeyi her zamanki gibi tazeler.
+const INCELEME_YOKLAMA = 30000;
+let incelemeBildirilen = null; // sunucuya "açık" bildirilen kitap
+let incelemeKurulu = false;
+let bekleyenVeri = null; // inceleme modunda gelen, henüz çizilmemiş liste
+let cizilenImza = "";
+
+function imza({ liste, red }) {
+  return JSON.stringify([liste.map((x) => [x.source, x.target, x.durum, x.nedenler.map((n) => n.tur)]),
+    red.map((r) => r.source)]);
+}
+
+function incelemeModu() {
+  const kutu = el("glossReviewBox");
+  return Boolean(durum.currentBookSlug && kutu && !kutu.hidden && kutu.open
+    && !views.glossary.hidden && !document.hidden);
+}
+
+function incelemeGonder(slug, acik) {
+  fetch(`/api/book/${encodeURIComponent(slug)}/glossary/inceleme`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ acik }),
+    keepalive: true,
+  }).catch(() => {}); // en iyi çaba: yoklama gelmezse sunucu modu kendisi bitirir
+}
+
+function incelemeyiBildir() {
+  const slug = incelemeModu() ? durum.currentBookSlug : null;
+  if (incelemeBildirilen && incelemeBildirilen !== slug) incelemeGonder(incelemeBildirilen, false);
+  if (slug) incelemeGonder(slug, true);
+  incelemeBildirilen = slug;
+  // Liste kapandı (ya da ekrandan çıkıldı): bekleyen değişiklik görünmeden uygulanır.
+  if (!slug && bekleyenVeri) bekleyeniCiz();
+}
+
+function incelemeModunuKur() {
+  if (incelemeKurulu) return;
+  incelemeKurulu = true;
+  el("glossReviewBox").addEventListener("toggle", incelemeyiBildir);
+  document.addEventListener("visibilitychange", incelemeyiBildir);
+  window.addEventListener("pagehide", () => {
+    if (incelemeBildirilen) incelemeGonder(incelemeBildirilen, false);
+    incelemeBildirilen = null;
+  });
+  setInterval(incelemeyiBildir, INCELEME_YOKLAMA);
+}
+
+function bekleyeniCiz() {
+  if (!bekleyenVeri) return;
+  const { slug, veri } = bekleyenVeri;
+  bekleyenVeri = null;
+  if (slug !== durum.currentBookSlug) return;
+  incelenecekler = new Set(veri.liste.map((x) => anahtarla(x.source)));
+  ciz(slug, veri);
+}
+
+function yenileCipi() {
+  const govde = el("glossReviewList");
+  if (!govde || govde.querySelector(".inceleme-yenile")) return;
+  govde.prepend(dugme("Liste değişti — Yenile", bekleyeniCiz, "pill inceleme-yenile"));
+}
+
 // Panelden (Düzenle) kaydedilen ya da silinen kayıt incelenmiş sayılır: kartı hemen
 // düşür, listeyi kısa bir gecikmeyle sunucudan tazele. Panel kuyruk üzerinden yazar ve
 // listeyi hiç tazelemiyordu — kayıt kaydedildiği hâlde listede duruyordu.
@@ -189,11 +256,16 @@ function sayaciAzalt() {
   if (m) sayi.textContent = `İNCELENECEKLER (${Math.max(0, Number(m[1]) - 1)})`;
 }
 
-export async function incelemeyiYukle(slug) {
+// `kendiliginden`: bu yükleme arka plandan (inceleme modunda dondurulur); `sonraki`: sunucu
+// "güncelleniyor" derse ardından gelen yoklamalar öyle mi sayılsın (varsayılan aynısı). Kullanıcının
+// kendi kararı ve onun ardından gelen yoklamalar her zaman çizilir.
+export async function incelemeyiYukle(slug, { kendiliginden = false, sonraki = kendiliginden } = {}) {
   const kutu = el("glossReviewBox");
   if (!kutu) return;
   clearTimeout(guncellemeZamanlayici);
   kuyrugaBaglan();
+  incelemeModunuKur();
+  const dondur = kendiliginden && incelemeModu();
   const sayi = el("glossReviewSayi");
   if (kutu.hidden || !sayi.textContent.includes("(")) {
     kutu.hidden = false;
@@ -207,7 +279,7 @@ export async function incelemeyiYukle(slug) {
     if (!res.ok) throw new Error("sunucu " + res.status);
     veri = await res.json();
   } catch (err) {
-    if (slug !== durum.currentBookSlug) return;
+    if (slug !== durum.currentBookSlug || dondur) return; // okunan liste hata yazısıyla silinmesin
     if (!navigator.onLine) {
       // Çevrimdışı: kutu gizlenir (inceleme sunucu hesabıdır), liste çalışmaya devam eder.
       incelenecekler = new Set();
@@ -226,12 +298,22 @@ export async function incelemeyiYukle(slug) {
     return;
   }
   if (slug !== durum.currentBookSlug) return;
-  incelenecekler = new Set(veri.liste.map((x) => anahtarla(x.source)));
-  ciz(slug, veri);
-  guncellemeyiIzle(slug, veri.guncelleniyor === true);
+  if (dondur && incelemeModu()) {
+    if (!veri.guncelleniyor) sayi.textContent = sayi.textContent.replace(" · güncelleniyor…", "");
+    if (imza(veri) !== cizilenImza) {
+      bekleyenVeri = { slug, veri };
+      yenileCipi();
+    }
+  } else {
+    bekleyenVeri = null;
+    incelenecekler = new Set(veri.liste.map((x) => anahtarla(x.source)));
+    ciz(slug, veri);
+  }
+  incelemeyiBildir();
+  guncellemeyiIzle(slug, veri.guncelleniyor === true, sonraki);
 }
 
-function guncellemeyiIzle(slug, guncelleniyor) {
+function guncellemeyiIzle(slug, guncelleniyor, kendiliginden) {
   if (!guncelleniyor || guncellemeDenemesi >= GUNCELLEME_UST_SINIR) {
     guncellemeDenemesi = 0;
     return;
@@ -240,12 +322,15 @@ function guncellemeyiIzle(slug, guncelleniyor) {
   el("glossReviewSayi").textContent += " · güncelleniyor…";
   const bekleme = Math.min(GUNCELLEME_ARALIK, 1000 * 2 ** (guncellemeDenemesi - 1));
   guncellemeZamanlayici = setTimeout(() => {
-    if (slug === durum.currentBookSlug && !views.glossary.hidden && !document.hidden) incelemeyiYukle(slug);
+    if (slug === durum.currentBookSlug && !views.glossary.hidden && !document.hidden) {
+      incelemeyiYukle(slug, { kendiliginden });
+    }
     else guncellemeDenemesi = 0;
   }, bekleme);
 }
 
 function ciz(slug, { liste, red }) {
+  cizilenImza = imza({ liste, red });
   const kutu = el("glossReviewBox");
   kutu.hidden = liste.length === 0 && red.length === 0;
   el("glossReviewSayi").textContent = `İNCELENECEKLER (${liste.length})`;
@@ -353,8 +438,8 @@ function satir(slug, x) {
   return kart;
 }
 
-// MODEL DOĞRULAMASI: İNCELENECEK kayıtları ücretsiz zincire sordurur (arka planda,
-// sunucuda). Eskiden sözlüğün TAMAMINI (1100+ kayıt) sorduruyordu; sunucu yalnız bağlam
+// MODEL DOĞRULAMASI: İNCELENECEK kayıtları doğrulama modeline sordurur (arka planda,
+// sunucuda; model `dogrulama_modeli` ayarı, yoksa seçili çeviri zinciri). Eskiden sözlüğün TAMAMINI (1100+ kayıt) sorduruyordu; sunucu yalnız bağlam
 // hazırlığında saatler harcıyor, ekran da ilerleme göstermediği için "takıldı" sanılıyordu.
 // Şimdi ilerleme 4 sn'de bir okunur, iş durdurulabilir, bitince liste kendiliğinden tazelenir.
 const DOGRULAMA_ARALIK = 4000;
@@ -381,12 +466,12 @@ function dogrulamaSatiri(slug) {
       if (veri.basladi) bildir("Doğrulama başladı. İlerleme bu satırda görünür; bitince liste tazelenir.");
       else if (veri.calisiyor) bildir("Doğrulama zaten sürüyor.");
       else bildir("Doğrulama başlatılamadı (sunucuda kapalı ya da anahtar yok).");
-      izle(slug, d, durumMetni, baslat, durdur);
+      izle(slug, d, durumMetni, baslat, durdur, oto, true);
     } catch (err) {
       bildir("Doğrulama başlatılamadı (" + err.message + ").");
     }
   });
-  baslat.title = "İnceleme listesindeki kayıtları ücretsiz modele, kitaptaki cümleleriyle sordurur. "
+  baslat.title = "İnceleme listesindeki kayıtları doğrulama modeline, kitaptaki cümleleriyle sordurur. "
     + "Uygun bulunan otomatik kayıtlar kural olur; sorunlu olanlar burada kalır.";
   const durdur = dugme("Durdur", async () => {
     try {
@@ -397,12 +482,37 @@ function dogrulamaSatiri(slug) {
     }
   }, "pill terim-sil");
   durdur.hidden = true;
-  d.append(baslat, durdur, durumMetni);
-  izle(slug, d, durumMetni, baslat, durdur);
+  // Kalıcı ayar (sunucuda, bütün kitaplar): kapalıyken yeni otomatik terim burada bekler.
+  const otoEtiket = document.createElement("label");
+  otoEtiket.className = "profil-secim inceleme-otomatik";
+  const oto = document.createElement("input");
+  oto.type = "checkbox";
+  oto.checked = true;
+  otoEtiket.append(oto, document.createTextNode("Yeni terimleri kendiliğinden doğrula"));
+  oto.addEventListener("change", async () => {
+    const istenen = oto.checked;
+    try {
+      const res = await fetchWithTimeout("/api/settings/sozluk-dogrulama", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acik: istenen }),
+      });
+      if (!res.ok) throw new Error("sunucu " + res.status);
+      oto.checked = (await res.json()).otomatik;
+      bildir(oto.checked
+        ? "Otomatik doğrulama açık: yeni terimler çeviri sırasında doğrulanır."
+        : "Otomatik doğrulama kapalı: yeni terimler burada bekler, doğrulamayı sen başlatırsın.");
+    } catch (err) {
+      oto.checked = !istenen;
+      bildir("Ayar kaydedilemedi (" + err.message + ").");
+    }
+  });
+  d.append(baslat, durdur, durumMetni, otoEtiket);
+  izle(slug, d, durumMetni, baslat, durdur, oto);
   return d;
 }
 
-function izle(slug, satir, durumMetni, baslat, durdur) {
+function izle(slug, satir, durumMetni, baslat, durdur, oto, elle = false) {
   clearTimeout(dogrulamaZamanlayici);
   let sonCalisiyor = null;
   const tur = async () => {
@@ -415,9 +525,14 @@ function izle(slug, satir, durumMetni, baslat, durdur) {
       v = null;
     }
     if (v) {
-      baslat.disabled = v.calisiyor;
+      if (typeof v.otomatik === "boolean") oto.checked = v.otomatik;
+      // Sıradaki otomatik iş henüz başlamadı: düğme onu hemen (elle) başlatır.
+      baslat.disabled = v.calisiyor && !v.bekliyor;
       durdur.hidden = !v.calisiyor;
-      if (v.calisiyor) {
+      if (v.bekliyor) {
+        durumMetni.textContent = "otomatik doğrulama sırada"
+          + (v.inceleme ? " — liste açıkken bekler" : "…");
+      } else if (v.calisiyor) {
         durumMetni.textContent = v.durduruluyor
           ? "durduruluyor…"
           : "doğrulama sürüyor" + (v.ilerleme ? " — " + v.ilerleme.mesaj : "…");
@@ -429,15 +544,17 @@ function izle(slug, satir, durumMetni, baslat, durdur) {
       } else {
         durumMetni.textContent = "";
       }
-      // Bitti: sonuçlar listeyi değiştirdi, kendiliğinden tazele.
+      // Bitti: sonuçlar listeyi değiştirdi. Elle başlatılan iş listeyi tazeler; otomatik iş
+      // inceleme modunda yalnız "Yenile" düğmesi çıkarır.
       if (sonCalisiyor === true && !v.calisiyor) {
-        await incelemeyiYukle(slug);
+        await incelemeyiYukle(slug, { kendiliginden: !elle });
         return;
       }
       sonCalisiyor = v.calisiyor;
       if (!v.calisiyor) return;
     }
-    dogrulamaZamanlayici = setTimeout(tur, DOGRULAMA_ARALIK);
+    // Sırada bekleyen iş (liste açıkken saatlerce sürebilir) seyrek yoklanır.
+    dogrulamaZamanlayici = setTimeout(tur, v && v.bekliyor ? GUNCELLEME_ARALIK : DOGRULAMA_ARALIK);
   };
   tur();
 }

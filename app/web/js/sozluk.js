@@ -563,8 +563,9 @@ export async function openGlossary(slug, filtre = null) {
   // Liste ÖNCE çizilir (bekleyen kayıtlar overlay'den gelir), gönderim arka planda:
   // sunucu kapalıyken flush'ın zaman aşımını beklemek ekranı boş bırakırdı.
   renderGlossary(await fetchGlossary(slug));
-  // İnceleme listesi sunucu hesabıdır; beklenmez (çevrimdışıysa kutu gizli kalır).
-  incelemeyiYukle(slug).then(() => {
+  // İnceleme listesi sunucu hesabıdır; beklenmez (çevrimdışıysa kutu gizli kalır). Ekran
+  // açılırken ilk liste çizilir; sunucu hâlâ hesaplıyorsa sonraki tazelemeler arka plan sayılır.
+  incelemeyiYukle(slug, { sonraki: true }).then(() => {
     if (glossFilter === "incelenecek") yenidenSuz();
   });
   flushGlossQueue().then(async (sent) => {

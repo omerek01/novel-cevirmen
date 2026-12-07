@@ -40,11 +40,12 @@ import json
 import hashlib
 import os
 import re
+import sqlite3
 import threading
 import time
 import unicodedata
 
-from . import api_durum, cache, glossary, library, sozluk_kapi, sozluk_isleri
+from . import api_durum, cache, glossary, library, settings, sozluk_kapi, sozluk_isleri
 from . import translate
 
 PARTI = 25  # tek çağrıdaki kayıt sayısı: çıktı ~25 x 120 token, tek istekte rahat
@@ -80,11 +81,34 @@ def ucretsiz_zincir() -> tuple[str, ...]:
     return tuple(m for m in translate.DEFAULT_MODELS if not translate._ucretli_modeli(m))
 
 
+# Doğrulamanın ayrı modeli (2026-12-07, kullanıcı kararı): seçili Argon'la 7 günde 89 çağrının
+# 43'ü 429 aldı; 3.8 Flash Argon'dan ~5 kat ucuz ve "Öner" düğmesinde 429 almıyor.
+DOGRULAMA_AYAR_ANAHTARI = "dogrulama_modeli"
+# Çeviri akışının KENDİLİĞİNDEN başlattığı doğrulama (bölüm sonrası arka plan + bölüm öncesi
+# senkron). "0" -> yeni otomatik terim listede bekler; elle "İncelenecekleri doğrula" çalışır.
+OTOMATIK_AYAR_ANAHTARI = "sozluk_otomatik_dogrulama"
+
+
+def _ayar(anahtar: str) -> str:
+    try:
+        return (settings.get(anahtar, "") or "").strip()
+    except sqlite3.Error:
+        return ""
+
+
 def cevirinin_zinciri() -> tuple[str, ...]:
-    """ÇEVİRİ AKIŞINDAKİ doğrulamanın zinciri = kullanıcının SEÇTİĞİ çeviri zinciri (2026-10-09,
-    kullanıcı kararı: "hangi API'yi seçtiysem sözlük kontrolü de onunla"). Vertex seçiliyse kontrol
-    de Vertex'le (ücretli, ardından ücretsiz halkalar), Claude seçiliyse tek halkalı Claude zinciri."""
-    return translate.secili_zincir()
+    """Doğrulamanın zinciri: kayıtlı `dogrulama_modeli` tanınıyorsa onunla, yoksa kullanıcının
+    SEÇTİĞİ çeviri zinciri (2026-10-09 kararı: "hangi API'yi seçtiysem sözlük kontrolü de onunla")."""
+    ayri = _ayar(DOGRULAMA_AYAR_ANAHTARI)
+    return translate.zincir_kur(ayri) if ayri in translate.SECILEBILIR_ADLAR else translate.secili_zincir()
+
+
+def otomatik_acik() -> bool:
+    return _ayar(OTOMATIK_AYAR_ANAHTARI) != "0"
+
+
+def otomatigi_ayarla(acik: bool) -> None:
+    settings.set(OTOMATIK_AYAR_ANAHTARI, "1" if acik else "0")
 
 
 _KITAP_KILITLERI: dict[str, threading.Lock] = {}
@@ -101,7 +125,7 @@ def bekleyenleri_dogrula(book_slug: str, api_key: str = "") -> list[dict]:
     Çeviri akışı bunu bir sonraki bölümün sözlüğünü OKUMADAN önce çağırır: bölüm N'de bulunan terim
     onaylanırsa bölüm N+1'in prompt'una girer (önce-bekleme politikası). Kayıt yoksa istek atılmaz.
     Hata çeviriyi DÜŞÜRMEZ: doğrulanamayan kayıt beklemede kalır, sonraki bölümde yeniden denenir."""
-    if not acik_mi():
+    if not acik_mi() or not otomatik_acik() or inceleniyor(book_slug):
         return []
     with _kitap_kilidi(book_slug):
         if not any(not r.get("dogrulama") and r.get("origin") == "auto"
@@ -491,14 +515,34 @@ def sonucu_yaz(book_slug,kayit):
 
 # ---------- arka plan ----------
 _CALISAN: set[str] = set()
+_BEKLIYOR: set[str] = set()  # iş kuruldu, doğrulama henüz başlamadı (biriktirme ya da inceleme)
+_SIMDI: dict[str, str] = {}  # bekleyen işi elle başlatma isteği: kitap -> kapsam
 _DURDUR: set[str] = set()
 ILERLEME: dict[str, dict] = {}
 _KILIT = threading.Lock()
 SON_DURUM: dict[str, dict] = {}
+# İnceleme modu: liste açıkken istemci yoklar; son yoklamadan bu kadar sonra mod kendiliğinden biter
+# (sekme kapanınca "kapandı" bildirimi gelmeyebilir).
+INCELEME_SURESI_SN = 75.0
+_YOKLAMA_SN = 1.0  # bekleyen iş bu aralıkla uyanıp durumu yoklar
+_INCELEME: dict[str, float] = {}
 
 
 def acik_mi() -> bool:
     return os.getenv("SOZLUK_DOGRULAMA", "1") != "0"
+
+
+def inceleme_bildir(book_slug: str, acik: bool) -> None:
+    if acik:
+        _INCELEME[book_slug] = time.time()
+    else:
+        _INCELEME.pop(book_slug, None)
+
+
+def inceleniyor(book_slug: str) -> bool:
+    """Kullanıcı inceleme listesine bakıyor mu: otomatik doğrulama bu sürede başlamaz."""
+    t = _INCELEME.get(book_slug)
+    return t is not None and time.time() - t < INCELEME_SURESI_SN
 
 
 def arka_planda_dogrula(book_slug: str, kapsam: str = "yeni", bekle: float | None = None) -> bool:
@@ -508,22 +552,39 @@ def arka_planda_dogrula(book_slug: str, kapsam: str = "yeni", bekle: float | Non
     yakardı. İş `bekle` saniye BİRİKTİRİR, sonra o ana kadar gelen bütün yeni
     adayları tek seferde (parti parti) doğrular. Çalışırken gelen tetik yok sayılır:
     uyandığında zaten "doğrulanmamış olanların hepsi"ni okuyor.
+
+    `bekle=None` çeviri akışının kendiliğinden tetiğidir: otomatik doğrulama kapalıysa kurulmaz,
+    inceleme listesi açıkken başlamaz (bekler). Elle başlatma (`bekle` sayı) bekleyen otomatik işi
+    istenen kapsamla hemen başlatır.
     """
+    otomatik = bekle is None
     if not acik_mi() or not translate.ceviri_anahtari_var_mi(os.getenv("GEMINI_API_KEY", "")):
+        return False
+    if otomatik and not otomatik_acik():
         return False
     with _KILIT:
         if book_slug in _CALISAN:
-            return False
+            if otomatik or book_slug not in _BEKLIYOR:
+                return False
+            _SIMDI[book_slug] = kapsam
+            return True
         _CALISAN.add(book_slug)
+        _BEKLIYOR.add(book_slug)
 
     def is_():
         try:
-            time.sleep(ARKA_PLAN_BEKLEME_SN if bekle is None else bekle)
+            bitis = time.time() + (ARKA_PLAN_BEKLEME_SN if bekle is None else bekle)
+            while (book_slug not in _SIMDI and book_slug not in _DURDUR
+                   and (time.time() < bitis or (otomatik and inceleniyor(book_slug)))):
+                time.sleep(_YOKLAMA_SN)
+            with _KILIT:
+                _BEKLIYOR.discard(book_slug)
+                kapsam_ = _SIMDI.pop(book_slug, kapsam)
             # `threading.Thread` bağlamı KOPYALAMAZ: API kaydı amacı burada kurulur. Senkron yolla
             # aynı kitap kilidi: ikisi aynı kaydı iki kez sormaz.
             with _kitap_kilidi(book_slug), api_durum.islem("sozluk_dogrulama"):
                 sonuc = kitabi_dogrula(
-                    book_slug, kapsam, models=cevirinin_zinciri(),
+                    book_slug, kapsam_, models=cevirinin_zinciri(),
                     ilerleme=lambda m: ILERLEME.__setitem__(book_slug, {"mesaj": m, "zaman": time.time()}),
                     durdur=lambda: book_slug in _DURDUR,
                 )
@@ -537,6 +598,8 @@ def arka_planda_dogrula(book_slug: str, kapsam: str = "yeni", bekle: float | Non
         finally:
             with _KILIT:
                 _CALISAN.discard(book_slug)
+                _BEKLIYOR.discard(book_slug)
+                _SIMDI.pop(book_slug, None)
                 _DURDUR.discard(book_slug)
                 ILERLEME.pop(book_slug, None)
 
@@ -556,4 +619,6 @@ def durdur(book_slug: str) -> bool:
 
 def durum(book_slug: str) -> dict:
     return {"calisiyor": book_slug in _CALISAN, "son": SON_DURUM.get(book_slug), "acik": acik_mi(),
-            "ilerleme": ILERLEME.get(book_slug), "durduruluyor": book_slug in _DURDUR}
+            "ilerleme": ILERLEME.get(book_slug), "durduruluyor": book_slug in _DURDUR,
+            "bekliyor": book_slug in _BEKLIYOR, "inceleme": inceleniyor(book_slug),
+            "otomatik": otomatik_acik()}

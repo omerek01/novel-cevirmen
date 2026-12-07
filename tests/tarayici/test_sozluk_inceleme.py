@@ -207,6 +207,51 @@ def test_inceleme_listesi_guncellenirken_kendiliginden_tazelenir(sayfa):
     assert len(istekler) == 2
 
 
+def test_inceleme_modunda_liste_kendiliginden_cizilmez_yenile_dugmesi_cikar(sayfa):
+    """Liste AÇIKKEN arka planda gelen değişiklik okunan listeyi yeniden çizmez (2026-12-07,
+    kullanıcı isteği); "Yenile" düğmesi çıkar ve sunucuya inceleme modu bildirilir."""
+    import json
+    from urllib.parse import urlparse
+
+    from core import glossary
+
+    tohum.kitap()
+    glossary.set_term(SLUG, "Orc Empire", "Ork İmparatorluğu")
+    glossary.set_term(SLUG, "Ore Empire", "Ork İmparatorluğu")
+    istekler, modlar = [], []
+
+    def _yakala(route):
+        istek = route.request
+        yol = urlparse(istek.url).path
+        if istek.method == "POST" and yol == f"/api/book/{SLUG}/glossary/inceleme":
+            modlar.append(json.loads(istek.post_data)["acik"])
+        if istek.method != "GET" or yol != f"/api/book/{SLUG}/glossary/review":
+            route.continue_()
+            return
+        istekler.append(istek.url)
+        yanit = route.fetch()
+        govde = yanit.json()
+        govde["guncelleniyor"] = len(istekler) == 1
+        if len(istekler) > 1:  # arka plan hesabı listeyi değiştirdi
+            govde["liste"] = govde["liste"][:1]
+        route.fulfill(response=yanit, json=govde)
+
+    sayfa.route("**/api/book/**", _yakala)
+    _sozluge_git(sayfa)
+    sayi = sayfa.locator("#glossReviewSayi")
+    expect(sayi).to_have_text("İNCELENECEKLER (2) · güncelleniyor…")
+    sayi.click()  # kullanıcı listeyi açtı: inceleme modu
+    yenile = sayfa.locator("#glossReviewList .inceleme-yenile")
+    expect(yenile).to_be_visible(timeout=10000)
+    expect(sayi).to_have_text("İNCELENECEKLER (2)")  # okunan liste yerinde kaldı
+    expect(sayfa.locator("#glossReviewList .inceleme-kart")).to_have_count(2)
+    assert True in modlar
+    yenile.click()
+    expect(sayi).to_have_text("İNCELENECEKLER (1)")
+    expect(yenile).to_have_count(0)
+    assert len(istekler) == 2
+
+
 def test_karakter_defteri_takma_ad_onerisi_karar_dugmeleriyle_kapanir(sayfa):
     import json
 
