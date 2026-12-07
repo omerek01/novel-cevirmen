@@ -534,7 +534,7 @@ bölümün yalnız birini 300 sn'de çevirdi, kimi-k2.6 ve mistral-large-2 404.
 tam bölümde 180 sn). SONA konur: 3.6 daha iyi ve glm yavaş. Sürpriz fatura riski
 YAPISAL olarak yok: NVIDIA ücretsiz katmanı kartsız hesaptır, sınırda 429 döner.
 Kullanım şartı "geliştirme/test/değerlendirme" — 7/24 okuma trafiği bu tanımın sınırında.
-Üç kural (`translate._nvidia_uret`): **akışlı** istek (akışsızda sunucu üretim boyunca
+Üç kural (`translate._akisli_uret`): **akışlı** istek (akışsızda sunucu üretim boyunca
 bayt yollamıyor, zaman aşımı yavaşlığı kuyruktan ayıramıyordu; parça arası 180 sn,
 toplam 480 sn tavan) · **tek anahtar, TEK deneme** (başarısız deneme dakikalar
 sürebiliyor; 429/5xx/taşıma geçici sayılır, 429 Google'ın kota gövdesi
@@ -542,6 +542,15 @@ ayrıştırılmasın diye 503'e çevrilir) · **`api_durum` kaydına GİRMEZ** (
 anahtar x model tablosudur; `translate.gemini_modeli` ayırır, panel ve
 `kota_durum.py` yalnız Gemini modellerini gösterir). Künyede motor `nvidia`.
 Testler `tests/test_nvidia_halkasi.py`.
+
+**SANDBASE: `sandbase/deepseek/deepseek-v4.1-flash:free`, ÜCRETSİZ, YALNIZ SEÇİLİNCE**
+(2026-12-07, kullanıcı isteği). sandbase.ai'nin OpenAI uyumlu ucu, `SANDBASE_API_KEY`.
+Varsayılan zincirde YOK; okuyucudan seçilince başa geçer, Gemini halkaları yedek kalır.
+NVIDIA ile aynı üretim yolu (`translate._akisli_uret`: akışlı, tek anahtar, TEK
+deneme, `api_durum` kaydına girmez); `sandbase/` öneki API'ye gitmez. Model kartında
+fiyat 0/0. Düşünme KAPALI gönderilir (`thinking: {"type": "disabled"}`): açıkken gerçek
+bölümün analiz adımı 480 sn tavanını aştı (aynı model NVIDIA'da da 150 sn'de içerik
+üretmemişti, yukarıda); `reasoning_effort` ve `reasoning.enabled=false` etkisiz. Künyede motor `sandbase`. Testler `tests/test_sandbase.py`.
 
 **VERTEX HALKASI: `vertex/gemini-3.6-flash`, ÜCRETLİ, YALNIZ SEÇİLİNCE** (2026-09-26,
 kullanıcı kararı). Google Cloud deneme kredisi (~300 $ / 14.440 ₺, 90 gün, hesap
@@ -630,7 +639,7 @@ Geri eklenmesi düşünülürse ölçüm kayıtları: minimax uzunluk oranı med
 **0,949** (22'sinin 22'si de 0,98'in ALTINDA) · mistral-medium **0,914** · Groq ücretsiz
 TPM 8.000'e karşı bu projenin girdisi tek başına 5.061 token (tüm sohbet modelleri 413) ·
 Cerebras ücretsiz bağlamı 8.192 token, aynı duvar. `translate.OPENAI_UYUMLU`,
-`_openai_uyumlu_uret`, `_onek_ayir` ve `<sağlayıcı>:<model>` yönlendirmesi tümüyle kalktı;
+`_akisli_uret`, `_onek_ayir` ve `<sağlayıcı>:<model>` yönlendirmesi tümüyle kalktı;
 `tests/test_gemini_anahtarlari.py` geri gelmelerini tutan bir tel tuzağı taşıyor.
 
 **UZUNLUK ORANI birincil kalite ölçütüdür** (2026-09-02, kullanıcı şikâyeti + ölçüm).
@@ -1849,6 +1858,7 @@ kalır.
 |---|---|---|
 | `GEMINI_API_KEY` | Evet | Zincirin BİRİNCİ anahtarı (yalnız yeni çeviri için; cache isabeti gerektirmez) |
 | `GEMINI2_API_KEY` | Hayır | İKİNCİ anahtar: birincinin kotası dolunca (429) aynı MODELDE devralır. Yoksa sessizce atlanır. Ad esnek — `GEMINI_API_KEY_2` / `GEMINI3_API_KEY`… da tanınır, sıra addaki sayıdan gelir. **Kota PROJE başına olduğu için ayrı bir Google Cloud projesinden alınmadıkça hiçbir şey kazandırmaz** |
+| `SANDBASE_API_KEY` | Hayır | Seçilebilir `sandbase/deepseek/deepseek-v4.1-flash:free` (sandbase.ai, ÜCRETSİZ). Varsayılan zincirde yok, YALNIZ okuyucudan seçilince. Yoksa seçenek anahtarsız sayılıp atlanır |
 | `NVIDIA_API_KEY` | Hayır | Zincirin SON halkası `z-ai/glm-5.3` (build.nvidia.com, ÜCRETSİZ, kartsız). Google dışı yedek: Gemini halkalarının hepsi düştüğünde çeviri durmaz. Yoksa halka sessizce atlanır |
 | `VERTEX_PROJE` | Hayır | Vertex halkası (`vertex/gemini-3.6-flash`) için Google Cloud proje kimliği. **ÜCRETLİ** (deneme kredisinden düşer), YALNIZ okuyucudan seçilince. Sır değil — kimlik VM servis hesabı. `VERTEX_KONUM` boşsa `global`. Yoksa halka sessizce atlanır |
 | `CLAUDE_API_KEY` | Hayır | Claude halkaları (`claude-haiku-4-5` · `claude-sonnet-5`). **ÜCRETLİ** ve YALNIZ okuyucudan açıkça seçilince kullanılır — ücretsiz zincir asla buraya inmez. `ANTHROPIC_API_KEY` de tanınır (SDK'nın kanonik adı). Yoksa halka sessizce atlanır |

@@ -257,6 +257,34 @@ def _nvidia_modeli(model: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# SANDBASE (sandbase.ai) — ÜCRETSİZ, GOOGLE DIŞI, YALNIZ SEÇİLİNCE (2026-12-07)
+# ---------------------------------------------------------------------------
+# Kullanıcı isteği. OpenAI uyumlu toplayıcı; NVIDIA ile AYNI yoldan geçer
+# (`_akisli_uret`): akışlı, tek anahtar, TEK deneme, `api_durum` kaydına
+# girmez. `:free` modelin kartında fiyat 0/0 (2026-12-07). Seçim adındaki
+# `sandbase/` öneki NVIDIA'daki aynı adlı modellerden ayırır; API'ye öneksiz gider.
+# Çeviri kalitesi ÖLÇÜLMEDİ. Düşünme KAPALI (`thinking: disabled`, ölçümle): açıkken
+# 2 cümlelik yoklama ~250 düşünme tokeni yaktı ve gerçek bölümün analiz adımı 480 sn
+# tavanını aştı; NVIDIA üzerinden aynı model de 2026-09'da 150 sn'de içerik üretmemişti.
+# `reasoning_effort`, `reasoning.enabled=false` ve `chat_template_kwargs` etkisizdi.
+SANDBASE_ANAHTAR_ENVLERI = ("SANDBASE_API_KEY",)
+SANDBASE_URL = "https://api.sandbase.ai/v1/chat/completions"
+SANDBASE_ONEKI = "sandbase/"
+SANDBASE_MODELLER = {
+    "sandbase/deepseek/deepseek-v4.1-flash:free": {
+        "etiket": "DeepSeek V4.1 Flash (SandBase)",
+        "kisa": "DeepSeek 4.1 Flash",
+        "not": "Ücretsiz, Google dışı. Çeviri kalitesi ölçülmedi.",
+        "ek_govde": {"thinking": {"type": "disabled"}},
+    },
+}
+
+
+def _sandbase_modeli(model: str | None) -> bool:
+    return bool(model) and model in SANDBASE_MODELLER
+
+
+# ---------------------------------------------------------------------------
 # VERTEX AI — AYNI Gemini modeli, Google Cloud faturasıyla (2026-09-26)
 # ---------------------------------------------------------------------------
 # Kullanıcı kararı. Hesaptaki Google Cloud deneme kredisi (~300 $, 90 gün,
@@ -429,12 +457,21 @@ def gemini_modeli(model: str | None) -> bool:
         bool(model)
         and not _claude_modeli(model)
         and not _nvidia_modeli(model)
+        and not _sandbase_modeli(model)
         and not _vertex_modeli(model)
     )
 
 
 def nvidia_anahtari() -> str:
     for ad in NVIDIA_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger:
+            return deger
+    return ""
+
+
+def sandbase_anahtari() -> str:
+    for ad in SANDBASE_ANAHTAR_ENVLERI:
         deger = (os.getenv(ad) or "").strip()
         if deger:
             return deger
@@ -492,6 +529,7 @@ GEMINI_SECENEKLERI = (
 # taşımaya devam eder (eski önbellekli kabuk düz listeyi onunla çizer).
 GRUP_GEMINI = "Gemini · ücretsiz"
 GRUP_NVIDIA = "NVIDIA · ücretsiz"
+GRUP_SANDBASE = "SandBase · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
 
@@ -507,6 +545,7 @@ def _secenek(ad: str, bilgi: dict, grup: str, ucretli: bool = False) -> dict:
 SECILEBILIR_MODELLER = (
     tuple(_secenek(m["ad"], m, GRUP_GEMINI) for m in GEMINI_SECENEKLERI)
     + tuple(_secenek(ad, b, GRUP_NVIDIA) for ad, b in NVIDIA_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_SANDBASE) for ad, b in SANDBASE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items())
 )
@@ -627,7 +666,7 @@ def gemini_anahtar_degiskenleri() -> list[str]:
 
 
 def anahtar_degiskenleri() -> list[str]:
-    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA).
+    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA + SandBase).
 
     Testler için TEK doğru kaynak: "anahtarsız reddedilir" iddiaları bunların
     hepsini silmeli. Adları tek tek yazmak, yeni bir sağlayıcı ya da üçüncü bir
@@ -637,7 +676,8 @@ def anahtar_degiskenleri() -> list[str]:
     """
     return gemini_anahtar_degiskenleri() + [
         ad
-        for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + (VERTEX_PROJE_ENV,)
+        for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + SANDBASE_ANAHTAR_ENVLERI
+        + (VERTEX_PROJE_ENV,)
         if (os.getenv(ad) or "").strip()
     ]
 
@@ -1006,6 +1046,8 @@ def motor_adi(model: str | None) -> str | None:
             return "claude"
         if _nvidia_modeli(m):
             return "nvidia"
+        if _sandbase_modeli(m):
+            return "sandbase"
         return "gemini"
 
     return " + ".join(
@@ -1024,6 +1066,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
         bool(gemini_anahtarlari(api_key))
         or bool(claude_anahtari())
         or bool(nvidia_anahtari())
+        or bool(sandbase_anahtari())
         or bool(vertex_projesi())
     )
 
@@ -4226,25 +4269,27 @@ def _vertex_uret(model: str, user: str, system: str, max_tokens: int):
     return yanit
 
 
-def _nvidia_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
-    """NVIDIA'nın OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
+def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
+    """NVIDIA ya da SandBase'in OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
 
     Hatalar Claude yolundaki sözleşmeyle `_KodluHata`'ya çevrilir, böylece
     `_tek_anahtarla_uret`'teki TEK düşme mantığı aynen çalışır:
       * 429 / 5xx / taşıma / süre aşımı -> 503 (geçici). 429 bilerek 503'e
         çevrilir: 429 dalı Google'ın kota gövdesini ayrıştırıp anahtarı
-        soğutur, NVIDIA'da ikisi de anlamsız.
+        soğutur, burada ikisi de anlamsız.
       * 401 / 403 -> anahtar reddi (beklemek açmaz).
       * başka 4xx -> 404 (erişim yok; sıradaki modele).
     """
-    anahtar = nvidia_anahtari()
+    sandbase = _sandbase_modeli(model)
+    saglayici = "sandbase" if sandbase else "nvidia"
+    anahtar = sandbase_anahtari() if sandbase else nvidia_anahtari()
     if not anahtar:
         atla = _Retryable()
         atla.anahtarsiz = True
         raise atla
 
     govde = {
-        "model": model,
+        "model": model.removeprefix(SANDBASE_ONEKI) if sandbase else model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -4254,9 +4299,10 @@ def _nvidia_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         "response_format": {"type": "json_object"},
         "stream": True,
     }
-    dusunme = NVIDIA_MODELLER[model].get("dusunme")
-    if dusunme:
-        govde["reasoning_effort"] = dusunme
+    bilgi = (SANDBASE_MODELLER if sandbase else NVIDIA_MODELLER)[model]
+    if bilgi.get("dusunme"):
+        govde["reasoning_effort"] = bilgi["dusunme"]
+    govde.update(bilgi.get("ek_govde", {}))
 
     parcalar: list[str] = []
     bitis = None
@@ -4264,7 +4310,7 @@ def _nvidia_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     try:
         with httpx.stream(
             "POST",
-            NVIDIA_URL,
+            SANDBASE_URL if sandbase else NVIDIA_URL,
             headers={"Authorization": f"Bearer {anahtar}"},
             json=govde,
             timeout=httpx.Timeout(NVIDIA_OKUMA_ZAMAN_ASIMI_SN, connect=15.0),
@@ -4275,14 +4321,14 @@ def _nvidia_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
                 if kod in (401, 403):
                     atla = _Retryable()
                     atla.anahtar_red = atla.erisimsiz = True
-                    atla.detay = f"{model}: NVIDIA anahtarı reddedildi (HTTP {kod})"
+                    atla.detay = f"{model}: {saglayici} anahtarı reddedildi (HTTP {kod})"
                     raise atla
                 if kod == 429 or kod >= 500:
-                    raise _KodluHata(503, f"nvidia {kod}")
-                raise _KodluHata(404, f"nvidia {kod}: {yanit.text[:200]}")
+                    raise _KodluHata(503, f"{saglayici} {kod}")
+                raise _KodluHata(404, f"{saglayici} {kod}: {yanit.text[:200]}")
             for satir in yanit.iter_lines():
                 if time.monotonic() > son_tarih:
-                    raise _KodluHata(503, "nvidia toplam süre aşıldı")
+                    raise _KodluHata(503, f"{saglayici} toplam süre aşıldı")
                 if not satir.startswith("data:"):
                     continue
                 veri = satir[5:].strip()
@@ -4299,7 +4345,7 @@ def _nvidia_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
                 if delta.get("content"):
                     parcalar.append(delta["content"])
     except httpx.HTTPError as exc:
-        raise _KodluHata(503, f"nvidia ağ: {type(exc).__name__}") from exc
+        raise _KodluHata(503, f"{saglayici} ağ: {type(exc).__name__}") from exc
     return _MetinYanit("".join(parcalar), "STOP" if bitis == "stop" else bitis)
 
 
@@ -4468,7 +4514,7 @@ def _generate_once_with_retry(
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens
         )
-    if _nvidia_modeli(model):
+    if _nvidia_modeli(model) or _sandbase_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
         # geri-çekilmeli tekrarını zaten yapıyor.
@@ -4621,7 +4667,7 @@ def _tek_anahtarla_uret(
                 uret = (
                     _claude_uret if _claude_modeli(model)
                     else _vertex_uret if _vertex_modeli(model)
-                    else _nvidia_uret
+                    else _akisli_uret
                 )
                 response = uret(model, user, system, max_tokens)
                 if not (response.text or "").strip():
