@@ -14,6 +14,7 @@ import {
   fetchGlossary,
   fetchWithTimeout,
   glossRows,
+  glossSpoiler,
   kuyruk,
   kuyrukDinle,
   flushGlossQueue,
@@ -274,7 +275,8 @@ export async function incelemeyiYukle(slug, { kendiliginden = false, sonraki = k
   let veri;
   try {
     const res = await fetchWithTimeout(
-      `/api/book/${encodeURIComponent(slug)}/glossary/review`, {}, INCELEME_ZAMAN_ASIMI
+      `/api/book/${encodeURIComponent(slug)}/glossary/review${glossSpoiler ? "?spoiler=1" : ""}`,
+      {}, INCELEME_ZAMAN_ASIMI
     );
     if (!res.ok) throw new Error("sunucu " + res.status);
     veri = await res.json();

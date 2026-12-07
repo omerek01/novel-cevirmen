@@ -1004,18 +1004,24 @@ def glossary_uyari(slug: str, response: Response) -> dict:
     """Okuyucu uyarısı: elle karar bekleyen sözlük kayıtları (sayı + ilk birkaçı). Önbelleğe ALINMAZ:
     bayat bir "0" incelenmesi gereken kaydı gizlerdi."""
     response.headers["Cache-Control"] = "no-store"
-    liste = glossary.uyari_listesi(library.resolve_slug(slug))
+    liste = glossary.uyari_listesi(library.resolve_slug(slug), _okuma_konumu(slug))
     return {"sayi": len(liste), "terimler": liste[:5]}
 
 
 @app.get("/api/book/{slug}/glossary/review")
-def glossary_review(slug: str) -> dict:
+def glossary_review(
+    slug: str, spoiler: bool = Query(False, description="true: okur konumu süzgeci uygulanmaz"),
+) -> dict:
     """İnceleme listesi (nedenleriyle) + reddedilen adaylar.
 
     Beklemez: ağır parçalar eskiyse saklı sonuçla döner, `guncelleniyor` True olur ve
     tazesi arka planda hesaplanır; arayüz listeyi kısa aralıkla yeniden ister."""
     canonical = library.resolve_slug(slug)
     liste, guncelleniyor = glossary.inceleme_durumu(canonical)
+    # Sözlük ucuyla AYNI spoiler süzgeci (canlı vaka 2026-12-07): önden çevrilen bölümün terimi
+    # burada görünüyor, Düzenle paneli (süzülmüş sözlük) onu bulamayıp "kayıt yok" diyordu.
+    etkin = _okur_bolumu(slug, None, spoiler)
+    liste = [x for x in liste if not glossary.gelecekte_mi(x, etkin)]
     return {"liste": liste, "red": glossary.red_listesi(canonical), "guncelleniyor": guncelleniyor}
 
 

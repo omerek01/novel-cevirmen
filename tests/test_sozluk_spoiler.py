@@ -106,3 +106,24 @@ def test_yazma_yaniti_da_suzulur():
     with TestClient(server.app) as c:
         r = c.post(f"/api/book/{KITAP}/glossary", json={"source": "Yeni", "target": "Yeni"})
     assert r.status_code == 200 and "Gelecek" not in r.json()["terms"]
+
+
+def test_inceleme_ve_uyari_gelecekteki_kaydi_gostermez():
+    # Canlı vaka (2026-12-07): okur 2108'de, önden çevrilen 2109'un otomatik terimi inceleme
+    # listesinde görünüyor, Düzenle paneli (süzülmüş sözlük) ise "kayıt yok" diyordu.
+    _kur(100)
+    conn = glossary._connect()
+    conn.execute("UPDATE glossary SET origin = 'auto', inceleme = 'bekliyor', dogrulama = 'sorunlu' "
+                 "WHERE book_slug = ? AND source IN ('Erken', 'Gelecek')", (KITAP,))
+    conn.commit()
+    conn.close()
+    with TestClient(server.app) as c:
+        def inceleme(**params):
+            r = c.get(f"/api/book/{KITAP}/glossary/review", params=params)
+            assert r.status_code == 200, r.text
+            return {x["source"] for x in r.json()["liste"]}
+
+        assert "Erken" in inceleme() and "Gelecek" not in inceleme()
+        assert "Gelecek" in inceleme(spoiler=1)  # bilinçli istek: süzgeç yok
+        uyari = c.get(f"/api/book/{KITAP}/glossary/uyari").json()
+    assert {t["source"] for t in uyari["terimler"]} == {"Erken"} and uyari["sayi"] == 1

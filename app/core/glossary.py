@@ -627,6 +627,13 @@ def _alan_bolumu(metin: str | None, koken: str | None) -> int | None:
     return veri.get("bolum") if veri.get("ozet") == _metin_ozeti(metin) else None
 
 
+def gelecekte_mi(satir: dict, en_cok_bolum: int | None) -> bool:
+    """Kayıt okurun henüz gelmediği bölümde mi öğrenildi (spoiler süzgecinin satır kuralı).
+    `first_chapter` bilinmeyen kayıt görünür kalır; `en_cok_bolum` None = süzgeç yok."""
+    ilk = satir.get("first_chapter")
+    return en_cok_bolum is not None and ilk is not None and ilk > en_cok_bolum
+
+
 def gorunur_sozluk(book_slug: str, en_cok_bolum: int | None) -> dict:
     """Sözlük ucunun SPOILER süzülmüş görünümü (Faz 1A).
 
@@ -650,8 +657,7 @@ def gorunur_sozluk(book_slug: str, en_cok_bolum: int | None) -> dict:
         }
     gorunur, gizlenen = [], 0
     for r in satirlar:
-        ilk = r.get("first_chapter")
-        if ilk is not None and ilk > en_cok_bolum:
+        if gelecekte_mi(r, en_cok_bolum):
             gizlenen += 1
             continue
         r = dict(r)
@@ -2318,14 +2324,15 @@ def bekleme_karari(book_slug: str, source: str, sonuc: str) -> str | None:
         conn.close()
 
 
-def uyari_listesi(book_slug: str) -> list[dict]:
+def uyari_listesi(book_slug: str, en_cok_bolum: int | None = None) -> list[dict]:
     """ELLE karar gereken kayıtlar (okuyucu uyarısı): model doğrulaması bitmiş ama kayıt onaylanmamış.
 
     Doğrulanmamış bekleyen otomatik kayıt uyarı DEĞİLDİR (sırada; bir sonraki bölümden önce
-    doğrulanır). Neden: modelin sorunu, yoksa kapının ilk açıklaması."""
+    doğrulanır). Neden: modelin sorunu, yoksa kapının ilk açıklaması. `en_cok_bolum`:
+    okurun gelmediği bölümün kaydı (spoiler) sayılmaz."""
     out = []
     for r in get_glossary_rows(book_slug):
-        if r.get("inceleme") != "bekliyor" or not r.get("dogrulama"):
+        if r.get("inceleme") != "bekliyor" or not r.get("dogrulama") or gelecekte_mi(r, en_cok_bolum):
             continue
         if not (r.get("durum") == TUTULDU or r.get("dogrulama") == "sorunlu"):
             continue

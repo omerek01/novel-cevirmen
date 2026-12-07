@@ -260,6 +260,8 @@ def test_uclar():
                     "taban_surum": 3})
     assert r.status_code == 200 and r.json()["anlamlar"] == [{"target": "Ork", "kosul": "kısaltma", "ad_mi": False, "etiket": None, "ilk_bolum": 0}]  # köken: okuma konumu
 
+    # İnceleme listesi sözlük ucunun spoiler süzgecini izler: 1. bölümün terimi okur oradayken görünür.
+    library.upsert_book(KITAP, "E", f"https://x/{KITAP}/1", "B1", 1)
     glossary.merge_terms(KITAP, {"Great": "Ulu"}, "auto", 1)
     liste = c.get(f"/api/book/{KITAP}/glossary/review").json()
     assert [x["source"] for x in liste["liste"]] == ["Great"]
