@@ -302,34 +302,7 @@ def test_hitap_tablosu_kararlilik_gelecek_ve_elle_karar(kitap):
     assert kd.hitap_sapmalari(KITAP, 13) == []
 
 
-# ---------- kuyruk ve bayraklar ----------
-def test_kuyruk_bayrak_kapaliyken_hicbir_sey_yapmaz(kitap, monkeypatch):
-    baslatilan = []
-    monkeypatch.setattr(kd, "arka_planda_isle", lambda s: baslatilan.append(s))
-    assert kd.kuyruga_ekle(KITAP, 1) is False
-    monkeypatch.setenv("KARAKTER_DEFTERI", "1")
-    assert kd.kuyruga_ekle(KITAP, 1) is False  # kitap listede değil
-    monkeypatch.setenv("KARAKTER_DEFTERI_KITAPLAR", KITAP)
-    assert kd.kuyruga_ekle(KITAP, 1) is True and baslatilan == [KITAP]
-    assert kd.durum(KITAP)["bolumler"] == {"pending": 1}
-
-
-def test_kitap_acik_env_yoksa_profil_karar_verir(monkeypatch):
-    from core import kitap_profili
-
-    monkeypatch.delenv("KARAKTER_DEFTERI_KITAPLAR", raising=False)
-    assert kd.kitap_acik("shadow-slave") is True  # kod profili: bugünkü varsayılan korunur
-    assert kd.kitap_acik(KITAP) is False  # profilsiz kitap: harcama açılmaz
-    monkeypatch.setenv("KARAKTER_DEFTERI_KITAPLAR", "  ")  # .env.example boş satırı
-    assert kd.kitap_acik("shadow-slave") is True
-    kitap_profili.yaz(KITAP, "ana_karakter", "Ada", origin="model", durum="aday")
-    assert kd.kitap_acik(KITAP) is False  # aday profil yetmez
-    kitap_profili.durum_yaz(KITAP, "ana_karakter", "model", "onayli")
-    assert kd.kitap_acik(KITAP) is True
-    monkeypatch.setenv("KARAKTER_DEFTERI_KITAPLAR", "baska")
-    assert kd.kitap_acik("shadow-slave") is False  # env verilince yalnız o liste
-
-
+# ---------- model çağrısı ----------
 def test_model_cagrisi_kitabin_talimatini_alir(kitap, monkeypatch):
     from core import kitap_profili
 
@@ -344,27 +317,6 @@ def test_model_cagrisi_kitabin_talimatini_alir(kitap, monkeypatch):
     assert kd.bolum_isle(KITAP, 1)["durum"] == "hata"
     assert gorulen == [kd.defter_talimati(KITAP)] and 'konuşan "System"' in gorulen[0]
     assert kd._TALIMAT.get() is None  # bağlam sızmaz
-
-
-def test_kuyruk_asla_firlatmaz(monkeypatch):
-    monkeypatch.setenv("KARAKTER_DEFTERI", "1")
-    monkeypatch.setenv("KARAKTER_DEFTERI_KITAPLAR", KITAP)
-    monkeypatch.setattr(kd, "_connect", lambda: (_ for _ in ()).throw(RuntimeError("db yok")))
-    assert kd.kuyruga_ekle(KITAP, 1) is False
-
-
-def test_arka_plan_isci_bekleyeni_isler_ve_uzlastirir(kitap, monkeypatch):
-    monkeypatch.setenv("KARAKTER_DEFTERI", "1")
-    monkeypatch.setenv("KARAKTER_DEFTERI_KITAPLAR", KITAP)
-    monkeypatch.setattr(kd, "_model_cagir", _sahte({1: _bolum1, 2: _bolum2}))
-    kd.kuyruga_ekle(KITAP, 1)
-    kd.kuyruga_ekle(KITAP, 2)
-    for _ in range(200):
-        if not kd.durum(KITAP)["calisiyor"] and kd.durum(KITAP)["bolumler"].get("completed") == 2:
-            break
-        time.sleep(0.05)
-    assert kd.durum(KITAP)["bolumler"] == {"completed": 2}
-    assert _bag("Sunny", "ogretmeni", "Julius")["guven"] == 1.0
 
 
 def test_dusunme_ayari_yalniz_verilince_gonderilir(monkeypatch):
@@ -708,143 +660,7 @@ def test_dogrulama_karti_baglam_hashini_degistirmez(kitap):
     assert sonra["kart"]["tur"] == {"kisi": 2} and sonra["baglam_hash"] == once["baglam_hash"]
 
 
-# ---------- Faz 3: çeviriye katkı ----------
-def _snap():
-    k = _kimlik()
-    return {"bolum": 9, "varliklar": {
-        k["Nephis"]: {"ad": "Nephis", "adlar": ["Nephis", "Changing Star"], "takma": ["Changing Star"]},
-        k["Sunny"]: {"ad": "Sunny", "adlar": ["Sunny"], "takma": []},
-        k["Julius"]: {"ad": "Julius", "adlar": ["Julius"], "takma": []}},
-        "iliskiler": [{"o": k["Sunny"], "r": "ogretmeni", "n": k["Julius"]}],
-        "hitap": [{"ko": k["Sunny"], "mu": k["Nephis"], "ko_ad": "Sunny", "mu_ad": "Nephis", "bicim": "sen",
-                   "n": 5, "son_bolum": 8, "elle": False},
-                  {"ko": "ad:spell", "mu": k["Sunny"], "ko_ad": "Spell", "mu_ad": "Sunny", "bicim": "siz",
-                   "n": 9, "son_bolum": 8, "elle": False}],
-        "sistem_sesi": ["spell"]}
-
-
-def test_kart_yalniz_parcadaki_kisileri_ve_iki_ucu_gorulen_hitabi_tasir(kitap):
-    snap = _snap()
-    kart = kd.kart_metni(snap, ["Changing Star nodded at Sunny."])
-    assert kart.startswith(kd.KART_BASLIGI)
-    assert "Nephis = Changing Star (aynı kişi)" in kart and "Sunny → Nephis: sen" in kart
-    assert "Julius" not in kart and "Spell" not in kart
-    assert "Spell → Sunny: siz" in kd.kart_metni(snap, ["[You have received a Memory.]", "Sunny smiled."])
-    assert "Julius: Sunny'in öğretmeni" in kd.kart_metni(snap, ["Sunny thanked Julius."])
-    assert kd.kart_metni(snap, ["Nobody is here."]) == "" and kd.kart_metni(None, ["Sunny"]) == ""
-    assert kd.kart_metni(snap, ["the sunny day"]) == ""  # küçük harf: ad değil
-    sessiz = dict(snap, sistem_sesi=[])  # profilinde sistem sesi olmayan kitap
-    assert "Spell" not in kd.kart_metni(sessiz, ["[You have received a Memory.]", "Sunny smiled."])
-
-
-def test_ceviri_kartlari_sistem_sesini_profilden_tasir(kitap):
-    from core import kitap_profili
-
-    assert kd.ceviri_kartlari(KITAP, 10)["sistem_sesi"] == []
-    kitap_profili.yaz(KITAP, "sistem_sesi", ["Spell"])
-    assert kd.ceviri_kartlari(KITAP, 10)["sistem_sesi"] == ["spell"]
-    assert kd.ceviri_kartlari("shadow-slave", 10)["sistem_sesi"] == ["spell"]  # kod profili
-
-
-def test_kart_tavani_asilmaz(kitap):
-    snap = _snap()
-    k = _kimlik()
-    snap["hitap"] = [dict(snap["hitap"][0], son_bolum=i) for i in range(60)]
-    kart = kd.kart_metni(snap, ["Sunny and Nephis."])
-    assert len(kart) <= kd.KART_KARAKTER_TAVANI and kart.count("\n") <= kd.KART_SATIR_TAVANI
-
-
-def test_ceviri_kartlari_gelecegi_ve_dusuk_guveni_almaz(kitap):
-    k = _kimlik()
-    vg.bag_ekle(KITAP, k["Nephis"], "takma_adi", k["Changing Star"], 3, "x", "model", guven=1.0, durum="aday")
-    vg.bag_ekle(KITAP, k["Sunny"], "ogretmeni", k["Julius"], 3, "x", "model", guven=0.5, durum="aday")
-    vg.bag_ekle(KITAP, k["Sunny"], "lideri", k["Kai"], 20, "x", "manual")
-    snap = kd.ceviri_kartlari(KITAP, 10)
-    assert snap["varliklar"][k["Nephis"]]["takma"] == ["Changing Star"]
-    assert snap["iliskiler"] == []  # 0,5 güven ve 20. bölümdeki bağ girmez
-    yanitlar = {no: _hitap_bolumu(no, "sen") for no in (10, 11, 12)}
-    cagir = _sahte(yanitlar)
-    for no in (10, 11, 12):
-        kd.bolum_isle(KITAP, no, cagir=cagir)
-    assert kd.ceviri_kartlari(KITAP, 11)["hitap"] == []  # 2 kayıt: kararsız
-    assert [h["bicim"] for h in kd.ceviri_kartlari(KITAP, 12)["hitap"]] == ["sen"]
-
-
-def _istem_yakala(monkeypatch):
-    yakalanan = []
-
-    class _Y:
-        text = json.dumps({"translation": "x", "detected_names": [], "detected_terms": []})
-
-    def sahte(client_factory, models, user, **kw):
-        yakalanan.append(user)
-        return _Y(), "m"
-
-    monkeypatch.setattr(translate, "_izli_uret", sahte)
-    return yakalanan
-
-
-def test_bayrak_kapaliyken_ceviri_istemi_bayt_bayt_ayni(kitap, monkeypatch):
-    yakalanan = _istem_yakala(monkeypatch)
-    paras = ["Changing Star nodded at Sunny."]
-    translate._translate_chunk(None, ("m",), paras, {"Sunny": "Sunny"}, "")
-    jeton = translate._DEFTER_KARTLARI.set(None)
-    translate._translate_chunk(None, ("m",), paras, {"Sunny": "Sunny"}, "")
-    translate._DEFTER_KARTLARI.reset(jeton)
-    jeton = translate._DEFTER_KARTLARI.set(_snap())
-    translate._translate_chunk(None, ("m",), paras, {"Sunny": "Sunny"}, "")
-    translate._DEFTER_KARTLARI.reset(jeton)
-    assert yakalanan[0] == yakalanan[1]
-    assert yakalanan[2] == kd.kart_metni(_snap(), paras) + "\n\n" + yakalanan[0]
-
-
-def test_kartli_istem_ret_alirsa_parca_kartsiz_yeniden_denenir(kitap, monkeypatch):
-    # Faz 3: kartlı istemde 3.8 Flash SS 596'yı her denemede telif gerekçesiyle reddetti,
-    # kartsız istem aynı bölümü çevirdi. Kart en kötü durumda kartsız yola dönmeli.
-    ret = "Bu eserin satır satır çevirisini sağlayamıyorum; ancak özetleyebilirim."
-    tamam = json.dumps({"translation": "[[1]] Çeviri.", "detected_names": [], "detected_terms": []})
-    istemler = []
-
-    class _Y:
-        def __init__(self, metin):
-            self.text = metin
-
-    def sahte(client_factory, models, user, **kw):
-        istemler.append((tuple(models), user))
-        return _Y(ret if kd.KART_BASLIGI in user else tamam), models[0]
-
-    monkeypatch.setattr(translate, "_izli_uret", sahte)
-    paras = ["Changing Star nodded at Sunny."]
-    jeton = translate._DEFTER_KARTLARI.set(_snap())
-    try:
-        out = translate._translate_chunk(None, ("m1", "m2"), paras, {"Sunny": "Sunny"}, "")
-    finally:
-        translate._DEFTER_KARTLARI.reset(jeton)
-    assert out["translation"].startswith("[[1]]")
-    assert out["model"] == "m1"  # zincirde alta inmeden, aynı modelde kartsız
-    assert kd.KART_BASLIGI in istemler[0][1]
-    assert kd.KART_BASLIGI not in istemler[-1][1]
-    assert istemler[-1][1] in istemler[0][1]  # kartsız istem, kartlının kartsız hâli
-
-
-def test_pipeline_bayrak_kapaliyken_kart_kurmaz(kitap, monkeypatch):
-    from core import pipeline
-
-    monkeypatch.setattr(kd, "ceviri_kartlari", lambda *a, **k: pytest.fail("kart kuruldu"))
-    assert pipeline._defter_kartlari(KITAP, 5) is None
-    monkeypatch.setenv("CEVIRI_GRAFIK", "1")
-    monkeypatch.setattr(kd, "ceviri_kartlari", lambda s, n, conn=None: {"bolum": n})
-    assert pipeline._defter_kartlari(KITAP, 5) == {"bolum": 4}
-
-
-def test_olcum_kollari_j_yalniz_grafik_bayragiyla_ayrisir():
-    import anlam_kiyas
-
-    fark = {a for a in anlam_kiyas.KOLLAR["J"] if anlam_kiyas.KOLLAR["J"][a] != anlam_kiyas.KOLLAR["H"][a]}
-    assert fark == {"CEVIRI_GRAFIK"} and anlam_kiyas.KOLLAR["H2"] == anlam_kiyas.KOLLAR["H"]
-    assert anlam_kiyas.ENJEKTE.index("karakter_defteri") > anlam_kiyas.ENJEKTE.index("translate")
-
-
+# ---------- hitap uyumu (ölçüm) ----------
 def test_hitap_uyumu_kolun_turkcesini_kararli_tabloyla_karsilastirir(kitap):
     yanitlar = {no: _hitap_bolumu(no, "sen") for no in (10, 11, 12, 13)}
     cagir = _sahte(yanitlar)
@@ -875,33 +691,6 @@ def test_kucuk_harfli_cins_sozcuk_kaydi_genel_sozcuk_onerisi_almaz(kitap):
     for b in (1, 2, 3):
         _iddia_yaz("genel", "beast", b)
     assert _nedenler("beast") == []
-
-
-def test_kart_min_destek_incelenmemis_model_bagini_suzer(kitap, monkeypatch):
-    """Faz A9: `CEVIRI_KART_MIN_DESTEK=N` iken incelenmemiş model bağı ancak N ayrı bölümde
-    geçerli defter iddiasıyla desteklenirse karta girer; elle/onaylı bağ etkilenmez."""
-    k = _kimlik()
-    vg.bag_ekle(KITAP, k["Nephis"], "takma_adi", k["Changing Star"], 3, "x", "model", guven=1.0, durum="aday")
-    vg.bag_ekle(KITAP, k["Sunny"], "lideri", k["Kai"], 3, "x", "manual")
-    conn = kd._connect()
-    try:
-        for bolum in (4, 6):
-            conn.execute(
-                "INSERT INTO defter_iddia (book_slug, bolum, tur, ozne_kimlik, iliski, nesne_kimlik, gecerli, "
-                "created_at) VALUES (?, ?, 'bag', ?, 'takma_adi', ?, 1, 0)",
-                (KITAP, bolum, k["Nephis"], k["Changing Star"]))
-        conn.commit()
-    finally:
-        conn.close()
-    # Varsayılan (0): bugünkü davranış — destek aranmaz.
-    assert kd.ceviri_kartlari(KITAP, 10)["varliklar"][k["Nephis"]]["takma"] == ["Changing Star"]
-    monkeypatch.setenv("CEVIRI_KART_MIN_DESTEK", "2")
-    assert kd.ceviri_kartlari(KITAP, 10)["varliklar"][k["Nephis"]]["takma"] == ["Changing Star"]
-    assert kd.ceviri_kartlari(KITAP, 5)["varliklar"].get(k["Nephis"], {}).get("takma", []) == []  # 5'e kadar tek destek
-    monkeypatch.setenv("CEVIRI_KART_MIN_DESTEK", "3")
-    snap = kd.ceviri_kartlari(KITAP, 10)
-    assert snap["varliklar"].get(k["Nephis"], {}).get("takma", []) == []
-    assert snap["iliskiler"] == [{"o": k["Sunny"], "r": "lideri", "n": k["Kai"]}]  # elle bağ kalır
 
 
 # ---------- Paragraf eşleme (sayısı tutmayan çeviri) ----------

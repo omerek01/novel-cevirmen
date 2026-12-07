@@ -147,18 +147,6 @@ def test_hazirla_bayrak_kapaliyken_none(monkeypatch):
     assert to.hazirla(KITAP, 12, "Mira", SOZLUK, {}) is None  # seçilecek terim yok
 
 
-def test_defter_kartini_geciren_her_ceviri_cagrisi_ornekleri_de_gecirir():
-    """Statik tel tuzağı (`test_sozluk_kosul` kalıbı): kart ile örnek aynı yoldan isteme girer."""
-    import pathlib
-    import re
-
-    kaynak = pathlib.Path("app/core/pipeline.py").read_text(encoding="utf-8")
-    cagrilar = [kaynak[m.end():m.end() + 420] for m in re.finditer(r"= translate_chapter\(", kaynak)]
-    kartli = [c for c in cagrilar if "defter=defter" in c]
-    assert kartli, "kart geçiren çağrı bulunamadı"
-    assert all("terim_ornekleri=terim_ornekleri" in c for c in kartli)
-
-
 def test_pipeline_hatayi_yutar(monkeypatch):
     monkeypatch.setattr(to, "hazirla", lambda *a, **k: 1 / 0)
     assert pipeline._terim_ornekleri(KITAP, 12, "x", SOZLUK, {}) is None

@@ -19,7 +19,7 @@ from types import ModuleType
 
 DEGER = "_deger"  # (özne, DEGER, "anahtar\tdeğer", kanıt)
 # (özne, ENVANTER, "ani|golge|yanki|nitelik\t[json adlar]", kanıt): öznenin o anki TAM listesi.
-# Bağ değildir; listede olmayan eski öğe "artık yok" sayılır (`defter_kayit`).
+# Bağ değildir; listede olmayan eski öğe "artık yok" sayılır.
 ENVANTER = "_envanter"
 # Bilinen biçimler: profil değeri -> modül adı. Yeni kitap biçimi = yeni modül + kayıt.
 BICIMLER = {"shadow_slave": "shadow_slave"}

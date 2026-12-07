@@ -210,11 +210,6 @@ KITAP_PROFILLERI: dict[str, dict] = {
         # (ölçülen, 502 bağlık inceleme: Artisan, Chain Lord, Prince of War, Dream
         # Champion, Sorcerer of the East "rütbe" diye yazılmıştı — 20 bağ).
         "ek_rutbeler": ("Aspirant", "Sleeper", "Dreamer", "Master", "Saint", "Sovereign"),
-        # Kişi kartındaki "rütbe geçmişi" için basamak (unvan = rütbesi): yalnız bunlar rütbedir
-        # (sınıf değil) ve rütbe geri gitmez (`defter_ekrani._rutbe_gecmisi`).
-        "rutbe_basamaklari": {"Aspirant": 0, "Dormant": 1, "Sleeper": 1, "Dreamer": 1, "Awakened": 2,
-                              "Ascended": 3, "Master": 3, "Transcendent": 4, "Saint": 4, "Supreme": 5,
-                              "Sovereign": 5, "Sacred": 6, "Divine": 7},
         # Rütbe sözcükleri de ad önüne gelir ("Ascended Dale") ama kategorilerle de birleşir
         # ("Ascended Demon"); YALNIZ arkasından İngilizce korunan bir KİŞİ adı gelirse unvandır
         # (`unvanli_adlari_bagla`).
@@ -1065,7 +1060,7 @@ def bolumden_sistem_baglari(book_slug: str, chapter_no: int | None, metin: str) 
     conn = _connect()
     try:
         for ozne, iliski, nesne, kanit in bulunan:
-            if iliski == runler.ENVANTER:  # liste işareti, bağ değil (`defter_kayit` okur)
+            if iliski == runler.ENVANTER:  # liste işareti, bağ değil
                 continue
             if iliski == runler.DEGER:
                 a = cozucu.coz(ozne)
@@ -1226,7 +1221,7 @@ def sistem_baglarini_cikar(book_slug: str, yaz: bool = True) -> dict:
                 if yaz:
                     bag_ekle(book_slug, s[0], s[1], s[2], bolum["chapter_no"], cumle, "manual", 1.0, conn=conn)
             for ozne, iliski, nesne, kanit in bulunan:
-                if iliski == runler.ENVANTER:  # liste işareti, bağ değil (`defter_kayit` okur)
+                if iliski == runler.ENVANTER:  # liste işareti, bağ değil
                     continue
                 if iliski == runler.DEGER:
                     a = cozucu.coz(ozne)

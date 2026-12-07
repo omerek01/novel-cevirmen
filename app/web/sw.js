@@ -1,9 +1,8 @@
 // SHELL_CACHE: statik kabuk, sürümle değişir → activate'te eskisi silinir.
 // DATA_CACHE: /api yanıtları (bölümler dahil), SABİT isim → sürüm artışı
 // çevrimdışı indirilen bölümleri asla silmez.
-const SHELL_CACHE = "novellink-shell-v177"; // Paragraf önerisi onay bekleyen terimi söyler
+const SHELL_CACHE = "novellink-shell-v178"; // Karakter defteri kaldırıldı
 const DATA_CACHE = "novellink-data";
-const DEFTER_YOLU = /^\/api\/book\/[^/]+\/defter(?=\/|$)/;
 const sozlukNesilleri = new Map(); // ret/yazım sonrası eski GET önbelleğe geri yazamaz
 
 function sozlukYolu(url) {
@@ -48,9 +47,6 @@ const SHELL = [
   "/js/ayarlar.js",
   "/js/bildirim.js",
   "/js/cevrimdisi.js",
-  "/js/defter.js",
-  "/js/defter-anahtar-yardimci.js",
-  "/js/defter-yardimci.js",
   "/js/diyalog.js",
   "/js/durum.js",
   "/js/ekle.js",
@@ -134,10 +130,6 @@ async function migrateOldCaches() {
       if (res) await data.put(req, res);
     }
     await caches.delete(key);
-  }
-  // Defter artık önbelleğe alınmıyor; eskiden kalan kopyalar bir daha okunmasın.
-  for (const req of await data.keys()) {
-    if (DEFTER_YOLU.test(new URL(req.url).pathname)) await data.delete(req);
   }
 }
 
@@ -262,10 +254,6 @@ self.addEventListener("fetch", (event) => {
   // networkFirst 4 sn'de önbelleğe düşüyor, önbellekte de olmadığı için istek ERR_FAILED
   // oluyordu (liste telefonda açılmıyor, "Doğru"dan sonraki tazeleme düşüyordu).
   if (url.pathname.endsWith("/glossary/review") || url.pathname.endsWith("/glossary/verify")) return;
-  // Defter de canlı hesaptır ve okuma konumuna göre süzülür: önbellekteki eski kopya
-  // YANLIŞ bilgidir. Liste 4 sn'yi aşınca networkFirst günlerce eski kopyayı gösterdi
-  // ("Bölüm 1003'e kadar", konum 1099'ken; 2026-10-22). Ekran zaten yalnız çevrimiçi.
-  if (DEFTER_YOLU.test(url.pathname)) return;
   // Kitap içi metin arama canlı sorgudur: her sorgu önbelleğe yazılıp birikmesin.
   if (/^\/api\/book\/[^/]+\/ara$/.test(url.pathname)) return;
   if (url.pathname === "/api/reading-speed/stats") return; // canlı istatistik: önbelleğe alınmaz

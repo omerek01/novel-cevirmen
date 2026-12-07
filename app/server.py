@@ -40,8 +40,8 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from pydantic import BaseModel, Field, model_validator  # noqa: E402
 
-from core import api_durum, cache, defter_ekrani, defter_kayit, epub_export, glossary, import_book, jobs, karakter_defteri, kullanim, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi, vertex_kredi  # noqa: E402
-from core import ceviri_asamalari, profil_cikarim, wiki_arastirma  # noqa: E402
+from core import api_durum, cache, epub_export, glossary, import_book, jobs, karakter_defteri, kullanim, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi, vertex_kredi  # noqa: E402
+from core import ceviri_asamalari, profil_cikarim  # noqa: E402
 from core import translate as translate_mod  # noqa: E402
 from core.synthetic import ImportedChapterMissing, MangaTranslating  # noqa: E402
 from core.fetch import CloudflareChallenge, FetchError, refresh_clearance  # noqa: E402
@@ -313,33 +313,6 @@ class GlossaryKarar(BaseModel):
     source: str
     karar: str  # onayla | reddet
     taban_surum: int | None = None
-
-
-class DefterKayitIstegi(BaseModel):
-    kayit: dict
-    yerine: str | None = None  # düzeltilen kaydın anahtarı
-
-
-class DefterAnahtar(BaseModel):
-    anahtar: str
-
-
-class DefterBag(BaseModel):
-    kaynak: str
-    iliski: str
-    hedef: str
-    ilk_bolum: int | None = None
-
-
-class DefterHitap(BaseModel):
-    konusan: str
-    muhatap: str
-    hitap: str
-    ilk_bolum: int = 1
-
-
-class WikiIstegi(BaseModel):
-    adres: str | None = None  # boş: kitap adından yeniden tahmin
 
 
 class ProfilKarar(BaseModel):
@@ -1083,110 +1056,6 @@ def defter_takma_ad(slug: str, req: TakmaAdKarari) -> dict:
     return {"ok": True}
 
 
-@app.get("/api/book/{slug}/defter")
-def defter_listesi(slug: str, konum: int | None = Query(None), spoiler: bool = Query(False)) -> dict:
-    """Defter ekranının sekmeleri (kişiler, gruplar, yaratıklar, anılar, nitelikler, yankılar).
-    SPOILER varsayılan GİZLİ: konum verilmezse kitabın okuma konumu kullanılır."""
-    canonical = library.resolve_slug(slug)
-    return defter_ekrani.liste(canonical, _okur_bolumu(canonical, konum, spoiler))
-
-
-@app.get("/api/book/{slug}/defter/sistem")
-def defter_sistem_mesajlari(slug: str, konum: int | None = Query(None), spoiler: bool = Query(False)) -> dict:
-    """Rün biçimi olmayan kitabın ham sistem mesajları ("Sistem mesajları" sekmesi). Spoiler kuralı defterle aynı."""
-    canonical = library.resolve_slug(slug)
-    return defter_ekrani.sistem_mesajlari(canonical, _okur_bolumu(canonical, konum, spoiler))
-
-
-@app.get("/api/book/{slug}/defter/kart")
-def defter_karti(slug: str, kimlik: str, konum: int | None = Query(None), spoiler: bool = Query(False)) -> dict:
-    canonical = library.resolve_slug(slug)
-    kart = defter_ekrani.kart(canonical, kimlik, _okur_bolumu(canonical, konum, spoiler))
-    if kart is None:
-        raise _kayit_bulunamadi()
-    return kart
-
-
-@app.post("/api/book/{slug}/defter/kayit")
-def defter_kayit_yaz(slug: str, req: DefterKayitIstegi) -> dict:
-    """Elle kayıt ekle ya da düzelt (anı, efsun, nitelik, gölge, yankı, yaratık, rün alanı).
-    Elle kayıt rünlerden gelen kaydı gölgeler; yeniden çıkarım onu değiştirmez."""
-    try:
-        anahtar = defter_kayit.elle_yaz(library.resolve_slug(slug), req.kayit, yerine=req.yerine)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"anahtar": anahtar}
-
-
-@app.delete("/api/book/{slug}/defter/kayit")
-def defter_kayit_kaldir(slug: str, req: DefterAnahtar) -> dict:
-    if not defter_kayit.kaldir(library.resolve_slug(slug), req.anahtar):
-        raise _kayit_bulunamadi()
-    return {"ok": True}
-
-
-@app.post("/api/book/{slug}/defter/kayit/geri")
-def defter_kayit_geri(slug: str, req: DefterAnahtar) -> dict:
-    """Elle düzeltmeyi ya da kaldırmayı geri al: rünlerden gelen kayıt yeniden görünür."""
-    if not defter_kayit.geri_al(library.resolve_slug(slug), req.anahtar):
-        raise _kayit_bulunamadi()
-    return {"ok": True}
-
-
-def _defter_bag_dogrula(canonical: str, req: DefterBag) -> None:
-    kimlikler = {r["kimlik"] for r in glossary.get_glossary_rows(canonical)}
-    if req.kaynak not in kimlikler or req.hedef not in kimlikler:
-        raise _kayit_bulunamadi()
-    if req.iliski not in karakter_defteri.DEFTER_ILISKILERI:
-        raise HTTPException(status_code=400, detail=f"Bilinmeyen ilişki: {req.iliski}")
-
-
-@app.post("/api/book/{slug}/defter/bag")
-def defter_bag_ekle(slug: str, req: DefterBag) -> dict:
-    """Elle bağ: onaylı ve `manual` kökenli yazılır; model ya da rün onu ezmez."""
-    canonical = library.resolve_slug(slug)
-    _defter_bag_dogrula(canonical, req)
-    varlik_grafigi.bag_ekle(canonical, req.kaynak, req.iliski, req.hedef,
-                            req.ilk_bolum if req.ilk_bolum is not None else _okuma_konumu(canonical),
-                            None, "manual", 1.0, durum="onaylandi")
-    return {"ok": True}
-
-
-@app.delete("/api/book/{slug}/defter/bag")
-def defter_bag_kaldir(slug: str, req: DefterBag) -> dict:
-    """Bağı reddet: bir daha otomatik önerilmez (elle yeniden eklenebilir)."""
-    canonical = library.resolve_slug(slug)
-    _defter_bag_dogrula(canonical, req)
-    if not (varlik_grafigi.bag_durumu(canonical, req.kaynak, req.iliski, req.hedef, "reddedildi")
-            or varlik_grafigi.bag_durumu(canonical, req.hedef, req.iliski, req.kaynak, "reddedildi")):
-        raise _kayit_bulunamadi()
-    return {"ok": True}
-
-
-@app.post("/api/book/{slug}/defter/hitap")
-def defter_hitap_karari(slug: str, req: DefterHitap) -> dict:
-    """Elle sen/siz kararı: otomatik sayımın önüne geçer ve çeviri kartı bunu kullanır."""
-    try:
-        karakter_defteri.hitap_karari_yaz(library.resolve_slug(slug), req.konusan, req.muhatap, req.hitap,
-                                          req.ilk_bolum)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"ok": True}
-
-
-@app.post("/api/book/{slug}/wiki")
-def wiki_arastir(slug: str, req: WikiIstegi) -> dict:
-    """Wiki araştırmasını (yeniden) başlat; adres verilirse tahmin yerine o kullanılır. Arka planda."""
-    canonical = library.resolve_slug(slug)
-    if req.adres:
-        try:
-            wiki_arastirma.adres_yaz(canonical, req.adres)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    basladi = wiki_arastirma.arka_planda_arastir(canonical)
-    return {"ok": True, "basladi": basladi, "kaynak": wiki_arastirma.kaynak(canonical)}
-
-
 @app.get("/api/book/{slug}/profil")
 def kitap_profili_ekrani(slug: str) -> dict:
     """Kitap profili kartı: önerilen/onaylanan alanlar, kanıtları ve son çıkarım işi (plan Faz 3)."""
@@ -1195,7 +1064,7 @@ def kitap_profili_ekrani(slug: str) -> dict:
 
 @app.post("/api/book/{slug}/profil/karar")
 def kitap_profili_karari(slug: str, req: ProfilKarar) -> dict:
-    """Aday alanı onayla / reddet ya da elle düzelt. Onaylı profil defter işçisini de açar."""
+    """Aday alanı onayla / reddet ya da elle düzelt."""
     canonical = library.resolve_slug(slug)
     try:
         bulundu = profil_cikarim.karar_ver(canonical, req.alan, req.karar, req.deger)
@@ -1610,30 +1479,6 @@ def set_ceviri_asamasi(req: AsamaRequest) -> dict:
     except KeyError:
         raise HTTPException(status_code=400, detail="Bu aşama bu kapsamda açılamaz.")
     return _asama_yaniti()
-
-
-class DefterAnahtariRequest(BaseModel):
-    acik: bool
-
-
-@app.get("/api/settings/defter")
-def get_defter_anahtari() -> dict:
-    """Karakter defteri canlı kuyruğunun durumu (açık mı, kaynak, hangi model)."""
-    return karakter_defteri.ayar_durumu()
-
-
-@app.post("/api/settings/defter")
-def set_defter_anahtari(req: DefterAnahtariRequest) -> dict:
-    """Defteri aç/kapa. Yeniden başlatma GEREKMEZ ve kapatmak BEKLEYEN kuyruğu da
-    durdurur (bölüm sınırında) — düğmenin tek işi harcamayı kesmek.
-
-    Aşama uçlarından AYRI tutuldu: defter bir çeviri aşaması değil, çeviriden
-    sonra koşan arka plan kuyruğu. Aşama panelinin süre ölçümü (`api_olay`,
-    yalnız çeviri amaçları) defteri 0 sn gösterirdi — en pahalı kalemi "bedava"
-    sandıran bir gösterge, göstergesizlikten kötü olurdu.
-    """
-    karakter_defteri.ayarla(req.acik)
-    return karakter_defteri.ayar_durumu()
 
 
 @app.get("/api/settings/model")

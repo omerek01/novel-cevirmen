@@ -592,9 +592,6 @@ export function kur() {
   el("openGlossaryBtn").addEventListener("click", () => {
     if (durum.currentBookSlug) navigate({ view: "glossary", slug: durum.currentBookSlug });
   });
-  el("openDefterBtn").addEventListener("click", () => {
-    if (durum.currentBookSlug) navigate({ view: "defter", slug: durum.currentBookSlug });
-  });
   el("openProfilBtn").addEventListener("click", () => {
     if (durum.currentBookSlug) openKitapProfili(durum.currentBookSlug);
   });

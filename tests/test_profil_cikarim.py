@@ -234,10 +234,10 @@ def test_uc_profil_karti_ve_karar(istemci, monkeypatch):
     pc.profil_oner(KITAP, cagir=_cagir(YANIT))
     v = istemci.get(f"/api/book/{KITAP}/profil").json()
     alan = {a["alan"]: a for a in v["alanlar"]}
-    assert v["profil_var"] is False and v["defter_acik"] is False
+    assert v["profil_var"] is False
     assert alan["ana_karakter"]["model"]["durum"] == "aday" and alan["ana_karakter"]["etkin"] is None
     r = istemci.post(f"/api/book/{KITAP}/profil/karar", json={"alan": "ana_karakter", "karar": "onayla"})
-    assert r.status_code == 200 and r.json()["profil_var"] is True and r.json()["defter_acik"] is True
+    assert r.status_code == 200 and r.json()["profil_var"] is True
     r = istemci.post(f"/api/book/{KITAP}/profil/karar", json={"alan": "sistem_sesi", "karar": "duzelt",
                                                                "deger": ["System", " "]})
     assert {a["alan"]: a for a in r.json()["alanlar"]}["sistem_sesi"]["etkin"] == ["System"]

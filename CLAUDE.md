@@ -1587,11 +1587,11 @@ satırlarıdır; DÜZ PARAGRAF bloğu kapatır (yoksa sonraki rün biçimli sat�
 **Rün biçimi ve yeni kitap (2026-10-16, Faz 2–3).** Ayrıntılı rün ayrıştırıcısı kitaba
 özgüdür: `app/core/runler/<bicim>.py`, profil `run_bicimi` ile seçer (`runler.bicim(p)`;
 SS = `shadow_slave`). Biçimi olmayan kitapta `runler/genel.py` yalnız HAM sistem satırı +
-anahtar sözlüğü üretir, bağ kurmaz; Defter'de "Sistem mesajları" sekmesi (`/defter/sistem`).
+anahtar sözlüğü üretir, bağ kurmaz.
 Yeni kitapta profil boş başlar: `app/core/profil_cikarim.py` ilk 10 bölümden tek ücretsiz
 istekle ADAY alanlar çıkarır (her öneri örnekte birebir alıntı + yerel sayım; tutmayan
 atılır), satırlar `model/aday` — kullanıcı "Kitap profili" kartında onaylamadan hiçbir şey
-değişmez. Onaylı profil o kitapta defter işçisini AÇAR (bölüm başına model çağrısı).
+değişmez.
 Otomatik tetik `pipeline._sozluge_isle` sonunda: kodda profili olmayan, kaynaklı bölümü
 3..30 olan ve daha önce çıkarım koşmamış kitapta bir kez (`KITAP_PROFIL_OTOMATIK=0`
 kapatır; iş kaydı `kitap_profili_cikarim`). Üst sınır canlıdaki eski kitapları kendiliğinden
@@ -1813,18 +1813,12 @@ raporlara girmez.
   Vaka: SS #1021'de alanlar yoktu, öldürülen Dehşet'in adı sözlüğe hiç önerilmedi. Kalan
   eksik parça sayısı sonuçta `terim_alani_eksik`, çeviri izinde ve günlükte (uyarı).
   Analiz yolu (`CEVIRI_ANALIZ`) terim listesini zaten istemez; orada işaret düşürülür.
-* **Hitap onarımı** (`karakter_defteri.hitap_onar`, defter işçisi): VARSAYILAN KAPALI
-  (`CEVIRI_HITAP_ONARIM=1`). Yalnız kararlı/elle çiftler, model "değişiklik yok"
-  diyebilir, benzerlik >= 0,75.
 * **Zamir belirsizliği** (`core/zamir_denetimi.py`): YALNIZ ÖLÇÜM, akışa bağlı değil.
   SS 145 paragraf (%0,26), RSSG 0; isabet örneklenmeden onarım yazılmaz.
 * **Sözlük dışı kayma** (`core/sozluk_kayma.py`, `scripts/sozluk_kayma.py`): çekimler
   köke toplanır, ikinci karşılık >= %8 VE >= 3 geçiş. SS: Captain, Teacher, Knight,
   Description; RSSG: Domain, Inheritance, Hall. `--uygula` otomatik ADAY yazar (kapı +
   bekleme + doğrulama).
-* **Kart destek kapısı** (`CEVIRI_KART_MIN_DESTEK=N`, varsayılan 0 = bugünkü davranış):
-  incelenmemiş model bağı N ayrı bölüm desteği olmadan karta girmez. Karta giren 101
-  model adayı bağın 42'si desteksiz, 26'sı tek bölümlük.
 
 * **Yabancı alfabe** (`translate.alfabe_kalintisi` + `_alfabeyi_onar`, künye
   `chapters.alfabe_kalintisi`, 2026-10-23): model doğru SÖZCÜĞÜ üretiyor ama YANLIŞ
@@ -1874,8 +1868,6 @@ kalır.
 | `SOZLUK_TERIM_OLCUTU` | Hayır | `1` → çeviri isteminde detected_terms ölçütü "adlandıran ve tutarlılık gerektiren ifade" olur (sıradan sözcük, sıradan çoğul ve kayıtlı terime sayı/unvan eklenmiş birleşim girmez) ve sözlük satırı türünü taşır (`Tier -> Kademe  [rütbe]`). Varsayılan kapalı; kapalıyken istem bayt bayt aynıdır. Canlıda AÇIK (2026-11-24, drop-in `sozluk-terim-olcutu.conf`). Ölçüm: `scripts/terim_olcutu_kiyas.py --o-anki` (5 bölüm: kapıya takılan aday 8 → 2, temiz 14 → 15, ihlal 1 → 0) |
 | `CEVIRI_ISTEM_KURALLARI` | Hayır | `1` → sistem talimatına diyalog/anlatım ayrımı, ünlem ve yansıma sözcük karşılıkları, büyük/küçük harfin kaynağı izlemesi ve sistem/rün bloğu biçim kuralları girer; kısalma, terim alanı ve hizalama onarımında yeniden denemeye reddin sebebi söylenir (`translate._ret_notu`). Varsayılan kapalı. ÖLÇÜLDÜ (2026-11-24, 12 SS bölümü, 3.8 Flash, kör 2.5 Pro hakem; `reports/istem-kurallari-2026-11-24/RAPOR.md`): hedef hatalar taban yolda da yok, anlam/akıcılık/tutarlılık farkı gürültü tabanı (L2:L) içinde. Kullanıcı okurken kendisi denemek için canlıda AÇIK (2026-11-24, drop-in `ceviri-istem-kurallari.conf`; geri almak: dosyayı sil, `daemon-reload` + restart). Lakap ve aile adı politikası (`translate.LAKAP_AILE_KURALI`, 2026-11-24) bayraksızdır: çeviri, terim önerisi, sınıflama ve doğrulama aynı metni kullanır |
 | `oneri_modeli` (ayar tablosu, ortam değişkeni değil) | Hayır | Sözlük "Öner" düğmesinin (`translate.suggest_term`) modeli: tanınan bir ad kayıtlıysa zincir onunla kurulur (`translate.oneri_zinciri`), boşsa seçili çeviri zinciri. Canlıda `vertex/gemini-3.8-flash` (2026-11-24): seçili Argon 429 + 3.6 Flash 503 iken öneri 18-72 sn sürüyor ya da düşüyordu. Ölçüm (3 terim): 3.8 Flash 1,5-2 sn doğru; 3.1 Pro önizleme ~5 sn aynı; 2.5 Pro ~5 sn ve Türkçe karşılığı vermedi. Canlı uçta yeniden başlatma sonrası ilk çağrı ~30 sn (soğuk Vertex istemcisi), sonra 3-4 sn |
-| `CEVIRI_GRAFIK` | Hayır | `1` → çeviri isteğine karakter defteri kartı (`karakter_defteri.kart_metni`): yalnız parçada geçen kişilerin takma adı, hitabı belirleyen ilişkisi (lideri/öğretmeni/akrabası) ve kararlı sen/siz çifti; "KURAL DEĞİLDİR" başlıklı bağlam. Yalnız N−1'e kadarki bilgi. Varsayılan kapalı; kapalıyken istem bayt bayt aynı. Ölçüm kolu `anlam_kiyas.py` J (H + kart), gürültü tabanı H2 |
-| `KARAKTER_DEFTERI` | Hayır | `1` → karakter defteri canlı kuyruğu (`core/karakter_defteri.py`): kaydedilen her bölüm için ARKA PLANDA tek çağrı (hizalı EN+TR → varlık, bağ, sen/siz hitabı, sıradan sözcük). Okuma süren çeviri varken bekler (`budget.etkilesimli_var`), hata çeviriyi etkilemez. Varsayılan kapalı. Kitap listesi `KARAKTER_DEFTERI_KITAPLAR` (boş/verilmemiş = profili olan her kitap: kod kaydı ya da onaylı DB satırı), model kayıtlı `defter_modeli` ayarı (2026-11-24; canlıda `vertex/gemini-3.1-pro-preview`, çeviri seçimini ezer) > **SEÇİLİ çeviri modeli** > `DEFTER_MODELI` > `vertex/gemini-3.8-flash` (tek halka, düşme yok; 2026-10-23 kullanıcı kararı "defter hangi çeviri aracı açıksa o yazsın" — önce seçim HİÇ okunmuyordu ve ölçüm 1117 bölümün tamamının seçilenden BAŞKA modelle, 21,49 $'a işlendiğini gösterdi; seçim defteri de sürüklediği için ücretli model seçmek defter koşusunu da pahalılaştırır, aynı profille Argon ~57 $), düşünme `DEFTER_DUSUNME` (boş = `low`; `low`/`high` düzey, sayı bütçe — Argon bütçeyi ve `minimal`i 400 ile reddeder, bkz. `_DUSUNME_BUTCESI_REDDEDENLER`) |
 
 Sunucuda bu bayraklar `.env` yerine systemd ek dosyasıyla verilir
 (`/etc/systemd/system/novel-cevirmen.service.d/*.conf`, `Environment=AD=değer`):
@@ -1883,24 +1875,17 @@ uygulama `.env`'i `load_dotenv(override=False)` ile yükler, systemd'nin verdiğ
 Bayrağı değiştirmek `.env`e dokunmayı gerektirmez; `daemon-reload` + servis yeniden başlatma yeter.
 Kollar arası kör kıyas: `scripts/anlam_kiyas.py` (`hazirla` → `calistir` → `yargila` /
 `yargila-bolum` → `ozet` / `ozet-bolum`); kollar `KOLLAR` sözlüğündeki bayrak kümeleridir.
-Karakter defteri pilot/doldurma: `scripts/karakter_defteri.py` (`--kuru`, `--taban`,
+**Karakter defteri** (2026-12-07 kullanıcı kararı: canlı işçi, Defter ekranı, çeviri kartı
+`CEVIRI_GRAFIK`, hitap onarımı ve wiki araştırması KALDIRILDI; "kullanışlı değil, boşuna çeviri
+istemi harcıyor"). Kalan: elle çalışan çıkarım betiği ve topladığı tablolar (`defter_iddia`,
+`varlik_bag`…); sözlük incelemesi takma ad/tür önerisini bu tablolardan okur
+(`karakter_defteri.sozluk_nedenleri`, `/defter/takma-ad`). Yeni bölüm artık defterden geçmez.
+Pilot/doldurma: `scripts/karakter_defteri.py` (`--kuru`, `--taban`,
 `--pilot N --calistir`, `--from/--to --es K --calistir`, `--uzlastir`, `--metrik`, `--ornek`).
 Bölümler bağımsız işlenir (N−1 zinciri yok), paralel koşar. Bağlar `varlik_bag`a yalnız
 `aday` yazılır; hitap tablosu geçmiş çeviriyi ölçer, elle karar (`defter_hitap_karar`) üstündür.
 `hitap_uyumu` (ölçüm) gruba hitabı (`cogul`/`belirsiz`) SAYMAZ: çoğul "siz" tekil çiftin "sen"iyle
-çelişki değildir (2026-10-15, eski işaretlerin ~%63'ü bu yanlış alarmdı). Kartlı istem ret
-alırsa parça önce aynı modelde KARTSIZ denenir (3.8 Flash SS 596'yı kartla telif gerekçesiyle
-reddediyordu).
-
-**Defter ekranı** (2026-10-15, `js/defter.js`, `core/defter_ekrani.py`): kişiler, gruplar,
-yaratıklar, anılar (efsunlarıyla), nitelikler, gölge/yankılar; karakter kartı; elle düzenleme.
-Rün mesajları `core/defter_kayit.py`nin `defter_kayit` tablosuna sözlükte OLMAYAN adlar dahil
-yazılır (`varlik_bag` yalnız sözlüklü adları tutar); çeviri akışı yeni bölümü katar
-(`pipeline._sozluge_isle`), `scripts/karakter_defteri.py --run-kayit` baştan kurar (API'siz,
-990 bölüm ~1,6 sn). Köken `sistem` | `elle`: aynı anahtarda elle kayıt kazanır, `silindi=1` elle
-satır "kaldırıldı" işaretidir ve yeniden çıkarım onu diriltmez. Alanların geçmişi tutulur;
-spoiler süzgeci sunucudadır (`/api/book/{slug}/defter*`, varsayılan okuma konumu, `spoiler=true`
-tüm kitap). Elle bağ `manual`+`onaylandi`, bağ kaldırma `reddedildi` yazar.
+çelişki değildir (2026-10-15, eski işaretlerin ~%63'ü bu yanlış alarmdı).
 
 **BAŞLIKSIZ RÜN SATIRLARI** (2026-10-15, kullanıcı bildirimi: "848'den sonra gölge parçası
 güncellenmedi"). Sonraki bölümlerde Sunny rün listesini `Name:` başlığıyla AÇMADAN tek satıra

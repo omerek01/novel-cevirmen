@@ -13,8 +13,7 @@ Kurallar (projenin kanıt ilkesi, `sozluk_tarama` / `varlik_cikarim` ile aynı):
     dizinin her basamağı ve her kategori terimi örnekte geçer). Tutmayan atılır.
   * Kullanıcının kararı ezilmez: alanın `manual` satırı ya da onaylanmış/reddedilmiş `model`
     satırı varsa o alan yeniden yazılmaz; koddaki kayıtta (SS) bulunan alan hiç önerilmez.
-  * Onay bedeli: profili olan kitapta defter işçisi açılır (`karakter_defteri.kitap_acik`,
-    bölüm başına model çağrısı). Arayüz bunu söyler; otomatik onay YOK.
+  * Otomatik onay YOK: aday alan kullanıcı onaylayana kadar hiçbir şeyi değiştirmez.
 
 Otomatik tetik (`gerekirse_baslat`, `pipeline`): kodda profili olmayan kitapta kaynağı olan bölüm
 sayısı `OTOMATIK_MIN`..`OTOMATIK_UST` arasındaysa ve kitap için daha önce çıkarım koşmadıysa
@@ -378,8 +377,6 @@ def karar_ver(book_slug: str, alan: str, karar: str, deger=None) -> bool:
 
 def ekran(book_slug: str) -> dict:
     """Kitap profili kartının verisi. `etkin`: istemlere/denetimlere fiilen giren değer."""
-    from . import karakter_defteri
-
     kod = varlik_grafigi.KITAP_PROFILLERI.get(book_slug) or {}
     etkin = varlik_grafigi.profil(book_slug) or {}
     satirlar = kitap_profili.satirlar(book_slug)
@@ -389,7 +386,6 @@ def ekran(book_slug: str) -> dict:
         elle = next((r for r in satirlar if r["alan"] == alan and r["origin"] == "manual"), None)
         alanlar.append({"alan": alan, "kod": alan in kod, "etkin": etkin.get(alan), "model": model, "elle": elle})
     return {"alanlar": alanlar, "kod_profili": bool(kod), "profil_var": bool(etkin),
-            "defter_acik": karakter_defteri.kitap_acik(book_slug),
             "cikarim": {"calisiyor": calisiyor(book_slug), "son": son_cikarim(book_slug),
                         "on_tarama_varsayilan": on_tarama_acik()}}
 

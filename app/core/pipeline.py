@@ -13,8 +13,8 @@ import sqlite3
 import threading
 import time
 
-from . import api_durum, bilgi_delta, budget, cache, ceviri_asamalari, defter_kayit, glossary, karakter_defteri, library, sozluk_dogrulama, synthetic, varlik_grafigi
-from . import profil_cikarim, terim_ornek, wiki_arastirma
+from . import api_durum, bilgi_delta, budget, cache, ceviri_asamalari, glossary, library, sozluk_dogrulama, synthetic, varlik_grafigi
+from . import profil_cikarim, terim_ornek
 from . import fetch as _fetch_mod
 from . import translate as _translate_mod
 # `_chapter_no`: URL'den bölüm numarası. TEK tanım fetch.py'de — ikinci bir
@@ -307,18 +307,6 @@ def _sozluge_isle(
             varlik_grafigi.bolumden_sistem_baglari(slug, chapter_no, kaynak_metin)
         except sqlite3.Error:
             pass
-        # DEFTER KAYITLARI: aynı rünlerden anı/efsun/gölge/yaratık/rün listesi — sözlükte
-        # olmayan adlar dahil (defter ekranı). API'siz; hatası çeviriyi düşürmez.
-        try:
-            defter_kayit.bolumden(slug, chapter_no, kaynak_metin)
-        except sqlite3.Error:
-            pass
-        # WİKİ ARAŞTIRMASI: yeni kitapta İLK iş (ilk bölümde, profilden önce) — hayran wikisi
-        # bulunur, karakter sayfaları bölüm dipnotlarıyla saklanır. Ücretsiz, arka planda.
-        try:
-            wiki_arastirma.gerekirse_baslat(slug)
-        except sqlite3.Error:
-            pass
         # KİTAP PROFİLİ (Faz 3, soğuk başlangıç): yeni kitabın ilk bölümleri önbelleğe girince
         # bir kez arka planda profil ADAYLARI çıkarılır. Onaysız aday hiçbir şeyi değiştirmez.
         try:
@@ -452,17 +440,6 @@ def _onbellek_kaynagi(url: str) -> dict | None:
     }
 
 
-def _defter_kartlari(book_slug: str, chapter_no) -> dict | None:
-    """`CEVIRI_GRAFIK=1` ise karakter defteri kartları (yalnız N−1'e kadarki bilgi). Varsayılan
-    kapalı: kapalıyken çeviri istemi bayt bayt aynıdır. Hata çeviriyi düşürmez."""
-    if os.getenv("CEVIRI_GRAFIK", "0") != "1" or type(chapter_no) is not int:
-        return None
-    try:
-        return karakter_defteri.ceviri_kartlari(book_slug, chapter_no - 1)
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _terim_ornekleri(book_slug: str, chapter_no, kaynak: str | None, glossary, kosullar) -> list[dict] | None:
     """`CEVIRI_TERIM_ORNEK=1` ise sorunlu terimler için önceki bölümlerden kullanım örneği (Faz 4).
     Varsayılan kapalı: kapalıyken istem bayt bayt aynıdır. Hata çeviriyi düşürmez."""
@@ -551,7 +528,6 @@ def _do_fetch_translate_save(
     # prefetch, toplu çeviri ve "yeniden çevir" aynı sırayı kullanır. Yola göre ayrı
     # zincir DENENDİ ve kaldırıldı (2026-08-17, kullanıcı kararı) — okumanın gövdesi
     # prefetch'ten geldiği için ucuz zincir pratikte çevirinin ÇOĞUNU belirliyordu.
-    defter = _defter_kartlari(book_slug, chapter.get("chapter_no"))
     terim_ornekleri = _terim_ornekleri(book_slug, chapter.get("chapter_no"), chapter.get("text"),
                                        book_glossary, book_kosullar)
     if background:
@@ -563,20 +539,18 @@ def _do_fetch_translate_save(
             result = translate_chapter(
                 chapter["text"], api_key=api_key, glossary=book_glossary,
                 prev_context=prev_context, kosullar=book_kosullar,
-                anlam_denetimi=_anlam_tanimlari(book_slug), bolum_no=chapter.get("chapter_no"), defter=defter,
+                anlam_denetimi=_anlam_tanimlari(book_slug), bolum_no=chapter.get("chapter_no"),
                 terim_ornekleri=terim_ornekleri,
                 **_roman_baglami(book_slug, url, chapter.get("prev_url"), chapter.get("chapter_no")),
             )
     else:
-        # Okuyucu bekliyor: yan işler (karakter defteri) bu sürede kotaya dokunmaz.
-        with budget.etkilesimli_ceviri():
-            result = translate_chapter(
-                chapter["text"], api_key=api_key, glossary=book_glossary,
-                prev_context=prev_context, kosullar=book_kosullar,
-                anlam_denetimi=_anlam_tanimlari(book_slug), bolum_no=chapter.get("chapter_no"), defter=defter,
-                terim_ornekleri=terim_ornekleri,
-                **_roman_baglami(book_slug, url, chapter.get("prev_url"), chapter.get("chapter_no")),
-            )
+        result = translate_chapter(
+            chapter["text"], api_key=api_key, glossary=book_glossary,
+            prev_context=prev_context, kosullar=book_kosullar,
+            anlam_denetimi=_anlam_tanimlari(book_slug), bolum_no=chapter.get("chapter_no"),
+            terim_ornekleri=terim_ornekleri,
+            **_roman_baglami(book_slug, url, chapter.get("prev_url"), chapter.get("chapter_no")),
+        )
 
     # Sözlüğe işleme uçuşun İÇİNDE: eklenen terimler künyenin parçası ve bölümle
     # birlikte cache'e yazılıyor, böylece bölüm ikinci açılışta (önbellek isabeti)
@@ -648,8 +622,6 @@ def _do_fetch_translate_save(
     # BİLGİ GRAFİĞİ (Faz 2A, canlı mod): çeviri KAYDEDİLDİKTEN SONRA bölüm delta
     # kuyruğuna girer. Çıkarım okumayı ASLA beklemez ve hatası çeviriyi geri almaz.
     bilgi_delta.canli_kuyruga_ekle(book_slug, chapter.get("chapter_no"))
-    # KARAKTER DEFTERİ: bayrak ve kitap açıksa arka plan çıkarımı; asla fırlatmaz.
-    karakter_defteri.kuyruga_ekle(book_slug, chapter.get("chapter_no"))
     return payload
 
 

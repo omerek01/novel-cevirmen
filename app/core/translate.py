@@ -1469,8 +1469,6 @@ _CEVIRI_IZ = ContextVar("ceviri_iz", default=None)
 _BELLEK_METNI = ContextVar("bellek_metni", default=None)
 # Bölüm özeti zinciri bloğu (`ozet_zinciri`, CEVIRI_OZET=1); None ise istem değişmez.
 _OZET_METNI = ContextVar("ozet_metni", default=None)
-# Karakter defteri anlık görüntüsü (`CEVIRI_GRAFIK`); kart parça başına `_translate_chunk`ta kurulur.
-_DEFTER_KARTLARI = ContextVar("defter_kartlari", default=None)
 # Terim kullanım örnekleri (`terim_ornek`, CEVIRI_TERIM_ORNEK=1); blok parça başına kurulur.
 _TERIM_ORNEKLERI = ContextVar("terim_ornekleri", default=None)
 
@@ -1507,13 +1505,12 @@ def _izli_uret(*args, **kwargs):
 def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_context="",
                       kosullar=None, anlamlar=None, bolum_no=None, anlam_denetimi=None,
                       *, book_slug=None, bolum_url=None, onceki_bolum=None,
-                      bellek_havuzu=None, defter=None, terim_ornekleri=None,
+                      bellek_havuzu=None, terim_ornekleri=None,
                       hafif=False) -> dict:
     """Çeviri denemesini izler; başarısız deneme eski chapter kaydını değiştirmez.
 
-    `defter`: karakter defteri anlık görüntüsü (`karakter_defteri.ceviri_kartlari`); verilirse
-    her parçaya yalnız o parçada geçen kişilerin kartı eklenir. None -> istem aynen kalır.
-    `terim_ornekleri`: `terim_ornek.hazirla` çıktısı; aynı kuralla parça başına eklenir.
+    `terim_ornekleri`: `terim_ornek.hazirla` çıktısı; her parçaya yalnız o parçada geçen
+    terimlerin örnekleri eklenir. None -> istem aynen kalır.
     `hafif`: okuyucunun tek paragraf önerisi için (bkz. `_translate_chapter_impl`)."""
     from . import ceviri_baglam, ceviri_izleri
     acik = (ceviri_asamalari.acik("analiz") or ceviri_asamalari.acik("kalite")
@@ -1525,7 +1522,6 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     roman_token = _ROMAN_URETIM.set(None)
     bellek_token = _BELLEK_METNI.set(None)
     ozet_token = _OZET_METNI.set(None)
-    defter_token = _DEFTER_KARTLARI.set(defter or None)
     ornek_token = _TERIM_ORNEKLERI.set(terim_ornekleri or None)
     if terim_olcutu_acik() and book_slug:
         from . import glossary as _sozluk  # geç içe aktarma: glossary translate'i kullanır
@@ -1551,7 +1547,6 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     finally:
         _SOZLUK_TURLERI.reset(tur_token)
         _TERIM_ORNEKLERI.reset(ornek_token)
-        _DEFTER_KARTLARI.reset(defter_token)
         _OZET_METNI.reset(ozet_token)
         _BELLEK_METNI.reset(bellek_token)
         _ROMAN_URETIM.reset(roman_token)
@@ -3687,20 +3682,14 @@ def _translate_chunk(
     baglam = _ROMAN_URETIM.get()
     bellek = _BELLEK_METNI.get()
     ozet = _OZET_METNI.get()
-    defter = _DEFTER_KARTLARI.get()
     system = sistem_talimati()  # bayrak kapalıyken None: çağrı varsayılanı (bayt bayt eski)
-    kartsiz = user  # ret yedeği: kartın eklenmediği istem (önekler ikisine de eklenir)
-    if defter:
-        from . import karakter_defteri
-        kart = karakter_defteri.kart_metni(defter, en_paras)
-        if kart:
-            user = kart + "\n\n" + user
+    kartsiz = user  # ret yedeği: örnek bloğunun eklenmediği istem (önekler ikisine de eklenir)
     ornekler = _TERIM_ORNEKLERI.get()
     if ornekler:
         from . import terim_ornek
         blok = terim_ornek.metin(ornekler, en_paras)
         if blok:
-            user = blok + "\n\n" + user  # kart gibi: ret alırsa parça örneksiz denenir
+            user = blok + "\n\n" + user  # ret alırsa parça örneksiz denenir
     for onek in (bellek, ozet):
         if onek:
             user, kartsiz = onek + "\n\n" + user, onek + "\n\n" + kartsiz
@@ -3715,11 +3704,11 @@ def _translate_chunk(
     out = _parse_response(response.text)
     if out.get("gecersiz"):
         ret = api_durum.ret_kaydet(model) or _ret_denemesi(model)
-        # Kartlı istem ret aldıysa parça KARTSIZ yeniden denenir (önce aynı model): Faz 3'te
-        # 3.8 Flash SS 596'yı kartla her denemede telif gerekçesiyle reddetti, kartsız
-        # çevirdi. Kart en kötü durumda bugünkü yola döner; kartsızda istem değişmez.
+        # Örnek bloklu istem ret aldıysa parça bloksuz yeniden denenir (önce aynı model): eski
+        # defter kartıyla 3.8 Flash SS 596'yı her denemede telif gerekçesiyle reddetmiş,
+        # bloksuz istemi çevirmişti. Blok en kötü durumda bugünkü yola döner.
         if kartsiz != user:
-            logging.getLogger(__name__).info("kartlı istem ret aldı (%s); parça kartsız deneniyor", model)
+            logging.getLogger(__name__).info("örnekli istem ret aldı (%s); parça örneksiz deneniyor", model)
         out, model = (_reti_asarak_uret(client_factory, models, model, kartsiz, [ret], system=system)
                       if system else _reti_asarak_uret(client_factory, models, model, kartsiz, [ret]))
     if baglam is not None:

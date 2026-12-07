@@ -1,8 +1,8 @@
 /* KİTAP PROFİLİ kartı (2026-10-16, plan Faz 3): yeni kitabın ilk bölümlerinden önerilen profil
    alanları, kanıt alıntılarıyla; her alan Onayla / Reddet / Düzelt.
 
-   Onaylanmamış öneri hiçbir istem ya da denetime girmez (sunucu kuralı). Onaylı profil o kitapta
-   karakter defterini de açar — kart bunu açıkça söyler. Veri sunucudadır (`/api/book/{slug}/profil`);
+   Onaylanmamış öneri hiçbir istem ya da denetime girmez (sunucu kuralı).
+   Veri sunucudadır (`/api/book/{slug}/profil`);
    saf mantık `kitap-profili-yardimci.js`te (Node testli). */
 
 import { diyalogAc, diyalogKapat } from "./diyalog.js";
@@ -79,9 +79,6 @@ function ciz() {
   const bekleyen = bekleyenSayisi(v);
   ozet.append(oge("p", "profil-ozet-baslik", v.kod_profili ? "Bu kitabın profili kodda tanımlı"
     : bekleyen ? `${bekleyen} alan onayını bekliyor` : v.profil_var ? "Profil etkin" : "Profil yok"));
-  ozet.append(oge("p", "modal-hint", v.defter_acik
-    ? "Karakter defteri bu kitapta çalışıyor: her yeni bölümde bir model çağrısı yapar."
-    : "Onayladığın ilk alanla birlikte bu kitapta karakter defteri de çalışmaya başlar (her yeni bölümde bir model çağrısı)."));
   ic.push(ozet);
 
   for (const a of siraliAlanlar(v)) ic.push(alanKarti(a));

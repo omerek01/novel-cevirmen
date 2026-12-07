@@ -65,9 +65,8 @@ KOLLAR = {
     # I: canlıya benzeyen H + bölüm özeti zinciri (AI Novel Translation yöntemi). Zincir
     # ancak ardışık bölümler kolun içinde SIRAYLA çevrilince kurulur: --es 1 ile koşturun.
     "I": {"CEVIRI_ANALIZ": "0", "CEVIRI_STIL": "1", "CEVIRI_BELLEK": "0", "CEVIRI_KALITE": "0", "SOZLUK_SIRADAN": "1", "CEVIRI_OZET": "1", "CEVIRI_GRAFIK": "0"},
-    # Karakter defteri: J = H + parçadaki kişilerin kartları (takma ad, hitabı belirleyen
-    # ilişki, kararlı sen/siz). H2 = H'nin kopyası (gürültü tabanı). Kartlar `hazirla --db`
-    # ile defteri taşıyan veritabanından örneğe konur (`defter`).
+    # H2 = H'nin kopyası (gürültü tabanı). J eskiden H + karakter defteri kartıydı; kart
+    # 2026-12-07'de kaldırıldı, J artık H ile aynı istemi kurar (eski ölçümler için duruyor).
     "H2": {"CEVIRI_ANALIZ": "0", "CEVIRI_STIL": "1", "CEVIRI_BELLEK": "0", "CEVIRI_KALITE": "0", "SOZLUK_SIRADAN": "1", "CEVIRI_OZET": "0", "CEVIRI_GRAFIK": "0"},
     "J": {"CEVIRI_ANALIZ": "0", "CEVIRI_STIL": "1", "CEVIRI_BELLEK": "0", "CEVIRI_KALITE": "0", "SOZLUK_SIRADAN": "1", "CEVIRI_OZET": "0", "CEVIRI_GRAFIK": "1"},
     # İstem kuralları (2026-11-24): L = canlı yol (J + yeni terim ölçütü), M = L + diyalog/ünlem/
@@ -378,13 +377,6 @@ from core import glossary as g
 def ro(): return sqlite3.connect('file:' + CANLI_DB + '?mode=ro', uri=True)
 g._connect = ro
 p = json.loads(YUK); c = ro(); c.row_factory = sqlite3.Row
-kd = None
-if p.get('defter_kod'):  # canlı ağaçta olmayan modül: deney koduyla yüklenir
-    import types, core
-    kd = types.ModuleType('core.karakter_defteri'); kd.__package__ = 'core'
-    sys.modules['core.karakter_defteri'] = kd
-    exec(compile(p['defter_kod'], '<deney-karakter_defteri>', 'exec'), kd.__dict__)
-    kc = ro()  # Row fabrikasız bağlantı: modül demet bekler
 for no in p['bolumler']:
     r = c.execute("select * from chapters where book_slug=? and chapter_no=? and source_text is not null "
                   "and ifnull(content_type,'text')!='html' order by created_at desc", (p['kitap'], no)).fetchone()
@@ -402,7 +394,7 @@ for no in p['bolumler']:
         'previous': ({'url': o['url'], 'book_slug': o['book_slug'], 'chapter_no': o['chapter_no'],
                       'source': (o['raw_source'] or o['source_text']), 'hizali_kaynak': o['source_text'] or '',
                       'translation': o['translation'] or ''} if o else None),
-        'havuz_satirlari': havuz, 'defter': kd.ceviri_kartlari(p['kitap'], no - 1, conn=kc) if kd else None},
+        'havuz_satirlari': havuz},
         ensure_ascii=True), flush=True)
 '''
 
@@ -444,8 +436,7 @@ def cevir(kol, x):
             r = t.translate_chapter(x['source'], '', glossary=x['glossary'], kosullar=x.get('conditions') or {},
                 models=(p['model'],), prev_context=x.get('prev_context') or '', bolum_no=x['chapter_no'],
                 book_slug=x['book_slug'], bolum_url=x['url'] + '#' + kol, onceki_bolum=onceki,
-                bellek_havuzu=x.get('bellek_havuzu') or [],
-                defter=x.get('defter') if os.environ.get('CEVIRI_GRAFIK') == '1' else None)
+                bellek_havuzu=x.get('bellek_havuzu') or [])
             satir.update(translation=r['translation'], source=r['source'], model=r.get('model'), deneme=deneme + 1)
             satir.pop('hata_turu', None); satir.pop('hata_mesaji', None)
             izler = iz.iz_oku(x['url'] + '#' + kol)
@@ -515,8 +506,6 @@ def hazirla(a):
     bolumler = [int(x) for x in a.bolumler.split(",")]
     ornekler = []
     yuk = {"kitap": a.kitap, "bolumler": bolumler, "havuz": a.havuz}
-    if a.db:  # karakter defterini taşıyan kopya: örneklere `defter` kartları konur
-        yuk["defter_kod"] = (KOK / "app/core/karakter_defteri.py").read_text(encoding="utf-8")
     for x in _uzak(_sabitle(_HAZIRLA, a.db or CANLI_DB), yuk):
         x["bellek_havuzu"] = ceviri_bellek.havuz_kur(x.pop("havuz_satirlari"))
         ornekler.append(x)
@@ -719,7 +708,7 @@ def main():
     alt = p.add_subparsers(dest="komut", required=True)
     h = alt.add_parser("hazirla"); h.add_argument("--kitap", default="shadow-slave")
     h.add_argument("--bolumler", required=True); h.add_argument("--havuz", type=int, default=30)
-    h.add_argument("--db", help="defteri taşıyan sunucu veritabanı (salt okunur); verilirse örneklere kart konur")
+    h.add_argument("--db", help="örneklerin okunacağı sunucu veritabanı (salt okunur); verilmezse canlı DB")
     h.add_argument("--cikti", required=True); h.set_defaults(f=hazirla)
     c = alt.add_parser("calistir"); c.add_argument("--veri", required=True)
     c.add_argument("--kollar", default="A,A2,B,C,D,E"); c.add_argument("--model", default="vertex/gemini-3.6-flash")

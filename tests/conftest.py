@@ -37,14 +37,9 @@ def temp_db(tmp_path, monkeypatch):
     # Kalite denetimi gerçek model çağırır; kendi testleri açıkça etkinleştirir.
     monkeypatch.setenv("CEVIRI_KALITE", "0")
     monkeypatch.setenv("CEVIRI_ANALIZ", "0")
-    # Karakter defteri işçisi gerçek model çağırır ve thread açar; kendi testleri açar.
-    monkeypatch.setenv("KARAKTER_DEFTERI", "0")
-    monkeypatch.setenv("CEVIRI_GRAFIK", "0")
     # Yeni kitapta otomatik profil çıkarımı thread açıp gerçek model çağırır; kendi testleri açar.
     monkeypatch.setenv("KITAP_PROFIL_OTOMATIK", "0")
     monkeypatch.setenv("SOZLUK_ON_TARAMA", "0")
-    # Wiki araştırması thread açıp Fandom'a gerçek istek atar; kendi testleri sahte `getir` verir.
-    monkeypatch.setenv("WIKI_ARASTIRMA", "0")
     # Kredi göstergesi Google Monitoring'e gerçek istek atar; kendi testleri sahte seri verir.
     monkeypatch.setenv("VERTEX_KREDI", "0")
     yield

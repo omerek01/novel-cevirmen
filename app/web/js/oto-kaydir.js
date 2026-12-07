@@ -74,7 +74,7 @@ export function otoKaydirAkiyor() {
 
 function okuyucuAcik() {
   const v = el("readerView");
-  // Açık bir diyalog (ayarlar, terim paneli, defter…) okumayı böler: metin altından akmasın.
+  // Açık bir diyalog (ayarlar, terim paneli…) okumayı böler: metin altından akmasın.
   return v && !v.hidden && !document.querySelector("dialog[open]");
 }
 
