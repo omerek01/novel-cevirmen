@@ -75,6 +75,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
     daha yeni" sorusuyla baş başa bırakırdı.
     """
     assert translate.SECILEBILIR_ADLAR == (
+        "wayfinder/ucretsiz",  # 2026-12-08: çok modelli ücretsiz çeviri (B seçeneği)
         "gemini-4-hydrogen",  # 2026-12-08: ücretsiz katmanda, Gemini 4'ün tek ücretsizi
         "gemini-3.8-flash",
         "gemini-3.7-flash",

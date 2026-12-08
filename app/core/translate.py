@@ -18,7 +18,8 @@ import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from contextvars import ContextVar
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as _SureDoldu
+from contextvars import ContextVar, copy_context
 import uuid
 
 try:
@@ -393,6 +394,37 @@ def _explabs_modeli(model: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# WAYFINDER — ÜCRETSİZ ÇOK MODELLİ ÇEVİRİ (2026-12-08, kullanıcı kararı: "B seçeneği")
+# ---------------------------------------------------------------------------
+# WMT26'daki Wayfinder sisteminin hafif hâli. Seçilince bölümü adayların HEPSİ aynı anda
+# çevirir (`_wayfinder_cevir`). ESAS, sıradaki ilk başarılı adaydır; hakem başka adayın
+# paragrafını YALNIZ esasta açık bir hata varsa alır. Paragraf paragraf "en iyisini seç"
+# (A seçeneği) bilerek seçilmedi: farklı modellerin paragrafları karışınca üslup ve sen/siz
+# hitabı paragraftan paragrafa değişebiliyor; makale de gereksiz yeniden yazmanın yeni hata
+# getirdiğini söylüyor. 2110 denemesinde Claude'un kör seçiminde Hydrogen önde çıktı (20/45).
+# Süre: Kimi bölümü ~8 dk'da çeviriyor; WAYFINDER_SURE_SN dolunca bitmeyen aday beklenmez.
+# Sahte halka (`WAYFINDER_MODELI`) yalnız bölüm çevirisinde anlam taşır; paragraf önerisi
+# ve zinciri doğrudan kullanan öteki yollar esas adayın zinciriyle çalışır, çünkü
+# `_generate_with_fallback` sahte halkayı zincirden atar.
+WAYFINDER_MODELI = "wayfinder/ucretsiz"
+WAYFINDER_ADAYLARI = (  # sıra = esas tercihi
+    "gemini-4-hydrogen",
+    "orca/tencent/hy4-preview-free",
+    "moonshotai/kimi-k3.1-pro",
+)
+WAYFINDER_SURE_SN = 240.0
+# Hakem GPT-6 Luna: 2110 denemesinde (2026-12-08) kullanıcı onun seçimlerini iyi buldu; çeviride ise
+# zayıftı, o yüzden aday değil. Luna çalışmazsa ücretsiz Gemini hakemlik yapar.
+WAYFINDER_HAKEM_ZINCIRI = ("explabs/gpt-6-luna:free", "gemini-4-hydrogen", PRIMARY_TRANSLATION_MODEL)
+WAYFINDER_BILGI = {
+    "etiket": "Wayfinder (Hydrogen + Hy4 + Kimi, hakem GPT-6 Luna)",
+    "kisa": "Wayfinder",
+    "not": "Üç ücretsiz model aynı anda çevirir; Hydrogen esas, hakem GPT-6 Luna başka adayın "
+           "paragrafını yalnız açık hatada alır. Bölüm başına 4 çağrı, tek modelden yavaş.",
+}
+
+
+# ---------------------------------------------------------------------------
 # VERTEX AI — AYNI Gemini modeli, Google Cloud faturasıyla (2026-09-26)
 # ---------------------------------------------------------------------------
 # Kullanıcı kararı. Hesaptaki Google Cloud deneme kredisi (~300 $, 90 gün,
@@ -569,6 +601,7 @@ def gemini_modeli(model: str | None) -> bool:
         and not _orca_modeli(model)
         and not _cohere_modeli(model)
         and not _explabs_modeli(model)
+        and model != WAYFINDER_MODELI
         and not _vertex_modeli(model)
     )
 
@@ -683,6 +716,7 @@ GRUP_SANDBASE = "SandBase · ücretsiz"
 GRUP_ORCA = "OrcaRouter · ücretsiz"
 GRUP_COHERE = "Cohere · ücretsiz deneme"
 GRUP_EXPLABS = "Experiential Labs · ücretsiz"
+GRUP_WAYFINDER = "Wayfinder · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
 
@@ -696,7 +730,8 @@ def _secenek(ad: str, bilgi: dict, grup: str, ucretli: bool = False) -> dict:
 
 
 SECILEBILIR_MODELLER = (
-    tuple(_secenek(m["ad"], m, GRUP_GEMINI) for m in GEMINI_SECENEKLERI)
+    (_secenek(WAYFINDER_MODELI, WAYFINDER_BILGI, GRUP_WAYFINDER),)
+    + tuple(_secenek(m["ad"], m, GRUP_GEMINI) for m in GEMINI_SECENEKLERI)
     + tuple(_secenek(ad, b, GRUP_NVIDIA) for ad, b in NVIDIA_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_SANDBASE) for ad, b in SANDBASE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_ORCA) for ad, b in ORCA_MODELLER.items())
@@ -740,6 +775,9 @@ def zincir_kur(secili: str | None = None) -> tuple[str, ...]:
     # Gemini 4 seçiliyse araya ÜCRETLİ 3.1 Pro girer (2026-11-27, kullanıcı kararı):
     # bu deneme hesabında dört Gemini 4 de aynı anda 429 verirken 3.1 Pro açık döndü.
     yedek = (GEMINI4_YEDEK_MODELI,) if secili.startswith("vertex/gemini-4-") else ()
+    if secili == WAYFINDER_MODELI:
+        # Sahte halkanın ardından esas aday: bölüm dışındaki yollar oradan başlar.
+        yedek = (WAYFINDER_ADAYLARI[0],)
     return tuple(dict.fromkeys((secili, *yedek, *DEFAULT_MODELS)))
 
 
@@ -1721,6 +1759,14 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     `terim_ornekleri`: `terim_ornek.hazirla` çıktısı; her parçaya yalnız o parçada geçen
     terimlerin örnekleri eklenir. None -> istem aynen kalır.
     `hafif`: okuyucunun tek paragraf önerisi için (bkz. `_translate_chapter_impl`)."""
+    models = models or secili_zincir()
+    if models and models[0] == WAYFINDER_MODELI:
+        if not hafif:
+            return _wayfinder_cevir(text, api_key, glossary, models[1:], prev_context, kosullar,
+                                    anlamlar, bolum_no, anlam_denetimi, book_slug=book_slug,
+                                    bolum_url=bolum_url, onceki_bolum=onceki_bolum,
+                                    bellek_havuzu=bellek_havuzu, terim_ornekleri=terim_ornekleri)
+        models = models[1:]  # paragraf önerisi hızlı kalsın: esas adayın zinciri
     from . import ceviri_baglam, ceviri_izleri
     acik = (ceviri_asamalari.acik("analiz") or ceviri_asamalari.acik("kalite")
             or ceviri_asamalari.acik("ozet"))
@@ -1767,6 +1813,128 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
                 ceviri_izleri.iz_kaydet(iz["id"], bolum_url or "kaynak://" + iz["kaynak_sha256"], iz)
             except (sqlite3.Error, TypeError, ValueError) as exc:
                 logging.getLogger(__name__).warning("çeviri izi yazılamadı: %s", exc)
+
+
+_WAYFINDER_HAKEM_SISTEMI = (
+    "Sen İngilizceden Türkçeye roman çevirisi yapan deneyimli bir editörsün. Görevin ESAS "
+    "çeviriyi korumak; bir paragrafı ancak ESAS'ta açık bir hata varsa alternatifle değiştirmek."
+)
+
+
+def _wayfinder_hakem(api_key, en: list[str], esas: list[str],
+                     alternatifler: dict[str, list[str]]) -> list[tuple[int, str, str]]:
+    """Hakem: ESAS'ta açık hata olan paragraflar için (paragraf, aday, gerekçe) döndürür.
+    Adaylar harfle verilir (B, C, ...); geçersiz paragraf no ya da harf yok sayılır."""
+    harfler = dict(zip("BCDEFG", alternatifler))
+    bloklar = []
+    for i, kaynak in enumerate(en):
+        satir = [f"[{i}]", f"EN: {kaynak}", f"ESAS: {esas[i]}"]
+        satir += [f"{h}: {alternatifler[a][i]}" for h, a in harfler.items()]
+        bloklar.append("\n".join(satir))
+    istem = (
+        "Her paragrafta İngilizce kaynak, ESAS çeviri ve alternatif çeviriler var.\n"
+        "Kurallar:\n"
+        "- Varsayılan: ESAS kalır. Üslup, sözcük tercihi ya da 'biraz daha güzel' diye DEĞİŞTİRME.\n"
+        "- Yalnız ESAS'ta açık bir hata varsa değiştir: yanlış ya da ters anlam, atlanmış ya da "
+        "kaynakta olmayan içerik, çevrilmemiş İngilizce, bozuk ya da anlaşılmaz Türkçe.\n"
+        "- Seçtiğin alternatif o hatayı taşımamalı ve yeni hata getirmemeli. Özel adlar, terim "
+        "karşılıkları ve sen/siz hitabı ESAS'taki gibi olmalı; farklıysa o alternatifi seçme.\n"
+        'Yalnız JSON döndür: {"degisiklikler": [{"p": <paragraf no>, "aday": "<harf>", '
+        '"neden": "<kısa Türkçe gerekçe>"}]}. Değişiklik yoksa boş liste.\n\n'
+        + "\n\n".join(bloklar)
+    )
+    with api_durum.baglam(asama="wayfinder_hakem"):
+        yanit, _ = _generate_with_fallback(_gemini_fabrikasi(api_key), WAYFINDER_HAKEM_ZINCIRI,
+                                           istem, system=_WAYFINDER_HAKEM_SISTEMI)
+    veri = json.loads((yanit.text or "").strip().strip("`").removeprefix("json"))
+    secim: dict[int, tuple[int, str, str]] = {}
+    for d in veri.get("degisiklikler") or []:
+        p, h = d.get("p"), str(d.get("aday", "")).strip().upper()
+        if type(p) is int and 0 <= p < len(en) and h in harfler:
+            secim[p] = (p, harfler[h], str(d.get("neden") or "")[:300])
+    return [secim[p] for p in sorted(secim)]
+
+
+def _wayfinder_cevir(text, api_key, glossary, yedek_zincir, prev_context, kosullar, anlamlar,
+                     bolum_no, anlam_denetimi, **kw) -> dict:
+    """Wayfinder (bkz. WAYFINDER bölümü): adaylar aynı anda çevirir, esas korunur, hakem
+    yalnız açık hatalı paragrafları başka adayınkiyle değiştirir. Hakem çalışmazsa esas
+    olduğu gibi döner; hiçbir aday çeviremezse okuma durmasın diye yedek zincirle çevrilir."""
+    log = logging.getLogger(__name__)
+
+    def aday_cevir(aday):
+        return translate_chapter(text, api_key, glossary, (aday,), prev_context, kosullar,
+                                 anlamlar, bolum_no, anlam_denetimi, **kw)
+
+    havuz = ThreadPoolExecutor(max_workers=len(WAYFINDER_ADAYLARI), thread_name_prefix="wayfinder")
+    isler = {havuz.submit(copy_context().run, aday_cevir, a): a for a in WAYFINDER_ADAYLARI}
+    sonuclar: dict[str, dict] = {}
+    try:
+        for is_ in as_completed(isler, timeout=WAYFINDER_SURE_SN):
+            try:
+                sonuclar[isler[is_]] = is_.result()
+            except Exception as exc:  # bir adayın düşmesi ötekileri durdurmaz
+                log.warning("Wayfinder: %s çeviremedi: %s", isler[is_], exc)
+    except _SureDoldu:
+        log.warning("Wayfinder: %.0f sn doldu, beklenmeyen: %s", WAYFINDER_SURE_SN,
+                    [a for f, a in isler.items() if not f.done()])
+    finally:
+        # Geç kalan aday arka planda bitip atılır; beklenseydi bölüm onun kadar gecikirdi.
+        havuz.shutdown(wait=False, cancel_futures=True)
+
+    sirali = [a for a in WAYFINDER_ADAYLARI if a in sonuclar]
+    if not sirali:
+        yedek = tuple(m for m in yedek_zincir if m not in WAYFINDER_ADAYLARI) or DEFAULT_MODELS
+        log.warning("Wayfinder: hiçbir aday çeviremedi, yedek zincire iniliyor: %s", yedek)
+        return translate_chapter(text, api_key, glossary, yedek, prev_context, kosullar,
+                                 anlamlar, bolum_no, anlam_denetimi, **kw)
+
+    esas_ad = sirali[0]
+    sonuc = dict(sonuclar[esas_ad])
+    sonuc["wayfinder"] = {"esas": esas_ad, "adaylar": sirali, "degisiklikler": []}
+    kaynak = sonuc.get("source")
+    tr = (sonuc.get("translation") or "").split("\n\n")
+    alternatifler: dict[str, list[str]] = {}
+    if kaynak:  # hizalanmamış esasta paragraf eşlemesi yok, hakem çalışamaz
+        for a in sirali[1:]:
+            p = (sonuclar[a].get("translation") or "").split("\n\n")
+            if sonuclar[a].get("source") == kaynak and len(p) == len(tr):
+                alternatifler[a] = p
+            else:
+                log.info("Wayfinder: %s hizalanmadı, hakeme gitmiyor", a)
+    if not alternatifler:
+        return sonuc
+    en = kaynak.split("\n\n")
+    try:
+        degisiklikler = _wayfinder_hakem(api_key, en, tr, alternatifler)
+    except Exception as exc:
+        log.warning("Wayfinder hakemi çalışmadı, esas çeviri kullanılıyor: %s", exc)
+        return sonuc
+    for p, aday, _neden in degisiklikler:
+        tr[p] = alternatifler[aday][p]
+    sonuc["wayfinder"]["degisiklikler"] = [
+        {"paragraf": p, "aday": a, "neden": n} for p, a, n in degisiklikler]
+    log.info("Wayfinder bölüm %s: esas %s, adaylar %s, %d paragraf değişti",
+             bolum_no, esas_ad, sirali, len(degisiklikler))
+    if not degisiklikler:
+        return sonuc
+    # Künye: esası ve paragrafı alınan adayları FİİLEN çeviren modelleriyle yazar.
+    katkida = dict.fromkeys(a for _p, a, _n in degisiklikler)
+    model = " + ".join(dict.fromkeys(
+        m for m in [sonuc.get("model"), *(sonuclar[a].get("model") for a in katkida)] if m))
+    ceviri = "\n\n".join(tr)
+    sozluk = dict(glossary or {})
+    # Ölçümler birleşik metin üzerinden yeniden alınır; esasınkiler artık doğru değil.
+    sonuc.update(
+        translation=ceviri, model=model or None, engine=motor_adi(model),
+        ingilizce_kalinti=ingilizce_kalinti(tr, en, sozluk),
+        alfabe_kalintisi=alfabe_kalintisi(tr, en),
+        glossary_leaks=sozluk_ihlalleri(sozluk, kaynak, ceviri, kosullar),
+        karsilik_sapmasi=_bolum_sapmasi(sozluk, tr, en, kosullar),
+        sayi_uyumsuzlugu=_sayi_kunyesi(tr, en),
+        uzunluk_orani=uzunluk_orani(ceviri, text),
+    )
+    return sonuc
 
 
 def _translate_chapter_impl(
@@ -4560,6 +4728,8 @@ def _generate_with_fallback(
     kadar bu bilgi hiçbir yerde yoktu ve "3.6 seçiliyken neden 3.5?" sorusu tahminle
     cevaplanıyordu. İlk halka başarılıysa geçiş kaydı OLUŞMAZ.
     """
+    # Wayfinder sahte halkadır: bölüm çevirisi dışında esas adayın zinciri kullanılır.
+    models = tuple(m for m in models if m != WAYFINDER_MODELI)
     # Ofset istek başına BİR kez alınır ve zincirdeki BÜTÜN modellere aynısı
     # uygulanır: aynı isteğin 3.6'da #2, 3.5'te #4'ten başlaması izi okunamaz
     # kılardı ve kotayı da daha eşit dağıtmazdı.
