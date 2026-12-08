@@ -70,7 +70,7 @@ def test_esas_korunur_hakem_yalniz_hatali_paragrafi_degistirir(adaylar, hakem):
     sonuc = _cevir()
     assert sonuc["translation"] == "Bir.\n\nİki.\n\nÜç."
     assert sonuc["model"] == f"{HYD} + {HY4}"
-    assert sonuc["engine"] == "gemini + orca"
+    assert sonuc["engine"] == "explabs + orca"
     assert sonuc["wayfinder"]["esas"] == HYD
     assert sonuc["wayfinder"]["degisiklikler"] == [{"paragraf": 1, "aday": HY4, "neden": "esasta anlam hatası"}]
     # Hakeme yalnız hizalı ve başarılı adaylar gider; hatalı olanlar sessizce düşer.

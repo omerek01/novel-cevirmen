@@ -408,18 +408,19 @@ def _explabs_modeli(model: str | None) -> bool:
 # `_generate_with_fallback` sahte halkayı zincirden atar.
 WAYFINDER_MODELI = "wayfinder/ucretsiz"
 WAYFINDER_ADAYLARI = (  # sıra = esas tercihi
-    "gemini-4-hydrogen",
+    # Kullanıcı kararı (2026-12-08): esas GPT-6 Luna, hakem DeepSeek. Ücretsiz Hydrogen proje başına
+    # günde 20 istek ve sık 503 verdiği için esas olamadı (2111'i çeviremedi).
+    "explabs/gpt-6-luna:free",
     "orca/tencent/hy4-preview-free",
     "moonshotai/kimi-k3.1-pro",
 )
 WAYFINDER_SURE_SN = 240.0
-# Hakem GPT-6 Luna: 2110 denemesinde (2026-12-08) kullanıcı onun seçimlerini iyi buldu; çeviride ise
-# zayıftı, o yüzden aday değil. Luna çalışmazsa ücretsiz Gemini hakemlik yapar.
-WAYFINDER_HAKEM_ZINCIRI = ("explabs/gpt-6-luna:free", "gemini-4-hydrogen", PRIMARY_TRANSLATION_MODEL)
+# Hakem DeepSeek V4.1 Flash (kullanıcı kararı); Luna ile ortak günlük kota. Çalışmazsa ücretsiz Gemini.
+WAYFINDER_HAKEM_ZINCIRI = ("explabs/deepseek-v4.1-flash:free", "gemini-4-hydrogen", PRIMARY_TRANSLATION_MODEL)
 WAYFINDER_BILGI = {
-    "etiket": "Wayfinder (Hydrogen + Hy4 + Kimi, hakem GPT-6 Luna)",
+    "etiket": "Wayfinder (GPT-6 Luna + Hy4 + Kimi, hakem DeepSeek)",
     "kisa": "Wayfinder",
-    "not": "Üç ücretsiz model aynı anda çevirir; Hydrogen esas, hakem GPT-6 Luna başka adayın "
+    "not": "Üç ücretsiz model aynı anda çevirir; GPT-6 Luna esas, hakem DeepSeek başka adayın "
            "paragrafını yalnız açık hatada alır. Bölüm başına 4 çağrı, tek modelden yavaş.",
 }
 
