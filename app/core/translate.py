@@ -249,6 +249,14 @@ NVIDIA_MODELLER = {
         # Kullanıcı isteği: düşünme LOW. glm-5.3 ölçümde hiç düşünme tokeni üretmedi.
         "dusunme": "low",
     },
+    # Kullanıcı isteği (Wayfinder denemesi, 2026-12-08). Kısa yoklamada `low` kabul edildi
+    # (69 düşünme tokeni); yoğun saatte NVIDIA 15 sn kuyrukta 503 veriyor.
+    "moonshotai/kimi-k3.1-pro": {
+        "etiket": "Kimi K3.1 Pro (NVIDIA)",
+        "kisa": "Kimi K3.1 Pro",
+        "not": "Ücretsiz, Google dışı, yavaş. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "low",
+    },
 }
 
 
@@ -315,6 +323,30 @@ ORCA_MODELLER = {
 
 def _orca_modeli(model: str | None) -> bool:
     return bool(model) and model in ORCA_MODELLER
+
+
+# ---------------------------------------------------------------------------
+# COHERE (cohere.com) — ÜCRETSİZ DENEME ANAHTARI, GOOGLE DIŞI, YALNIZ SEÇİLİNCE (2026-12-08)
+# ---------------------------------------------------------------------------
+# Kullanıcı isteği (Wayfinder denemesi). Command A Translate çeviriye özel, Türkçe dahil 23 dil.
+# Deneme anahtarı: ayda 1.000 çağrı, dakikada 20 (docs.cohere.com/docs/rate-limits). OpenAI
+# uyumluluk ucu, aynı akışlı yol. Bağlam 8K giriş + 8K çıkış: çıkış tavanı 8000'e kısılır;
+# giriş taşarsa 4xx gelir ve sıradaki modele düşülür. Çeviri kalitesi ÖLÇÜLMEDİ.
+COHERE_ANAHTAR_ENVLERI = ("COHERE_API_KEY", "CO_API_KEY")
+COHERE_URL = "https://api.cohere.ai/compatibility/v1/chat/completions"
+COHERE_ONEKI = "cohere/"
+COHERE_MODELLER = {
+    "cohere/command-a-translate-08-2025": {
+        "etiket": "Command A Translate (Cohere)",
+        "kisa": "Command A Translate",
+        "not": "Ücretsiz deneme anahtarı (ayda 1.000 çağrı), çeviriye özel. Çeviri kalitesi ölçülmedi.",
+        "ek_govde": {"max_tokens": 8000},
+    },
+}
+
+
+def _cohere_modeli(model: str | None) -> bool:
+    return bool(model) and model in COHERE_MODELLER
 
 
 # ---------------------------------------------------------------------------
@@ -492,6 +524,7 @@ def gemini_modeli(model: str | None) -> bool:
         and not _nvidia_modeli(model)
         and not _sandbase_modeli(model)
         and not _orca_modeli(model)
+        and not _cohere_modeli(model)
         and not _vertex_modeli(model)
     )
 
@@ -514,6 +547,14 @@ def sandbase_anahtari() -> str:
 
 def orca_anahtari() -> str:
     for ad in ORCA_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger:
+            return deger
+    return ""
+
+
+def cohere_anahtari() -> str:
+    for ad in COHERE_ANAHTAR_ENVLERI:
         deger = (os.getenv(ad) or "").strip()
         if deger:
             return deger
@@ -588,6 +629,7 @@ GRUP_GEMINI = "Gemini · ücretsiz"
 GRUP_NVIDIA = "NVIDIA · ücretsiz"
 GRUP_SANDBASE = "SandBase · ücretsiz"
 GRUP_ORCA = "OrcaRouter · ücretsiz"
+GRUP_COHERE = "Cohere · ücretsiz deneme"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
 
@@ -605,6 +647,7 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_NVIDIA) for ad, b in NVIDIA_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_SANDBASE) for ad, b in SANDBASE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_ORCA) for ad, b in ORCA_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_COHERE) for ad, b in COHERE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items())
 )
@@ -725,7 +768,7 @@ def gemini_anahtar_degiskenleri() -> list[str]:
 
 
 def anahtar_degiskenleri() -> list[str]:
-    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA + SandBase + OrcaRouter).
+    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA + SandBase + OrcaRouter + Cohere).
 
     Testler için TEK doğru kaynak: "anahtarsız reddedilir" iddiaları bunların
     hepsini silmeli. Adları tek tek yazmak, yeni bir sağlayıcı ya da üçüncü bir
@@ -736,7 +779,7 @@ def anahtar_degiskenleri() -> list[str]:
     return gemini_anahtar_degiskenleri() + [
         ad
         for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + SANDBASE_ANAHTAR_ENVLERI
-        + ORCA_ANAHTAR_ENVLERI
+        + ORCA_ANAHTAR_ENVLERI + COHERE_ANAHTAR_ENVLERI
         + (VERTEX_PROJE_ENV,)
         if (os.getenv(ad) or "").strip()
     ]
@@ -1110,6 +1153,8 @@ def motor_adi(model: str | None) -> str | None:
             return "sandbase"
         if _orca_modeli(m):
             return "orca"
+        if _cohere_modeli(m):
+            return "cohere"
         return "gemini"
 
     return " + ".join(
@@ -1130,6 +1175,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
         or bool(nvidia_anahtari())
         or bool(sandbase_anahtari())
         or bool(orca_anahtari())
+        or bool(cohere_anahtari())
         or bool(vertex_projesi())
     )
 
@@ -4336,7 +4382,7 @@ def _vertex_uret(model: str, user: str, system: str, max_tokens: int):
 
 
 def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
-    """NVIDIA, SandBase ya da OrcaRouter'ın OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
+    """NVIDIA, SandBase, OrcaRouter ya da Cohere'in OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
 
     Hatalar Claude yolundaki sözleşmeyle `_KodluHata`'ya çevrilir, böylece
     `_tek_anahtarla_uret`'teki TEK düşme mantığı aynen çalışır:
@@ -4352,6 +4398,9 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     elif _orca_modeli(model):
         saglayici, url, oneki, modeller = "orca", ORCA_URL, ORCA_ONEKI, ORCA_MODELLER
         anahtar = orca_anahtari()
+    elif _cohere_modeli(model):
+        saglayici, url, oneki, modeller = "cohere", COHERE_URL, COHERE_ONEKI, COHERE_MODELLER
+        anahtar = cohere_anahtari()
     else:
         saglayici, url, oneki, modeller = "nvidia", NVIDIA_URL, "", NVIDIA_MODELLER
         anahtar = nvidia_anahtari()
@@ -4586,7 +4635,7 @@ def _generate_once_with_retry(
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens
         )
-    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model):
+    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
         # geri-çekilmeli tekrarını zaten yapıyor.
