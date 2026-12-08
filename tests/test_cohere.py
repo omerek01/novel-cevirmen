@@ -73,3 +73,19 @@ def test_yogunluk_gecici_ve_TEK_deneme(monkeypatch):
         translate._generate_with_fallback(_fabrika_kullanilmamali, (CAT,), "p")
     assert "meşgul" in str(hata.value)
     assert len(istekler) == 1
+
+
+def test_command_a_plus_dusunme_alansiz_ve_tavansiz_gider(monkeypatch):
+    monkeypatch.setenv("COHERE_API_KEY", "co-test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append(kw)
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": ', '"merhaba"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    yanit, model = translate._generate_with_fallback(_fabrika_kullanilmamali, ("cohere/command-a-plus-05-2026",), "p")
+    govde = istekler[0]["json"]
+    assert model == "cohere/command-a-plus-05-2026" and govde["model"] == "command-a-plus-05-2026"
+    assert "reasoning_effort" not in govde  # `none` bu modelde 422 veriyor
+    assert govde["max_tokens"] == translate.MAX_OUTPUT_TOKENS  # 64K çıkışlı, 8000 tavanı yalnız Translate'te

@@ -87,6 +87,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "orca/tencent/hy4-preview-free",  # 2026-12-08: ücretsiz, OrcaRouter üzerinden
         "orca/tencent/hy3-free",
         "cohere/command-a-translate-08-2025",  # 2026-12-08: ücretsiz deneme anahtarı, Cohere
+        "cohere/command-a-plus-05-2026",
         "vertex/gemini-4-neon",  # 2026-11-27: ÜCRETLİ, çıkış tarihine göre yeniden eskiye
         "vertex/gemini-4-hydrogen",
         "vertex/gemini-4-carbon",

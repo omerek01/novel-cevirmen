@@ -342,6 +342,14 @@ COHERE_MODELLER = {
         "not": "Ücretsiz deneme anahtarı (ayda 1.000 çağrı), çeviriye özel. Çeviri kalitesi ölçülmedi.",
         "ek_govde": {"max_tokens": 8000},
     },
+    # Kullanıcı isteği (2026-12-08). Genel model (218B MoE, 48 dil, 128K/64K); deneme anahtarında
+    # Translate ile aynı aylık 1.000 çağrıyı paylaşır. `reasoning_effort: none` bu modelde 422
+    # veriyor (yoklama 2026-12-08); alansız istek düşünmeden doğrudan yanıt döndü.
+    "cohere/command-a-plus-05-2026": {
+        "etiket": "Command A+ (Cohere)",
+        "kisa": "Command A+",
+        "not": "Ücretsiz deneme anahtarı (Translate ile ortak ayda 1.000 çağrı), genel model. Çeviri kalitesi ölçülmedi.",
+    },
 }
 
 
