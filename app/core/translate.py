@@ -358,6 +358,32 @@ def _cohere_modeli(model: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# EXPERIENTIAL LABS (experientiallabs.ai) — ÜCRETSİZ PLAN, GOOGLE DIŞI, YALNIZ SEÇİLİNCE (2026-12-08)
+# ---------------------------------------------------------------------------
+# Kullanıcı kararı (Wayfinder adayı). Ücretsiz plan: günde 1M token (GPT-6 Luna ve DeepSeek V4.1
+# Flash ortak), dakikada 10 istek, 00:00 UTC'de sıfırlanır, aşınca 429. Kart doğrulaması ister.
+# BEDELİ VERİ: ücretsiz planda istem ve çıktı saklanır, kimliksizleştirilip eğitimde kullanılır
+# ve üçüncü kişilere lisanslanabilir (experientiallabs.ai/privacy); kullanıcı bunu kabul etti.
+# Ağ geçidi OpenAI uyumlu, aynı akışlı yol. Düşünme sağlayıcı varsayılanında: geçit
+# reasoning_effort ve örnekleme ayarlarını henüz iletmiyor. Çeviri kalitesi ÖLÇÜLMEDİ.
+EXPLABS_ANAHTAR_ENVLERI = ("EXPLABS_API_KEY",)
+EXPLABS_URL = "https://api.experientiallabs.ai/v1/chat/completions"
+EXPLABS_ONEKI = "explabs/"
+EXPLABS_MODELLER = {
+    "explabs/gpt-6-luna": {
+        "etiket": "GPT-6 Luna (Experiential Labs)",
+        "kisa": "GPT-6 Luna",
+        "not": "Ücretsiz plan (günde 1M token), OpenAI'ın verimli modeli; veriler eğitimde kullanılır. "
+               "Çeviri kalitesi ölçülmedi.",
+    },
+}
+
+
+def _explabs_modeli(model: str | None) -> bool:
+    return bool(model) and model in EXPLABS_MODELLER
+
+
+# ---------------------------------------------------------------------------
 # VERTEX AI — AYNI Gemini modeli, Google Cloud faturasıyla (2026-09-26)
 # ---------------------------------------------------------------------------
 # Kullanıcı kararı. Hesaptaki Google Cloud deneme kredisi (~300 $, 90 gün,
@@ -533,6 +559,7 @@ def gemini_modeli(model: str | None) -> bool:
         and not _sandbase_modeli(model)
         and not _orca_modeli(model)
         and not _cohere_modeli(model)
+        and not _explabs_modeli(model)
         and not _vertex_modeli(model)
     )
 
@@ -563,6 +590,14 @@ def orca_anahtari() -> str:
 
 def cohere_anahtari() -> str:
     for ad in COHERE_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger:
+            return deger
+    return ""
+
+
+def explabs_anahtari() -> str:
+    for ad in EXPLABS_ANAHTAR_ENVLERI:
         deger = (os.getenv(ad) or "").strip()
         if deger:
             return deger
@@ -638,6 +673,7 @@ GRUP_NVIDIA = "NVIDIA · ücretsiz"
 GRUP_SANDBASE = "SandBase · ücretsiz"
 GRUP_ORCA = "OrcaRouter · ücretsiz"
 GRUP_COHERE = "Cohere · ücretsiz deneme"
+GRUP_EXPLABS = "Experiential Labs · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
 
@@ -656,6 +692,7 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_SANDBASE) for ad, b in SANDBASE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_ORCA) for ad, b in ORCA_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_COHERE) for ad, b in COHERE_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_EXPLABS) for ad, b in EXPLABS_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items())
 )
@@ -776,7 +813,7 @@ def gemini_anahtar_degiskenleri() -> list[str]:
 
 
 def anahtar_degiskenleri() -> list[str]:
-    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA + SandBase + OrcaRouter + Cohere).
+    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA + SandBase + OrcaRouter + Cohere + Experiential Labs).
 
     Testler için TEK doğru kaynak: "anahtarsız reddedilir" iddiaları bunların
     hepsini silmeli. Adları tek tek yazmak, yeni bir sağlayıcı ya da üçüncü bir
@@ -787,7 +824,7 @@ def anahtar_degiskenleri() -> list[str]:
     return gemini_anahtar_degiskenleri() + [
         ad
         for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + SANDBASE_ANAHTAR_ENVLERI
-        + ORCA_ANAHTAR_ENVLERI + COHERE_ANAHTAR_ENVLERI
+        + ORCA_ANAHTAR_ENVLERI + COHERE_ANAHTAR_ENVLERI + EXPLABS_ANAHTAR_ENVLERI
         + (VERTEX_PROJE_ENV,)
         if (os.getenv(ad) or "").strip()
     ]
@@ -1163,6 +1200,8 @@ def motor_adi(model: str | None) -> str | None:
             return "orca"
         if _cohere_modeli(m):
             return "cohere"
+        if _explabs_modeli(m):
+            return "explabs"
         return "gemini"
 
     return " + ".join(
@@ -1184,6 +1223,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
         or bool(sandbase_anahtari())
         or bool(orca_anahtari())
         or bool(cohere_anahtari())
+        or bool(explabs_anahtari())
         or bool(vertex_projesi())
     )
 
@@ -4390,7 +4430,7 @@ def _vertex_uret(model: str, user: str, system: str, max_tokens: int):
 
 
 def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
-    """NVIDIA, SandBase, OrcaRouter ya da Cohere'in OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
+    """NVIDIA, SandBase, OrcaRouter, Cohere ya da Experiential Labs'in OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
 
     Hatalar Claude yolundaki sözleşmeyle `_KodluHata`'ya çevrilir, böylece
     `_tek_anahtarla_uret`'teki TEK düşme mantığı aynen çalışır:
@@ -4409,6 +4449,9 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     elif _cohere_modeli(model):
         saglayici, url, oneki, modeller = "cohere", COHERE_URL, COHERE_ONEKI, COHERE_MODELLER
         anahtar = cohere_anahtari()
+    elif _explabs_modeli(model):
+        saglayici, url, oneki, modeller = "explabs", EXPLABS_URL, EXPLABS_ONEKI, EXPLABS_MODELLER
+        anahtar = explabs_anahtari()
     else:
         saglayici, url, oneki, modeller = "nvidia", NVIDIA_URL, "", NVIDIA_MODELLER
         anahtar = nvidia_anahtari()
@@ -4643,7 +4686,7 @@ def _generate_once_with_retry(
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens
         )
-    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model):
+    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
         # geri-çekilmeli tekrarını zaten yapıyor.
