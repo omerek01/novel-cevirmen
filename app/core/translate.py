@@ -1323,6 +1323,11 @@ MAX_RETRIES = 3
 # Devam eden üretimi kesmeyiz; bütçe dolunca YENİ bir deneme başlatmayız.
 GEMINI_ISTEK_ZAMAN_ASIMI_MS = 90_000
 MODEL_DENEME_BUTCESI_SN = 60.0
+# Günlük kotası çok küçük modellerde bir çağrının en fazla kaç GERÇEK istek atacağı.
+# Hydrogen ücretsizde proje başına günde 20 istek (429 gövdesi, 2026-12-08) ve 503 alan
+# denemeler de kotadan düşüyor görünüyor: 2111 için 21 deneme kotaları boşuna yaktı.
+# Sınıra varınca 503 veren anahtarlar soğur ve zincir sıradaki modele iner.
+MODEL_DENEME_SINIRI = {"gemini-4-hydrogen": 3}
 # 503 SOĞUTMASI (2026-09-21, ölçüldü). 503'ün BEDAVA olduğu varsayılıyordu ve
 # doygun model ısrarla deneniyordu. Sunucu verisi tersini söyledi: `gemini-3.6-flash`
 # beş anahtarın BEŞİNDE de tam 20 denemede 429'a çarptı (ücretsiz günlük sınır
@@ -4898,10 +4903,13 @@ def _generate_once_with_retry(
     gecici_indeksler: set[int] = set()
     son_tarih = time.monotonic() + MODEL_DENEME_BUTCESI_SN
     delay = 2.0
+    deneme_siniri = MODEL_DENEME_SINIRI.get(model)
+    deneme = 0
     for tur in range(MAX_RETRIES):
         turda_gecici = False
         for adim in range(sayi):
-            if son is not None and time.monotonic() >= son_tarih:
+            if son is not None and (time.monotonic() >= son_tarih
+                                    or (deneme_siniri and deneme >= deneme_siniri)):
                 # Son hata sınıfını koru: yedek zincir ve gözlem kaydı gerçek
                 # nedeni (503/bağlantı/kota) görmeye devam etsin.
                 _gecici_sogut(gecici_indeksler, model)
@@ -4929,6 +4937,7 @@ def _generate_once_with_retry(
                         f"{model}: anahtar #{indeks + 1} {neden} soğumasında"
                     )
                 continue
+            deneme += 1
             try:
                 yanit = _tek_anahtarla_uret(
                     client_factory, indeks, model, user, system, max_tokens, 1
