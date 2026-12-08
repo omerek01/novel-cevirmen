@@ -996,13 +996,13 @@ def test_dusunme_butcesi_ayarlanabilir(monkeypatch):
     assert kutu["config"].thinking_config.thinking_budget == 2048
 
 
-def test_hydrogen_cagri_basina_en_fazla_3_deneme_ve_503ler_sogur(monkeypatch):
+def test_hydrogen_cagri_basina_en_fazla_2_deneme_her_biri_ayri_anahtar(monkeypatch):
     """Ücretsiz Hydrogen'in günlük kotası proje başına 20 istek; 503 de kotadan düşüyor.
-    2111'de 21 deneme kotaları boşuna yaktı (2026-12-08): çağrı en fazla 3 istek atar."""
+    2111'de 21 deneme kotaları boşuna yaktı (2026-12-08): çağrı en fazla 2 istek atar, her biri ayrı anahtarda."""
     _api_hatasi_yakalansin(monkeypatch)
     istemciler = [_SahteClient([_APIHatasi(503)] * 10) for _ in range(6)]
     with pytest.raises(translate.TranslateError):
         translate._generate_with_fallback(_fabrika(*istemciler), ("gemini-4-hydrogen",), "p")
-    assert sum(len(c.models.cagrilar) for c in istemciler) == 3
-    assert all(translate._sogumada(i, "gemini-4-hydrogen") for i in range(3))
-    assert not translate._sogumada(3, "gemini-4-hydrogen")
+    assert [len(c.models.cagrilar) for c in istemciler] == [1, 1, 0, 0, 0, 0]
+    assert all(translate._sogumada(i, "gemini-4-hydrogen") for i in range(2))
+    assert not translate._sogumada(2, "gemini-4-hydrogen")

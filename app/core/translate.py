@@ -1327,7 +1327,7 @@ MODEL_DENEME_BUTCESI_SN = 60.0
 # Hydrogen ücretsizde proje başına günde 20 istek (429 gövdesi, 2026-12-08) ve 503 alan
 # denemeler de kotadan düşüyor görünüyor: 2111 için 21 deneme kotaları boşuna yaktı.
 # Sınıra varınca 503 veren anahtarlar soğur ve zincir sıradaki modele iner.
-MODEL_DENEME_SINIRI = {"gemini-4-hydrogen": 3}
+MODEL_DENEME_SINIRI = {"gemini-4-hydrogen": 2}  # kullanıcı kararı: 2 deneme, her biri ayrı anahtar
 # 503 SOĞUTMASI (2026-09-21, ölçüldü). 503'ün BEDAVA olduğu varsayılıyordu ve
 # doygun model ısrarla deneniyordu. Sunucu verisi tersini söyledi: `gemini-3.6-flash`
 # beş anahtarın BEŞİNDE de tam 20 denemede 429'a çarptı (ücretsiz günlük sınır
