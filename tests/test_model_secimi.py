@@ -75,6 +75,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
     daha yeni" sorusuyla baş başa bırakırdı.
     """
     assert translate.SECILEBILIR_ADLAR == (
+        "gemini-4-hydrogen",  # 2026-12-08: ücretsiz katmanda, Gemini 4'ün tek ücretsizi
         "gemini-3.8-flash",
         "gemini-3.7-flash",
         "gemini-3.6-flash",
@@ -111,7 +112,7 @@ def test_secilebilir_liste_zincire_KENDILIGINDEN_girmez():
     kanıtı: 3.8 ve 3.7 uzun bölümleri 503 ile reddediyor, Claude ise ÜCRETLİ ve
     asla yedek halka olamaz.
     """
-    for ad in ("gemini-3.8-flash", "gemini-3.7-flash",
+    for ad in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash",
                "claude-haiku-4-5", "claude-sonnet-5"):
         assert ad in translate.SECILEBILIR_ADLAR
         assert ad not in translate.DEFAULT_MODELS
@@ -413,3 +414,13 @@ def test_post_bilinmeyen_modeli_reddeder():
     assert _client().get("/api/settings/model").json()["secili"] == (
         translate.VARSAYILAN_MODEL
     )
+
+
+def test_ucretsiz_hydrogen_istek_basina_uzun_sure_alir_ucretli_yedek_almaz():
+    """Ücretsiz halkanın istemcisi 90 sn'lik; düşünmesi HIGH olan Hydrogen uzun parçada
+    bunu aşıp sessizce 3.6'ya düşerdi. Süre yalnız ona verilir, öteki modeller aynı kalır.
+    Ücretsiz Hydrogen seçimi ücretli 3.1 Pro yedeğini de ÇEKMEMELİ (o kural Vertex'e ait)."""
+    assert translate._gemini_yapilandirmasi("s", 100, "gemini-4-hydrogen").http_options.timeout == 300_000
+    assert translate._gemini_yapilandirmasi("s", 100, "gemini-3.6-flash").http_options is None
+    assert translate.zincir_kur("gemini-4-hydrogen") == ("gemini-4-hydrogen", *translate.DEFAULT_MODELS)
+    assert translate.gemini_modeli("gemini-4-hydrogen")

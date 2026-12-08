@@ -521,6 +521,18 @@ def orca_anahtari() -> str:
 
 
 GEMINI_SECENEKLERI = (
+    # GEMINI 4 HYDROGEN, ÜCRETSİZ katman (2026-12-08, kullanıcı isteği, kendisi deneyecek).
+    # Ücretsiz anahtarların model listesinde var (yeni 5 anahtarda yoklandı); kısa istek
+    # 4 anahtarda 503 "high demand" döndü, `limit: 0` ya da 404 DEĞİL. Düşünme varsayılanı
+    # HIGH: uzun parça 90 sn'yi Vertex Hydrogen gibi aşabilir, süre o yüzden istek başına
+    # 300 sn (`_GEMINI_ISTEK_SURELERI`). Kalite ÖLÇÜLMEDİ: zincire değil, yalnız listeye.
+    {
+        "ad": "gemini-4-hydrogen",
+        "etiket": "4 Hydrogen",
+        "not": "Ücretsiz Gemini 4 hızlı modeli. Yoğun saatte 503 veriyor; "
+               "çeviri kalitesi ölçülmedi.",
+        "zaman_asimi_ms": 300_000,
+    },
     {
         "ad": "gemini-3.8-flash",
         "etiket": "3.8 Flash",
@@ -565,6 +577,9 @@ GEMINI_SECENEKLERI = (
         "not": "Eski nesil, sağlam: oran 0,932, hizalama 3/3, en hızlısı (45 sn).",
     },
 )
+# Ücretsiz halkanın istemcisi 90 sn ile kurulur (`_gemini_fabrikasi`); düşünmesi uzun
+# sürenlere istek başına süre verilir (`_gemini_yapilandirmasi`).
+_GEMINI_ISTEK_SURELERI = {m["ad"]: m["zaman_asimi_ms"] for m in GEMINI_SECENEKLERI if "zaman_asimi_ms" in m}
 # `grup` + `kisa` okuyucunun seçicisi için (2026-09-30): on bir seçenek tek sıraya
 # sığmıyordu, seçici sağlayıcıya göre gruplanıp alt satıra kayıyor. Grup başlığı
 # sağlayıcıyı ve ücreti söylediği için düğmede `kisa` ad yeter; `etiket` tam adı
@@ -4236,6 +4251,7 @@ def _gemini_yapilandirmasi(
     eskisiyle birebir aynıdır; yalnız düşünme bütçesini reddeden modellerde o
     alan atılır (`_dusunme_alanlari`)."""
     alanlar = _dusunme_alanlari(model)
+    sure = _GEMINI_ISTEK_SURELERI.get(model)
     return types.GenerateContentConfig(
         system_instruction=system,
         response_mime_type="application/json",
@@ -4243,6 +4259,8 @@ def _gemini_yapilandirmasi(
         max_output_tokens=max_tokens,
         safety_settings=SAFETY_SETTINGS,
         thinking_config=types.ThinkingConfig(**alanlar) if alanlar else None,
+        # Yalnız süre: SDK istek ayarını istemcininkiyle birleştirir, tek deneme kuralı kalır.
+        http_options=types.HttpOptions(timeout=sure) if sure else None,
     )
 
 
