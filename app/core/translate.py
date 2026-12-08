@@ -370,7 +370,9 @@ EXPLABS_ANAHTAR_ENVLERI = ("EXPLABS_API_KEY", "XPL_API_KEY")
 EXPLABS_URL = "https://api.experientiallabs.ai/v1/chat/completions"
 EXPLABS_ONEKI = "explabs/"
 EXPLABS_MODELLER = {
-    "explabs/gpt-6-luna": {
+    # `:free` sonekli adlar ücretsiz plandakilerdir; soneksiz `gpt-6-luna` ($0,10/$0,50) ve
+    # `deepseek-v4.1-flash` ($0,30/$1,20) ÜCRETLİ kayıtlardır (/v1/models, 2026-12-08).
+    "explabs/gpt-6-luna:free": {
         "etiket": "GPT-6 Luna (Experiential Labs)",
         "kisa": "GPT-6 Luna",
         "not": "Ücretsiz plan (günde 1M token), OpenAI'ın verimli modeli; veriler eğitimde kullanılır. "
@@ -378,7 +380,7 @@ EXPLABS_MODELLER = {
     },
     # Aynı ücretsiz kota. Yoklamada (2026-12-08) tek cümleye ~1.500 düşünme tokeni harcadı;
     # geçit düşünme ayarını iletmediği için kapatılamıyor, kotayı Luna'dan hızlı tüketir.
-    "explabs/deepseek-v4.1-flash": {
+    "explabs/deepseek-v4.1-flash:free": {
         "etiket": "DeepSeek V4.1 Flash (Experiential Labs)",
         "kisa": "DeepSeek V4.1 Flash",
         "not": "Ücretsiz plan (Luna ile ortak günde 1M token), düşünmesi uzun. Çeviri kalitesi ölçülmedi.",

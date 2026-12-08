@@ -8,7 +8,7 @@ import pytest
 from core import api_durum, translate
 from test_nvidia_halkasi import _akis_satirlari, _fabrika_kullanilmamali, _SahteAkis
 
-LUNA = "explabs/gpt-6-luna"
+LUNA = "explabs/gpt-6-luna:free"
 
 
 @pytest.fixture(autouse=True)
@@ -52,5 +52,5 @@ def test_istek_gecit_ucuna_oneksiz_model_ile_gider(monkeypatch):
     url, kw = istekler[0]
     assert url == translate.EXPLABS_URL
     assert kw["headers"]["Authorization"] == "Bearer xpl_test"
-    assert kw["json"]["model"] == "gpt-6-luna"
+    assert kw["json"]["model"] == "gpt-6-luna:free"  # soneksiz ad ücretli kayıt
     assert kayitlar == []  # Gemini anahtar x model tablosuna girmez
