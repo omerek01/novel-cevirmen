@@ -285,6 +285,37 @@ def _sandbase_modeli(model: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# ORCAROUTER (orcarouter.ai) — ÜCRETSİZ, GOOGLE DIŞI, YALNIZ SEÇİLİNCE (2026-12-08)
+# ---------------------------------------------------------------------------
+# Kullanıcı isteği (kendisi deneyecek). SandBase gibi OpenAI uyumlu toplayıcı, aynı yol
+# (`_akisli_uret`): akışlı, tek anahtar, TEK deneme. Kimlikler ve 0 fiyat OrcaRouter'ın
+# açık `/v1/models` listesinden (2026-12-08). Akıl yürütme `low`: Hy4 preview'ın varsayılanı
+# `high` ve Tencent'in kendi notu "gereğinden uzun düşünüyor" diyor; DeepSeek'te düşünme
+# açıkken 480 sn tavanı aşılmıştı. Çeviri kalitesi ÖLÇÜLMEDİ.
+ORCA_ANAHTAR_ENVLERI = ("ORCAROUTER_API_KEY", "ORCA_API_KEY")
+ORCA_URL = "https://api.orcarouter.ai/v1/chat/completions"
+ORCA_ONEKI = "orca/"
+ORCA_MODELLER = {
+    "orca/tencent/hy4-preview-free": {
+        "etiket": "Hy4 Preview (OrcaRouter)",
+        "kisa": "Hy4 Preview",
+        "not": "Ücretsiz, Google dışı, Tencent. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "low",
+    },
+    "orca/tencent/hy3-free": {
+        "etiket": "Hy3 (OrcaRouter)",
+        "kisa": "Hy3",
+        "not": "Ücretsiz, Google dışı, Tencent. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "low",
+    },
+}
+
+
+def _orca_modeli(model: str | None) -> bool:
+    return bool(model) and model in ORCA_MODELLER
+
+
+# ---------------------------------------------------------------------------
 # VERTEX AI — AYNI Gemini modeli, Google Cloud faturasıyla (2026-09-26)
 # ---------------------------------------------------------------------------
 # Kullanıcı kararı. Hesaptaki Google Cloud deneme kredisi (~300 $, 90 gün,
@@ -458,6 +489,7 @@ def gemini_modeli(model: str | None) -> bool:
         and not _claude_modeli(model)
         and not _nvidia_modeli(model)
         and not _sandbase_modeli(model)
+        and not _orca_modeli(model)
         and not _vertex_modeli(model)
     )
 
@@ -472,6 +504,14 @@ def nvidia_anahtari() -> str:
 
 def sandbase_anahtari() -> str:
     for ad in SANDBASE_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger:
+            return deger
+    return ""
+
+
+def orca_anahtari() -> str:
+    for ad in ORCA_ANAHTAR_ENVLERI:
         deger = (os.getenv(ad) or "").strip()
         if deger:
             return deger
@@ -530,6 +570,7 @@ GEMINI_SECENEKLERI = (
 GRUP_GEMINI = "Gemini · ücretsiz"
 GRUP_NVIDIA = "NVIDIA · ücretsiz"
 GRUP_SANDBASE = "SandBase · ücretsiz"
+GRUP_ORCA = "OrcaRouter · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
 
@@ -546,6 +587,7 @@ SECILEBILIR_MODELLER = (
     tuple(_secenek(m["ad"], m, GRUP_GEMINI) for m in GEMINI_SECENEKLERI)
     + tuple(_secenek(ad, b, GRUP_NVIDIA) for ad, b in NVIDIA_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_SANDBASE) for ad, b in SANDBASE_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_ORCA) for ad, b in ORCA_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items())
 )
@@ -666,7 +708,7 @@ def gemini_anahtar_degiskenleri() -> list[str]:
 
 
 def anahtar_degiskenleri() -> list[str]:
-    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA + SandBase).
+    """Çeviriyi mümkün kılan TÜM anahtar değişkenlerinin adları (Gemini + Claude + NVIDIA + SandBase + OrcaRouter).
 
     Testler için TEK doğru kaynak: "anahtarsız reddedilir" iddiaları bunların
     hepsini silmeli. Adları tek tek yazmak, yeni bir sağlayıcı ya da üçüncü bir
@@ -677,6 +719,7 @@ def anahtar_degiskenleri() -> list[str]:
     return gemini_anahtar_degiskenleri() + [
         ad
         for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + SANDBASE_ANAHTAR_ENVLERI
+        + ORCA_ANAHTAR_ENVLERI
         + (VERTEX_PROJE_ENV,)
         if (os.getenv(ad) or "").strip()
     ]
@@ -1048,6 +1091,8 @@ def motor_adi(model: str | None) -> str | None:
             return "nvidia"
         if _sandbase_modeli(m):
             return "sandbase"
+        if _orca_modeli(m):
+            return "orca"
         return "gemini"
 
     return " + ".join(
@@ -1067,6 +1112,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
         or bool(claude_anahtari())
         or bool(nvidia_anahtari())
         or bool(sandbase_anahtari())
+        or bool(orca_anahtari())
         or bool(vertex_projesi())
     )
 
@@ -4270,7 +4316,7 @@ def _vertex_uret(model: str, user: str, system: str, max_tokens: int):
 
 
 def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
-    """NVIDIA ya da SandBase'in OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
+    """NVIDIA, SandBase ya da OrcaRouter'ın OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
 
     Hatalar Claude yolundaki sözleşmeyle `_KodluHata`'ya çevrilir, böylece
     `_tek_anahtarla_uret`'teki TEK düşme mantığı aynen çalışır:
@@ -4280,16 +4326,22 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
       * 401 / 403 -> anahtar reddi (beklemek açmaz).
       * başka 4xx -> 404 (erişim yok; sıradaki modele).
     """
-    sandbase = _sandbase_modeli(model)
-    saglayici = "sandbase" if sandbase else "nvidia"
-    anahtar = sandbase_anahtari() if sandbase else nvidia_anahtari()
+    if _sandbase_modeli(model):
+        saglayici, url, oneki, modeller = "sandbase", SANDBASE_URL, SANDBASE_ONEKI, SANDBASE_MODELLER
+        anahtar = sandbase_anahtari()
+    elif _orca_modeli(model):
+        saglayici, url, oneki, modeller = "orca", ORCA_URL, ORCA_ONEKI, ORCA_MODELLER
+        anahtar = orca_anahtari()
+    else:
+        saglayici, url, oneki, modeller = "nvidia", NVIDIA_URL, "", NVIDIA_MODELLER
+        anahtar = nvidia_anahtari()
     if not anahtar:
         atla = _Retryable()
         atla.anahtarsiz = True
         raise atla
 
     govde = {
-        "model": model.removeprefix(SANDBASE_ONEKI) if sandbase else model,
+        "model": model.removeprefix(oneki),
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -4299,7 +4351,7 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         "response_format": {"type": "json_object"},
         "stream": True,
     }
-    bilgi = (SANDBASE_MODELLER if sandbase else NVIDIA_MODELLER)[model]
+    bilgi = modeller[model]
     if bilgi.get("dusunme"):
         govde["reasoning_effort"] = bilgi["dusunme"]
     govde.update(bilgi.get("ek_govde", {}))
@@ -4310,7 +4362,7 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     try:
         with httpx.stream(
             "POST",
-            SANDBASE_URL if sandbase else NVIDIA_URL,
+            url,
             headers={"Authorization": f"Bearer {anahtar}"},
             json=govde,
             timeout=httpx.Timeout(NVIDIA_OKUMA_ZAMAN_ASIMI_SN, connect=15.0),
@@ -4514,7 +4566,7 @@ def _generate_once_with_retry(
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens
         )
-    if _nvidia_modeli(model) or _sandbase_modeli(model):
+    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
         # geri-çekilmeli tekrarını zaten yapıyor.

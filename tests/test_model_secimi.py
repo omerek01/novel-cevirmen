@@ -82,6 +82,8 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "gemini-2.5-flash",
         "z-ai/glm-5.3",  # 2026-09-26: ücretsiz, NVIDIA üzerinden
         "sandbase/deepseek/deepseek-v4.1-flash:free",  # 2026-12-07: ücretsiz, SandBase üzerinden
+        "orca/tencent/hy4-preview-free",  # 2026-12-08: ücretsiz, OrcaRouter üzerinden
+        "orca/tencent/hy3-free",
         "vertex/gemini-4-neon",  # 2026-11-27: ÜCRETLİ, çıkış tarihine göre yeniden eskiye
         "vertex/gemini-4-hydrogen",
         "vertex/gemini-4-carbon",
