@@ -289,9 +289,11 @@ def _sandbase_modeli(model: str | None) -> bool:
 # ---------------------------------------------------------------------------
 # Kullanıcı isteği (kendisi deneyecek). SandBase gibi OpenAI uyumlu toplayıcı, aynı yol
 # (`_akisli_uret`): akışlı, tek anahtar, TEK deneme. Kimlikler ve 0 fiyat OrcaRouter'ın
-# açık `/v1/models` listesinden (2026-12-08). Akıl yürütme `low`: Hy4 preview'ın varsayılanı
-# `high` ve Tencent'in kendi notu "gereğinden uzun düşünüyor" diyor; DeepSeek'te düşünme
-# açıkken 480 sn tavanı aşılmıştı. Çeviri kalitesi ÖLÇÜLMEDİ.
+# açık `/v1/models` listesinden (2026-12-08). Akıl yürütme `none` (ölçümle): `low` ile tek
+# paragraf ~3 dk sürdü (canlı, 2026-12-08), `none` ile kısa cümle 2,5 sn ve 0 düşünme tokeni.
+# `reasoning: {effort}` biçimi yok sayılıyor, yalnız `reasoning_effort` işliyor. Ücretsiz
+# katman: hesap GitHub bağlı olmalı; ödemesiz hesapta dakikada 10 / günde 50 istek (Hy4
+# preview 50 / 250) ve açıklanmayan bir istem boyutu tavanı var. Kalite ÖLÇÜLMEDİ.
 ORCA_ANAHTAR_ENVLERI = ("ORCAROUTER_API_KEY", "ORCA_API_KEY")
 ORCA_URL = "https://api.orcarouter.ai/v1/chat/completions"
 ORCA_ONEKI = "orca/"
@@ -300,13 +302,13 @@ ORCA_MODELLER = {
         "etiket": "Hy4 Preview (OrcaRouter)",
         "kisa": "Hy4 Preview",
         "not": "Ücretsiz, Google dışı, Tencent. Çeviri kalitesi ölçülmedi.",
-        "dusunme": "low",
+        "dusunme": "none",
     },
     "orca/tencent/hy3-free": {
         "etiket": "Hy3 (OrcaRouter)",
         "kisa": "Hy3",
         "not": "Ücretsiz, Google dışı, Tencent. Çeviri kalitesi ölçülmedi.",
-        "dusunme": "low",
+        "dusunme": "none",
     },
 }
 

@@ -1,7 +1,7 @@
 """OrcaRouter seçenekleri (Tencent Hy4 preview / Hy3, ücretsiz): Google dışı, yalnız seçilince (2026-12-08).
 
 SandBase ile aynı üretim yolu; burada yalnız OrcaRouter'a özgü olanlar sınanır: ayrı anahtar,
-ayrı uç, `orca/` önekinin API'ye gitmemesi, akıl yürütmenin `low` gitmesi. Testler çevrimdışı.
+ayrı uç, `orca/` önekinin API'ye gitmemesi, akıl yürütmenin kapalı (`none`) gitmesi. Testler çevrimdışı.
 """
 import pytest
 
@@ -56,7 +56,7 @@ def test_istek_orca_ucuna_oneksiz_model_ve_kendi_anahtariyla_gider(monkeypatch):
     assert url == translate.ORCA_URL
     assert kw["headers"]["Authorization"] == "Bearer sk-orca-test"
     assert kw["json"]["model"] == "tencent/hy4-preview-free"
-    assert kw["json"]["reasoning_effort"] == "low"  # varsayılan `high` gereğinden uzun düşünüyor
+    assert kw["json"]["reasoning_effort"] == "none"  # `low` ile tek paragraf ~3 dk sürdü
     assert kayitlar == []  # Gemini anahtar x model tablosuna girmez
 
 
