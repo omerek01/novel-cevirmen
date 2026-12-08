@@ -28,11 +28,12 @@ def test_ucretsiz_secilebilir_ve_varsayilan_zincirde_yok():
     assert translate.motor_adi(LUNA) == "explabs"
 
 
-def test_anahtar_kapidan_gecirir(monkeypatch):
+@pytest.mark.parametrize("ad", translate.EXPLABS_ANAHTAR_ENVLERI)
+def test_anahtar_kapidan_gecirir(monkeypatch, ad):
     assert not translate.ceviri_anahtari_var_mi(None)
-    monkeypatch.setenv("EXPLABS_API_KEY", "xpl_test")
+    monkeypatch.setenv(ad, "xpl_test")
     assert translate.ceviri_anahtari_var_mi(None)
-    assert "EXPLABS_API_KEY" in translate.anahtar_degiskenleri()
+    assert ad in translate.anahtar_degiskenleri()
 
 
 def test_istek_gecit_ucuna_oneksiz_model_ile_gider(monkeypatch):

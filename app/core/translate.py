@@ -366,7 +366,7 @@ def _cohere_modeli(model: str | None) -> bool:
 # ve üçüncü kişilere lisanslanabilir (experientiallabs.ai/privacy); kullanıcı bunu kabul etti.
 # Ağ geçidi OpenAI uyumlu, aynı akışlı yol. Düşünme sağlayıcı varsayılanında: geçit
 # reasoning_effort ve örnekleme ayarlarını henüz iletmiyor. Çeviri kalitesi ÖLÇÜLMEDİ.
-EXPLABS_ANAHTAR_ENVLERI = ("EXPLABS_API_KEY",)
+EXPLABS_ANAHTAR_ENVLERI = ("EXPLABS_API_KEY", "XPL_API_KEY")
 EXPLABS_URL = "https://api.experientiallabs.ai/v1/chat/completions"
 EXPLABS_ONEKI = "explabs/"
 EXPLABS_MODELLER = {
@@ -375,6 +375,13 @@ EXPLABS_MODELLER = {
         "kisa": "GPT-6 Luna",
         "not": "Ücretsiz plan (günde 1M token), OpenAI'ın verimli modeli; veriler eğitimde kullanılır. "
                "Çeviri kalitesi ölçülmedi.",
+    },
+    # Aynı ücretsiz kota. Yoklamada (2026-12-08) tek cümleye ~1.500 düşünme tokeni harcadı;
+    # geçit düşünme ayarını iletmediği için kapatılamıyor, kotayı Luna'dan hızlı tüketir.
+    "explabs/deepseek-v4.1-flash": {
+        "etiket": "DeepSeek V4.1 Flash (Experiential Labs)",
+        "kisa": "DeepSeek V4.1 Flash",
+        "not": "Ücretsiz plan (Luna ile ortak günde 1M token), düşünmesi uzun. Çeviri kalitesi ölçülmedi.",
     },
 }
 
