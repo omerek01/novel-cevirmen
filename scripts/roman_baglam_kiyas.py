@@ -30,7 +30,7 @@ UZAK_KOD = r'''
 import json,os,sys,tempfile,types,time
 from dotenv import load_dotenv
 load_dotenv('/home/OMEREK/novel-cevirmen/.env')
-sys.path.insert(0,'/home/OMEREK/novel-cevirmen-sozluk/app')
+sys.path.insert(0,'/home/OMEREK/novel-cevirmen/app')
 p=json.loads(PAYLOAD)
 with tempfile.TemporaryDirectory(prefix='roman-baglam-') as tmp:
  os.environ['NOVEL_DB_PATH']=tmp+'/deney.db'
@@ -110,7 +110,7 @@ def main():
                        for n in ["ceviri_kalite", "ceviri_baglam", "ceviri_izleri", "translate"]}}
     remote = "PAYLOAD=" + repr(json.dumps(payload, ensure_ascii=True)) + "\n" + UZAK_KOD
     proc = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-i",
-        str(Path.home() / ".ssh/google_compute_engine"), "OMEREK@100.75.105.102",
+        str(Path.home() / ".ssh/novellink_aws"), "OMEREK@novel-cevirmen",
         "/home/OMEREK/novel-cevirmen/.venv/bin/python -u -"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     proc.stdin.write(remote.encode()); proc.stdin.close()

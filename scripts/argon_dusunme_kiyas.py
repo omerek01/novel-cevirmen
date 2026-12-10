@@ -43,8 +43,8 @@ import sys
 # modelin değil betiğin arızasıydı, ücretli çağrılar boşa gitti.
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-SUNUCU = "OMEREK@100.75.105.102"
-CANLI = "/home/OMEREK/novel-cevirmen-sozluk"
+SUNUCU = "OMEREK@novel-cevirmen"
+CANLI = "/home/OMEREK/novel-cevirmen"
 VENV = "/home/OMEREK/novel-cevirmen/.venv/bin/python"
 MODEL = "gemini-4-argon"
 # Argon'un kabul ettiği düzeyler + "hiç alan göndermeme" kolu. `minimal` ve
@@ -205,7 +205,7 @@ def main() -> None:
     ])
     proc = subprocess.Popen(
         ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-         "-i", str(Path.home() / ".ssh/google_compute_engine"), SUNUCU,
+         "-i", str(Path.home() / ".ssh/novellink_aws"), SUNUCU,
          f"{VENV} -u -"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     proc.stdin.write((basliklar + "\n" + UZAK).encode())

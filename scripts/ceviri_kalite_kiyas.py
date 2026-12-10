@@ -97,8 +97,8 @@ for n,x in enumerate(p['paketler']):
   row['seconds']=round(time.monotonic()-start,2)
   print(json.dumps(row,ensure_ascii=True),flush=True)
 '''
-    proc=subprocess.Popen(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10','-i',str(Path.home()/'.ssh/google_compute_engine'),
-                           'OMEREK@100.75.105.102','/home/OMEREK/novel-cevirmen/.venv/bin/python -u -'],
+    proc=subprocess.Popen(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=10','-i',str(Path.home()/'.ssh/novellink_aws'),
+                           'OMEREK@novel-cevirmen','/home/OMEREK/novel-cevirmen/.venv/bin/python -u -'],
                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     proc.stdin.write(remote.encode());proc.stdin.close()
     with a.cikti.open('x',encoding='utf-8') as f:

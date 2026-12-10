@@ -36,11 +36,11 @@ KOK = Path(__file__).resolve().parents[1]
 if str(KOK / "app") not in sys.path:
     sys.path.insert(0, str(KOK / "app"))
 
-SUNUCU = "OMEREK@100.75.105.102"
+SUNUCU = "OMEREK@novel-cevirmen"
 UZAK_PYTHON = "/home/OMEREK/novel-cevirmen/.venv/bin/python -u"
 UZAK_DIZIN = "/home/OMEREK/anlam-kiyas-isler"
 CANLI_DB = "/home/OMEREK/novel-cevirmen/cache/chapters.db"
-UZAK_APP = "/home/OMEREK/novel-cevirmen-sozluk/app"
+UZAK_APP = "/home/OMEREK/novel-cevirmen/app"
 # `karakter_defteri` translate'ten SONRA: modül yüklenirken `translate`i içe aktarır, enjekte
 # edilmiş sürümü görmeli.
 ENJEKTE = ["ceviri_kalite", "ceviri_baglam", "ceviri_bellek", "ceviri_izleri", "ozet_zinciri", "translate",
@@ -302,7 +302,7 @@ def akisi_ayir(tampon: bytes):
 def _ssh(komut: str, girdi: bytes | None = None, zaman_asimi: int = 120):
     return subprocess.run(
         ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=20",
-         "-i", str(Path.home() / ".ssh/google_compute_engine"), SUNUCU, komut],
+         "-i", str(Path.home() / ".ssh/novellink_aws"), SUNUCU, komut],
         input=girdi, capture_output=True, timeout=zaman_asimi)
 
 

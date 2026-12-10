@@ -1938,10 +1938,20 @@ güvenlik araçları `.env.<sonek>` desenini gerçek sır dosyası sayıyor ve y
 
 ## Bulut sunucu (2026-09-12'den beri ASIL kurulum)
 
-Backend artık **Google Cloud e2-micro**'da 7/24 çalışıyor; ev bilgisayarı devrede
-değil. Erişim `https://novel-cevirmen.<tailnet>.ts.net` (Tailscale, **tailnet-only** —
-`funnel` KULLANILMAZ, proje kişisel kullanım için dışarıya kapalı kalmalı). Servis
-systemd (`novel-cevirmen.service`): açılışta başlar, çökerse kalkar.
+Backend **2026-12-10'dan beri AWS'de** 7/24 çalışıyor (Stockholm `eu-north-1`,
+`t4g.small` Arm 2 çekirdek / 2 GB + 2 GB swap, 20 GB gp3, Ubuntu 24.04); ev bilgisayarı
+devrede değil. Google Cloud deneme süresi 2026-12-11'de bitti ve hesap yükseltilmedi;
+eski e2-micro tailnet'te `novel-cevirmen-eski` adıyla, servisi KAPALI durur. Erişim
+`https://novel-cevirmen.<tailnet>.ts.net` (Tailscale, **tailnet-only** — `funnel`
+KULLANILMAZ, proje kişisel kullanım için dışarıya kapalı kalmalı). Servis systemd
+(`novel-cevirmen.service`): açılışta başlar, çökerse kalkar.
+
+**AWS ücretsiz plan ŞARTLARI:** makine ücretsiz DEĞİL, Free Tier kredisinden düşer
+(~18 $/ay: makine 0,0172 $/sa + genel IPv4 + disk). Plan 2027-06-10'da ya da kredi
+bitince sona erer ve hesap KAPANIR (veri 90 gün tutulur) — o tarihten önce taşınmak
+gerekir. CPU kredisi `standard` (unlimited'a çevirme, kredi yakar). Kredi/kalan süre:
+`aws freetier get-account-plan-state --region us-east-1`. Güvenlik grubu
+`novellink-ssh` yalnız ev IP'sinden 22'ye izin verir; 8000 dışarıya kapalıdır.
 
 **SUNUCU TEK KAYNAKTIR.** `cache/chapters.db` sunucuda yaşar ve orada büyür: yeni
 bölümler, sözlüğe OTOMATİK eklenen terimler, okuma konumu. Ev makinesindeki kopya
@@ -1951,7 +1961,7 @@ kütüphane, iki ayrı okuma konumu ve iki ayrı sözlük oluşur. Gerçek vaka
 bölümden), yerelde hiç yoktu; sözlük onarımı iki yerde ayrı ayrı koşturuldu.
 Sözlük/veri düzeltmeleri SUNUCUDA yapılır; yerel kurulum yalnız geliştirme içindir.
 
-**Bedava katman ŞARTLARI** (biri bozulursa fatura işler, sessizce):
+**ESKİ Google Cloud bedava katman şartları** (tarihsel; GCP'ye dönülürse geçerli):
 * Ayda **1 adet** e2-micro; ikincisi ücretli.
 * Bölge **us-west1 / us-central1 / us-east1**; başka bölge ücretli.
 * Boot disk **`pd-standard`**, en fazla 30 GB. Konsol varsayılanı `pd-balanced`
@@ -1966,26 +1976,26 @@ Fatura hesabında **10 TRY bütçe uyarısı** kurulu (%50 ve %100 eşiği). Bu 
 "sessizce paraya dönen arıza" dersi bir kez ödendi (OpenRouter `:free` soneki);
 gürültüsüz fatura riskine karşı gösterge şart.
 
-Sunucuya Chromium KURULMADI: düz HTTP yolu yeterli ve 1 GB RAM'de Chromium zaten
-zor. Yani tarayıcı yedeği bu sunucuda FİİLEN yok — düz HTTP kapanırsa (site CF'i
+Sunucuya Chromium KURULMADI (AWS'de de): düz HTTP yolu yeterli; 2 GB RAM'de bile
+Chromium sıkışık. Yani tarayıcı yedeği bu sunucuda FİİLEN yok — düz HTTP kapanırsa (site CF'i
 bölümlere yayarsa) ayrı bir çözüm gerekir, `playwright install chromium` tek başına
 yetmeyebilir.
 
 **Dağıtım `git pull`'dur, `scp` DEĞİL** (2026-09-12, kullanıcı kararı). Kod
-`github.com/omerek01/novel-cevirmen` (ÖZEL depo) üzerinden gider. Sunucuda İKİ
-çalışma ağacı var, **canlı olan `~/novel-cevirmen-sozluk`tur** (`roman-baglam` dalı):
-systemd ek dosyası (`novel-cevirmen.service.d/sozluk.conf`) `WorkingDirectory` ve
-`ExecStart`'ı oraya çevirir. `~/novel-cevirmen` (`main`) yalnız ortak `.venv`, `.env`
-(sozluk'taki symlink buraya bakar) ve `cache/` (DB, yedekler) içindir; orada `git pull`
-canlıyı GÜNCELLEMEZ. Kuşkuda `systemctl cat novel-cevirmen | grep -E
+`github.com/omerek01/novel-cevirmen` (ÖZEL depo) üzerinden gider. AWS sunucusunda
+TEK çalışma ağacı var: **`~/novel-cevirmen`, `roman-baglam` dalı**; `.venv`, `.env`
+ve `cache/` da onun içinde. (GCP'deki ikinci ağaç `~/novel-cevirmen-sozluk` ve onu
+gösteren `sozluk.conf` taşınmadı.) Kuşkuda `systemctl cat novel-cevirmen | grep -E
 "WorkingDirectory|ExecStart"` son satırına bak. Sunucu depoya SALT-OKUNUR bir
 **deploy key** ile bağlanır (`~/.ssh/novel-cevirmen-deploy`, `~/.ssh/config`'te
 `github.com` kaydı): sunucuda yazma yetkisi olan bir token durmaz, ve anahtar
-yalnız BU depoyu açar. Erişim `ssh -i ~/.ssh/google_compute_engine OMEREK@100.75.105.102`
-(Tailscale). `-i` ŞART: varsayılan anahtarla bağlantı reddediliyor.
+yalnız BU depoyu açar. Erişim `ssh -i ~/.ssh/novellink_aws OMEREK@novel-cevirmen`
+(Tailscale MagicDNS adı; IP `100.127.103.26`). `-i` ŞART: başka anahtar kabul edilmez.
+Tailscale çökerse yedek yol genel IP'dir (yalnız ev IP'sinden açık; makine durdurulup
+başlatılırsa değişir: `aws ec2 describe-instances --filters Name=tag:Name,Values=novel-cevirmen`).
 
 ```bash
-ssh -i ~/.ssh/google_compute_engine OMEREK@100.75.105.102 'cd ~/novel-cevirmen-sozluk && git pull --ff-only && sudo systemctl restart novel-cevirmen'
+ssh -i ~/.ssh/novellink_aws OMEREK@novel-cevirmen 'cd ~/novel-cevirmen && git pull --ff-only && sudo systemctl restart novel-cevirmen'
 ```
 
 Dört kural:
