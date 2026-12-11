@@ -441,10 +441,8 @@ def test_gemma_ucretsiz_havuzdan_gecer_dusunme_alani_hic_gitmez():
     for ayar in ({"thinking_level": "low"}, {"thinking_budget": 0}, {"thinking_budget": 2048}):
         tok = translate._DUSUNME_AYARI.set(ayar)
         try:
-            # Kullanıcı kararı 2026-12-11: düşünme kapalı; Gemma yalnız `minimal`i kabul ediyor.
-            tc = translate._gemini_yapilandirmasi("s", 100, gemma).thinking_config
-            assert (tc.thinking_level.value if hasattr(tc.thinking_level, "value") else str(tc.thinking_level)).lower() == "minimal"
-            assert tc.thinking_budget is None
+            # `minimal` kaliteyi düşürdü (kullanıcı, 2026-12-11): model kendi ayarında düşünür.
+            assert translate._gemini_yapilandirmasi("s", 100, gemma).thinking_config is None
             # Öteki modeller etkilenmez.
             assert translate._gemini_yapilandirmasi("s", 100, "gemini-3.6-flash").thinking_config
         finally:

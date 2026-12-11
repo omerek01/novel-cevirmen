@@ -699,8 +699,8 @@ GEMINI_SECENEKLERI = (
     # GEMMA 4 31B, Google'ın açık modeli (2026-12-11, kullanıcı isteği). Ücretli sürümü
     # YOK: kota dolunca 429 döner, faturaya dönmez. Intento 2026'da İngilizce->Türkçe
     # açık modellerin en iyisi (42 sistemde 5.). Aynı ücretsiz anahtarlarla çalışır;
-    # sistem talimatı ve JSON kipini kabul ediyor, düşünme bütçesini ve `low` düzeyini REDDEDİYOR (400; yalnız `minimal`,
-    # bkz. `_SABIT_DUSUNME`). Bölüm 180–245 sn sürdü: süre 480 sn.
+    # sistem talimatı ve JSON kipini kabul ediyor, düşünme bütçesini ve `low`/`medium` düzeyini REDDEDİYOR (400; ayar gönderilmez,
+    # bkz. `_DUSUNME_AYARI_OLMAYANLAR`). Bölüm 180–245 sn sürdü: süre 480 sn.
     # Roman çevirisi kalitesi ÖLÇÜLMEDİ: zincire değil, yalnız listeye.
     {
         "ad": "gemma-4-31b-it",
@@ -4544,19 +4544,18 @@ _MINIMAL_DUZEYI_REDDEDENLER = _DUSUNME_BUTCESI_REDDEDENLER | {"gemini-3.1-pro-pr
 # Vertex'te 2.5 Pro için ikisi de doğrulandı (sunucu, 2026-11-20).
 _DUSUNME_DUZEYI_REDDEDENLER = frozenset({"gemini-2.5-flash", "gemini-2.5-pro"})
 _DUSUNMEYI_KAPATAMAYANLAR = frozenset({"gemini-2.5-pro"})
-# Bütçeyi ve `low` gibi düzeyleri 400 ile reddedip YALNIZ `minimal`i kabul edenler (yoklama
-# 2026-12-11). Ayarsız Gemma varsayılan olarak düşünüyor: kısa paragrafa 883 düşünme tokeni,
-# 50 sn; bölüm 3–4 dk sürüyordu. OpenRouter'da düşünme kapalıyken bölüm ~1 dk (kullanıcı).
-# Kullanıcı kararı: Gemini tarafında da kapalı. Çağrının kendi ayarı ne olursa olsun bu gider.
-_SABIT_DUSUNME = {"gemma-4-31b-it": {"thinking_level": "minimal"}}
+# Düşünme ayarı hiç gönderilmeyenler: Gemma bütçeyi, `low` ve `medium`u 400 ile reddediyor,
+# yalnız `minimal` ve `high` geçiyor (yoklama 2026-12-11). `minimal` denendi, kullanıcı
+# kaliteyi düşük buldu; ayarsız hâli `high` kadar düşünüyor (883 / 1030 düşünme tokeni).
+_DUSUNME_AYARI_OLMAYANLAR = frozenset({"gemma-4-31b-it"})
 
 
 def _dusunme_alanlari(model: str | None) -> dict | None:
     """Bu çağrıya gidecek `ThinkingConfig` alanları; None = hiç gönderme.
 
     Öncelik eskisiyle aynı: çağrı başına ayar (`_DUSUNME_AYARI`) > global bütçe."""
-    if model in _SABIT_DUSUNME:
-        return dict(_SABIT_DUSUNME[model])
+    if model in _DUSUNME_AYARI_OLMAYANLAR:
+        return None
     ayar = _DUSUNME_AYARI.get()
     alanlar = (
         dict(ayar) if ayar
