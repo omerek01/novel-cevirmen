@@ -1163,7 +1163,8 @@ def sozluk_nedenleri(book_slug: str) -> dict[str, list[dict]]:
             karar = {}
             for a, b, d in conn.execute(
                 "SELECT kaynak_kimlik, hedef_kimlik, durum FROM varlik_bag WHERE book_slug = ? "
-                "AND iliski IN ('takma_adi', 'gercek_adi') AND durum IN ('onaylandi', 'reddedildi')",
+                "AND iliski IN ('takma_adi', 'gercek_adi', 'asil_adi', 'donem_adi', 'adi') "
+                "AND durum IN ('onaylandi', 'reddedildi')",
                 (book_slug,)):
                 karar[(a, b)] = karar[(b, a)] = d
         except Exception:  # noqa: BLE001 — varlik_bag yoksa karar da yok

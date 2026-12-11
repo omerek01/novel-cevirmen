@@ -102,7 +102,7 @@ def cikarim_talimati(book_slug: str) -> str:
         "(golgesi) ise ona Anı (anisi) deme. Bilinen bağı tekrar yazmana gerek yok; YENİ "
         "olanları yaz.\n"
         "- 'iliski' şu listeden biri olmalı (özne -> nesne yönünde):\n"
-        + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.ILISKILER.items())
+        + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.MODEL_ILISKILERI.items())
         + f"- Yön: özne ilişkinin SAHİBİ ya da ETKENİDİR ({o['cikarim_yon']}).\n"
         "- 'guven': 0-1 arası; metin ilişkiyi ne kadar açık söylüyor.\n"
         "- Listede OLMAYAN ama bir kişiyi/yeri/örgütü adlandıran özel ad görürsen "
@@ -197,7 +197,7 @@ def yapisal_red(bag: dict, a: str | None, n: str | None, kategoriler: set[str],
 
 def kaniti_dogrula(bag: dict, kaynak_metin: str, yazimlar: dict[str, list[str]]) -> str | None:
     """Bağ geçerliyse None, değilse red sebebi. Deterministik, API'siz."""
-    if bag.get("iliski") not in varlik_grafigi.ILISKILER:
+    if bag.get("iliski") not in varlik_grafigi.MODEL_ILISKILERI:
         return "bilinmeyen ilişki"
     kanit = _normal(bag.get("kanit") or "")
     if len(kanit) < 8:
@@ -414,7 +414,7 @@ def cift_talimati(book_slug: str) -> str:
         "lakap için takma_adi (özne asıl ad).\n"
         "- 'kanit': VERİLEN cümlelerden birini KELİMESİ KELİMESİNE kopyala.\n"
         "- 'iliski' şu listeden biri (özne -> nesne):\n"
-        + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.ILISKILER.items())
+        + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.MODEL_ILISKILERI.items())
         + '- Yanıtı SADECE şu JSON ile ver: {"baglar": [{"ozne": "...", "iliski": "...", '
         '"nesne": "...", "kanit": "...", "guven": 0.9}]}'
     )
@@ -509,7 +509,7 @@ PROFIL_INSTRUCTION = (
     "- 'kanit': VERİLEN cümlelerden birini KELİMESİ KELİMESİNE kopyala; iki ad da o "
     "cümlede geçmeli.\n"
     "- 'iliski' şu listeden biri (özne -> nesne):\n"
-    + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.ILISKILER.items())
+    + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.MODEL_ILISKILERI.items())
     + '- Yanıtı SADECE şu JSON ile ver: {"baglar": [{"ozne": "...", "iliski": "...", '
     '"nesne": "...", "kanit": "...", "guven": 0.9}]}'
 )

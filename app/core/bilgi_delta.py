@@ -113,7 +113,7 @@ def sema_dogrula(veri: object) -> list[str]:
                 if alan not in izinli:
                     hatalar.append(f"{ad}[{i}].{alan} bilinmeyen alan")
             if x.get("iliski") is not None and ad in ("new_relationships", "relationship_updates") \
-                    and x["iliski"] not in varlik_grafigi.ILISKILER:
+                    and x["iliski"] not in varlik_grafigi.MODEL_ILISKILERI:
                 hatalar.append(f"{ad}[{i}].iliski bilinmiyor: {x['iliski']}")
             if ad == "new_aliases" and x.get("tur") not in KIMLIK_ILISKILERI:
                 hatalar.append(f"{ad}[{i}].tur {KIMLIK_ILISKILERI} dışında")
@@ -371,7 +371,7 @@ CIKARICI_TALIMATI = (
     "- Sözlükte olmayan yeni bir özel ad yalnız new_entities'e girer.\n"
     "- Bir önceki bilgiyle çelişki varsa contradictions'a yaz; eskiyi silme.\n"
     "- 'iliski' şu listeden biri (özne -> nesne):\n"
-    + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.ILISKILER.items())
+    + "".join(f"    {k}: {v['etiket']}\n" for k, v in varlik_grafigi.MODEL_ILISKILERI.items())
     + "Yanıtı SADECE şu JSON ile ver (boş listeler yazılabilir): "
     + json.dumps({ad: [] for ad in DELTA_SEMASI}, ensure_ascii=False)
     + "\nAlanlar: " + json.dumps({ad: list(k["zorunlu"]) + list(k["secimli"]) for ad, k in DELTA_SEMASI.items()},

@@ -93,7 +93,14 @@ ILISKILER: dict[str, dict] = {
     # 2026-10-07'ye dek hiç okunmuyordu (Sunny'nin 848. bölüm bloğu).
     "kusuru": {"etiket": "Kusuru", "ters": "kimin Kusuru", "grup": "sahiplik"},
     "ruya_capasi": {"etiket": "Rüya Çapası", "ters": "kimin Rüya Çapası", "grup": "mekan", "tekil": True},
+    # KİŞİ FİŞİ ad türleri (2026-12-11): yalnız ELLE kurulur (`elle`). Model istemine ve
+    # model çıktısı denetimine girmez (`MODEL_ILISKILERI`): çeviri/çıkarım istemleri ölçülmeden
+    # değişmesin. `adi`: kullanıcının eklediği türler, tür adı bağın `ad_turu` alanında.
+    "asil_adi": {"etiket": "asıl adı", "ters": "kimin asıl adı", "grup": "kimlik", "elle": True},
+    "donem_adi": {"etiket": "dönem adı", "ters": "kimin dönem adı", "grup": "kimlik", "elle": True},
+    "adi": {"etiket": "adı", "ters": "kimin adı", "grup": "kimlik", "elle": True},
 }
+MODEL_ILISKILERI = {k: v for k, v in ILISKILER.items() if not v.get("elle")}
 ORIGIN_ONCELIGI = {"model": 0, "sistem": 1, "manual": 2}
 # `durum` İŞ AKIŞI durumudur (inceleme): aday / onaylandi / reddedildi. Hikâyede
 # DOĞRU olup olmadığı DEĞİL — o `durum_bilgisi` (Faz 1D).
@@ -292,6 +299,9 @@ def _connect() -> sqlite3.Connection:
     db.ensure_column(conn, "varlik_bag", "bitis_ogrenildigi", "bitis_ogrenildigi INTEGER")
     db.ensure_column(conn, "varlik_bag", "durum_bilgisi", "durum_bilgisi TEXT")
     db.ensure_column(conn, "varlik_bag", "curutuldugu_bolum", "curutuldugu_bolum INTEGER")
+    # Kişi fişi (2026-12-11): özel ad türünün adı (`adi` bağı) ve dönemin adı ("Geçmiş hayat").
+    db.ensure_column(conn, "varlik_bag", "ad_turu", "ad_turu TEXT")
+    db.ensure_column(conn, "varlik_bag", "donem", "donem TEXT")
     # Eski satırların bilgi durumu — YALNIZ güvenle türetilebilen: rün (`sistem`,
     # Spell'in kendi mesajı) ve elle (`manual`, insan kararı) -> confirmed. Model
     # bağları incelenip onaylanmış olsa bile NULL kalır (= değerlendirilmemiş):
@@ -839,7 +849,8 @@ def baglar(
         sorgu = (
             "SELECT b.kaynak_kimlik, k.source, k.target, b.iliski, b.hedef_kimlik, h.source, h.target, "
             "b.ilk_bolum, b.kanit, b.kanit_bolum, b.origin, b.durum, b.guven, "
-            "b.gecerli_baslangic, b.gecerli_bitis, b.bitis_ogrenildigi, b.durum_bilgisi, b.curutuldugu_bolum "
+            "b.gecerli_baslangic, b.gecerli_bitis, b.bitis_ogrenildigi, b.durum_bilgisi, b.curutuldugu_bolum, "
+            "b.ad_turu, b.donem "
             "FROM varlik_bag b "
             # Anlam düğümü (`abc#golge`) adını TABAN kayıttan alır.
             "JOIN glossary k ON k.book_slug = b.book_slug AND k.kimlik = CASE WHEN instr(b.kaynak_kimlik, '#') > 0 "
@@ -864,6 +875,7 @@ def baglar(
             "hedef_kimlik": r[4], "hedef": r[5], "hedef_karsilik": r[6], "ilk_bolum": r[7],
             "kanit": r[8], "kanit_bolum": r[9], "origin": r[10], "durum": r[11], "guven": r[12],
             "kaynak_anlam": anlam_adi(r[0]), "hedef_anlam": anlam_adi(r[4]),
+            "ad_turu": r[18], "donem": r[19],
             **_zaman_alanlari(r[13], r[14], r[15], r[16], r[17], en_cok_bolum),
         }
         for r in satirlar
@@ -1438,7 +1450,7 @@ def obek_siniflari(book_slug: str, bag_listesi: list[dict] | None = None) -> dic
             tur_nesnesi.setdefault(b["kaynak_kimlik"], set()).add(b["hedef"].casefold())
         if b["iliski"] == "turu" and b["hedef"] in ("Memory", "Memories"):
             nesne.setdefault(b["kaynak_kimlik"], set()).add("_ani_turu")
-        if b["iliski"] in ("gercek_adi", "takma_adi", "unvani", "bicimi"):
+        if b["iliski"] in ("gercek_adi", "takma_adi", "unvani", "bicimi", "asil_adi", "donem_adi", "adi"):
             sahip.setdefault(b["hedef_kimlik"], b["kaynak_kimlik"])
 
     def yaratik_turu(adlar: set[str]) -> bool:
@@ -1493,6 +1505,201 @@ def obek_siniflari(book_slug: str, bag_listesi: list[dict] | None = None) -> dic
         if kimlik in sahip and sahip[kimlik] in out:
             out[kimlik] = out[sahip[kimlik]]
     return out
+
+
+# ---------- KİŞİ FİŞİ (2026-12-11; NovelLink kararlar.md "Sözlükte kişi fişi") ----------
+# Bir kişinin bütün adları tek fişte. Her ad sözlükte KENDİ kaydıdır (kendi Türkçesi,
+# koşulu, yasakları) ve kişiye ad bağıyla bağlanır (yön kişi -> ad). Özel türler ayrı
+# tabloda tutulmaz: `adi` bağının `ad_turu` etiketidir (bağı kalmayan tür listeden düşer).
+AD_TURLERI = {"asil_adi": "Asıl ad", "unvani": "Unvan", "takma_adi": "Takma ad", "donem_adi": "Dönem adı"}
+AD_ILISKILERI = (*AD_TURLERI, "gercek_adi", "adi")
+OZEL_TUR = "ozel:"
+
+
+def ad_turleri(book_slug: str) -> list[dict]:
+    """Seçilebilen ad türleri: hazır dört tür, profilinde Gerçek Ad kavramı olan kitapta
+    Gerçek Adı, ve bu kitapta eklenmiş özel türler."""
+    out = [{"kod": k, "ad": v} for k, v in AD_TURLERI.items()]
+    if (profil(book_slug) or {}).get("gercek_ad_sozcugu"):
+        out.append({"kod": "gercek_adi", "ad": ILISKILER["gercek_adi"]["etiket"]})
+    conn = _connect()
+    try:
+        ozel = [r[0] for r in conn.execute(
+            "SELECT DISTINCT ad_turu FROM varlik_bag WHERE book_slug = ? AND iliski = 'adi' "
+            "AND ad_turu IS NOT NULL AND durum != 'reddedildi' ORDER BY ad_turu COLLATE NOCASE", (book_slug,))]
+    finally:
+        conn.close()
+    return out + [{"kod": OZEL_TUR + a, "ad": a, "ozel": True} for a in ozel]
+
+
+def _tur_kodu(iliski: str, ad_turu: str | None) -> str:
+    return OZEL_TUR + ad_turu if iliski == "adi" and ad_turu else iliski
+
+
+def _tur_coz(tur: str) -> tuple[str, str | None]:
+    """İstemcinin tür kodu -> (ilişki, özel tür adı)."""
+    if tur.startswith(OZEL_TUR):
+        ad = " ".join(tur[len(OZEL_TUR):].split())[:40]
+        if not ad:
+            raise ValueError("Tür adı boş olamaz.")
+        return "adi", ad
+    if tur not in AD_ILISKILERI or tur == "adi":
+        raise ValueError(f"Bilinmeyen ad türü: {tur!r}")
+    return tur, None
+
+
+def _ad_ciftini_esle(kisi: str, ad: str, k: str, h: str) -> tuple[str, list]:
+    """Kişi ile ad arasındaki ad bağları — iki yönde, anlam düğümü dahil (karar yönsüzdür)."""
+    ciftler = {(kisi, ad), (ad, kisi), (k, h), (h, k)}
+    yer = ", ".join("?" for _ in AD_ILISKILERI)
+    kosul = " OR ".join("(kaynak_kimlik = ? AND hedef_kimlik = ?)" for _ in ciftler)
+    return f"iliski IN ({yer}) AND ({kosul})", [*AD_ILISKILERI, *(x for c in ciftler for x in c)]
+
+
+def ad_bagla(
+    book_slug: str,
+    kisi: str,
+    ad: str,
+    tur: str,
+    bolum: int | None,
+    kanit: str | None = None,
+    baslangic: int | None = None,
+    bitis: int | None = None,
+    donem: str | None = None,
+) -> None:
+    """Elle ad bağı kur ya da düzenle (kişi -> ad). `bolum` bağın öğrenildiği bölümdür
+    (spoiler ölçütü). Tür, geçerlilik ve dönem adı OLDUĞU GİBİ yazılır: None alanı temizler
+    (düzenleme ekranı bitişi kaldırabilmeli). Aynı çiftin başka türdeki ad bağları
+    reddedilir: ad kişiye tek türle bağlıdır ve reddedilen model önerisi geri gelmez.
+    Reddedilmiş elle bağı da diriltir (fişteki "geri al")."""
+    iliski, ozel = _tur_coz(tur)
+    if kisi == ad:
+        raise ValueError("Kişi kendine ad olarak bağlanamaz.")
+    for x in (bolum, baslangic, bitis):
+        if x is not None and x < 0:
+            raise ValueError("Bölüm numarası eksi olamaz.")
+    if baslangic is not None and bitis is not None and bitis < baslangic:
+        raise ValueError("Bitiş bölümü başlangıçtan önce olamaz.")
+    donem = " ".join((donem or "").split())[:60] or None
+    # Bitiş okurun o an bildiği bilgidir: öğrenildiği bölüm, okuduğu yer ile bitişin küçüğü.
+    bitis_ogr = None if bitis is None else (bitis if bolum is None else min(bitis, bolum))
+    conn = _connect()
+    try:
+        kurallar = _baglanti_kurallari(conn, book_slug)
+        k, h = anlam_sec(book_slug, kisi, iliski, ad, kurallar)
+        kosul, parametre = _ad_ciftini_esle(kisi, ad, k, h)
+        simdi = time.time()
+        conn.execute(
+            f"UPDATE varlik_bag SET durum = 'reddedildi', updated_at = ? WHERE book_slug = ? AND {kosul} "
+            "AND NOT (iliski = ? AND kaynak_kimlik = ? AND hedef_kimlik = ?)",
+            (simdi, book_slug, *parametre, iliski, k, h),
+        )
+        bag_ekle(book_slug, kisi, iliski, ad, bolum, kanit, "manual", durum="onaylandi",
+                 conn=conn, kurallar=kurallar)
+        conn.execute(
+            "UPDATE varlik_bag SET durum = 'onaylandi', ad_turu = ?, donem = ?, gecerli_baslangic = ?, "
+            "gecerli_bitis = ?, bitis_ogrenildigi = ?, updated_at = ? WHERE book_slug = ? "
+            "AND kaynak_kimlik = ? AND iliski = ? AND hedef_kimlik = ?",
+            (ozel, donem, baslangic, bitis, bitis_ogr, simdi, book_slug, k, iliski, h),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def ad_bagini_kaldir(book_slug: str, kisi: str, ad: str) -> int:
+    """Kişi ile ad arasındaki ad bağlarını reddeder (silmez: model önerisi geri gelmesin).
+    Geri alma `ad_bagla` ile. Döner: etkilenen bağ sayısı."""
+    conn = _connect()
+    try:
+        kosul, parametre = _ad_ciftini_esle(kisi, ad, kisi, ad)
+        n = conn.execute(
+            f"UPDATE varlik_bag SET durum = 'reddedildi', updated_at = ? WHERE book_slug = ? AND {kosul} "
+            "AND durum != 'reddedildi'",
+            (time.time(), book_slug, *parametre),
+        ).rowcount
+        conn.commit()
+        return n
+    finally:
+        conn.close()
+
+
+def _gorunur(satir: dict | None, en_cok_bolum: int | None) -> bool:
+    """Okunan bölümden sonra İLK geçen kayıt gizli (kullanıcı kararı 8)."""
+    return bool(satir) and (en_cok_bolum is None or (satir.get("first_chapter") or 0) <= en_cok_bolum)
+
+
+def _ad_ozeti(b: dict, satir: dict, kisi: str) -> dict:
+    ad_ucu = b["hedef_kimlik"] if taban_kimlik(b["kaynak_kimlik"]) == kisi else b["kaynak_kimlik"]
+    tur = _tur_kodu(b["iliski"], b.get("ad_turu"))
+    return {
+        "kimlik": taban_kimlik(ad_ucu), "source": satir["source"], "target": satir["target"],
+        "kosul": satir.get("kosul"), "first_chapter": satir.get("first_chapter"),
+        "tur": tur, "tur_ad": AD_TURLERI.get(tur) or b.get("ad_turu") or ILISKILER[b["iliski"]]["etiket"],
+        "ters": taban_kimlik(b["kaynak_kimlik"]) != kisi, "durum": b["durum"], "origin": b["origin"],
+        "ilk_bolum": b["ilk_bolum"], "kanit": b["kanit"], "kanit_bolum": b["kanit_bolum"],
+        "baslangic": b["gecerli_baslangic"], "bitis": b["gecerli_bitis"], "donem": b.get("donem"),
+    }
+
+
+def kisiler(book_slug: str, en_cok_bolum: int | None = None) -> list[dict]:
+    """Kişiler sekmesi: türü kişi olan (ya da onaylı adı bulunan) kayıtlar, ONAYLI adları ve
+    bekleyen ad önerisi sayısıyla. Başka bir kişinin onaylı adı olan kayıt ayrı kişi sayılmaz;
+    o kişinin fişinde durur. `en_cok_bolum`: sonra geçen kişi/ad ve sonra kurulan bağ gizli."""
+    satirlar = {r["kimlik"]: r for r in glossary.get_glossary_rows(book_slug)}
+    adlar: dict[str, list[dict]] = {}
+    oneri: dict[str, int] = {}
+    ad_olanlar: set[str] = set()
+    for b in baglar(book_slug, en_cok_bolum):
+        if b["iliski"] not in AD_ILISKILERI:
+            continue
+        k, a = taban_kimlik(b["kaynak_kimlik"]), taban_kimlik(b["hedef_kimlik"])
+        if not (_gorunur(satirlar.get(k), en_cok_bolum) and _gorunur(satirlar.get(a), en_cok_bolum)):
+            continue
+        if b["durum"] == "onaylandi":
+            adlar.setdefault(k, []).append(_ad_ozeti(b, satirlar[a], k))
+            ad_olanlar.add(a)
+        else:
+            oneri[k] = oneri.get(k, 0) + 1
+    out = [
+        {"kimlik": kimlik, "source": r["source"], "target": r["target"], "first_chapter": r.get("first_chapter"),
+         "adlar": adlar.get(kimlik, []), "oneri": oneri.get(kimlik, 0)}
+        for kimlik, r in satirlar.items()
+        if (r.get("tur") == "kisi" or kimlik in adlar) and kimlik not in ad_olanlar
+        and _gorunur(r, en_cok_bolum)
+    ]
+    return sorted(out, key=lambda x: x["source"].casefold())
+
+
+def kisi_fisi(book_slug: str, kimlik: str, en_cok_bolum: int | None = None) -> dict | None:
+    """Tek kişinin fişi: onaylı adları, bekleyen ad önerileri (iki yönde) ve öteki bağları.
+    Kayıt yoksa ya da okunan bölümden sonra ilk geçiyorsa None."""
+    satirlar = {r["kimlik"]: r for r in glossary.get_glossary_rows(book_slug)}
+    kisi = satirlar.get(kimlik)
+    if not _gorunur(kisi, en_cok_bolum):
+        return None
+    adlar, sahipler, oneriler, iliskiler = [], [], [], []
+    for b in baglar(book_slug, en_cok_bolum):
+        k, a = taban_kimlik(b["kaynak_kimlik"]), taban_kimlik(b["hedef_kimlik"])
+        if kimlik not in (k, a):
+            continue
+        diger = a if k == kimlik else k
+        if not _gorunur(satirlar.get(diger), en_cok_bolum):
+            continue
+        if b["iliski"] in AD_ILISKILERI:
+            ozet = _ad_ozeti(b, satirlar[diger], kimlik)
+            if b["durum"] != "onaylandi":
+                oneriler.append(ozet)
+            else:  # ters: bu kayıt başka bir kişinin adı
+                (sahipler if ozet["ters"] else adlar).append(ozet)
+        else:
+            iliskiler.append({**b, "etiket": ILISKILER[b["iliski"]]["etiket" if k == kimlik else "ters"]})
+    return {
+        "kisi": {a: kisi.get(a) for a in ("kimlik", "source", "target", "first_chapter", "kosul",
+                                          "tanim", "tur", "kaynak_cumle")},
+        "adlar": adlar, "sahipler": sahipler, "oneriler": oneriler, "iliskiler": iliskiler,
+        "ad_turleri": ad_turleri(book_slug),
+    }
 
 
 def graph_json(book_slug: str, en_cok_bolum: int | None = None) -> dict:

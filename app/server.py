@@ -1236,6 +1236,80 @@ def book_entity_graph(
     return varlik_grafigi.graph_json(canonical, None if spoiler else bolum)
 
 
+def _okur_bolumu(canonical: str, bolum: int | None, spoiler: bool) -> int | None:
+    """Spoiler süzgecinin bölümü: verilmezse kitabın kayıtlı okuma konumu; spoiler=true süzmez."""
+    if spoiler:
+        return None
+    return bolum if bolum is not None else (library.get_book(canonical) or {}).get("chapter_no") or 0
+
+
+@app.get("/api/book/{slug}/kisiler")
+def book_people(slug: str, bolum: int | None = Query(None), spoiler: bool = Query(False)) -> dict:
+    """Kişiler sekmesi (kişi fişi, 2026-12-11): kişiler onaylı adlarıyla. Okunan bölümden
+    sonra geçen kişi ve adlar gizli (kullanıcı kararı)."""
+    canonical = library.resolve_slug(slug)
+    b = _okur_bolumu(canonical, bolum, spoiler)
+    return {"bolum": b, "kisiler": varlik_grafigi.kisiler(canonical, b),
+            "ad_turleri": varlik_grafigi.ad_turleri(canonical)}
+
+
+@app.get("/api/book/{slug}/kisi")
+def book_person(slug: str, kimlik: str = Query(...), bolum: int | None = Query(None),
+                spoiler: bool = Query(False)) -> dict:
+    canonical = library.resolve_slug(slug)
+    b = _okur_bolumu(canonical, bolum, spoiler)
+    fis = varlik_grafigi.kisi_fisi(canonical, kimlik, b)
+    if fis is None:
+        raise _kayit_bulunamadi()
+    return {"bolum": b, **fis}
+
+
+class AdBagi(BaseModel):
+    kisi: str
+    ad: str | None = None
+    ad_kaynak: str | None = None  # sözlüğe az önce eklenen ad: kimliği istemci bilmeyebilir
+    tur: str
+    bolum: int | None = None
+    kanit: str | None = None
+    baslangic: int | None = None
+    bitis: int | None = None
+    donem: str | None = None
+
+
+def _ad_kimligi(canonical: str, kimlik: str | None, kaynak: str | None) -> str:
+    satirlar = glossary.get_glossary_rows(canonical)
+    bulunan = next((r["kimlik"] for r in satirlar if r["kimlik"] and (
+        r["kimlik"] == kimlik if kimlik else r["source"] == (kaynak or "").strip())), None)
+    if bulunan is None:
+        raise _kayit_bulunamadi()
+    return bulunan
+
+
+@app.post("/api/book/{slug}/kisi/ad")
+def book_person_link_name(slug: str, req: AdBagi) -> dict:
+    """Bir adı kişiye bağla ya da bağı düzenle (tür, bölüm aralığı, dönem adı). Ad sözlükte
+    kendi kaydı olarak kalır; çeviri değişmez. Döner: kişinin güncel fişi."""
+    canonical = library.resolve_slug(slug)
+    kisi = _ad_kimligi(canonical, req.kisi, None)
+    ad = _ad_kimligi(canonical, req.ad, req.ad_kaynak)
+    bolum = req.bolum if req.bolum is not None else _okur_bolumu(canonical, None, False)
+    try:
+        varlik_grafigi.ad_bagla(canonical, kisi, ad, req.tur, bolum, (req.kanit or "").strip() or None,
+                                req.baslangic, req.bitis, req.donem)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return book_person(slug, kisi, None, False)
+
+
+@app.delete("/api/book/{slug}/kisi/ad")
+def book_person_unlink_name(slug: str, kisi: str = Query(...), ad: str = Query(...)) -> dict:
+    """Ad bağını kaldır (reddeder; model önerisi geri gelmez). Geri almak için yeniden bağla."""
+    canonical = library.resolve_slug(slug)
+    n = varlik_grafigi.ad_bagini_kaldir(canonical, _ad_kimligi(canonical, kisi, None),
+                                        _ad_kimligi(canonical, ad, None))
+    return {"kaldirilan": n, **book_person(slug, kisi, None, False)}
+
+
 @app.delete("/api/book/{slug}/glossary/red")
 def glossary_unreject(slug: str, source: str = Query(...)) -> dict:
     """Reddi kaldır: aday yeniden otomatik eklenebilir."""
