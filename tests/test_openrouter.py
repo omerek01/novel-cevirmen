@@ -1,0 +1,68 @@
+"""OpenRouter seçeneği (Gemma 4 31B, `:free`): Google dışı geçit, yalnız seçilince (2026-12-11).
+
+OrcaRouter ile aynı üretim yolu; burada yalnız bu sağlayıcıya özgü olanlar sınanır: ayrı anahtar,
+geçit ucu, düşünmenin kapalı ve fiyat tavanının 0 gitmesi, `:free` kilidi. Testler çevrimdışı.
+"""
+import pytest
+
+from core import api_durum, translate
+from test_nvidia_halkasi import _akis_satirlari, _fabrika_kullanilmamali, _SahteAkis
+
+GEMMA = "openrouter/google/gemma-4-31b-it:free"
+
+
+@pytest.fixture(autouse=True)
+def _temiz_ortam(monkeypatch):
+    """`server` importu `.env`i sürece yüklüyor: geliştiricinin anahtarı görünmesin."""
+    for ad in translate.anahtar_degiskenleri():
+        monkeypatch.delenv(ad, raising=False)
+    monkeypatch.setattr(translate.time, "sleep", lambda s: None)
+
+
+def test_ucretsiz_secilebilir_ve_varsayilan_zincirde_yok():
+    secenek = [m for m in translate.SECILEBILIR_MODELLER if m["ad"] == GEMMA]
+    assert len(secenek) == 1 and not secenek[0].get("ucretli")
+    assert GEMMA not in translate.DEFAULT_MODELS
+    assert translate.zincir_kur(GEMMA)[0] == GEMMA
+    assert not translate.gemini_modeli(GEMMA)
+    assert translate.motor_adi(GEMMA) == "openrouter"
+
+
+@pytest.mark.parametrize("ad", translate.OPENROUTER_ANAHTAR_ENVLERI)
+def test_anahtar_kapidan_gecirir(monkeypatch, ad):
+    assert not translate.ceviri_anahtari_var_mi(None)
+    monkeypatch.setenv(ad, "or_test")
+    assert translate.ceviri_anahtari_var_mi(None)
+    assert ad in translate.anahtar_degiskenleri()
+
+
+def test_istek_gecit_ucuna_oneksiz_model_ile_gider(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append((url, kw))
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": ', '"merhaba"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    kayitlar = []
+    monkeypatch.setattr(api_durum, "istek_kaydet", lambda *a, **k: kayitlar.append(a))
+    yanit, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (GEMMA,), "p")
+    assert model == GEMMA and yanit.text == '{"translation": "merhaba"}'
+    url, kw = istekler[0]
+    assert url == translate.OPENROUTER_URL
+    assert kw["headers"]["Authorization"] == "Bearer or_test"
+    assert kw["json"]["model"] == "google/gemma-4-31b-it:free"
+    assert kayitlar == []  # Gemini anahtar x model tablosuna girmez
+    assert kw["json"]["reasoning"] == {"enabled": False, "exclude": True}  # kullanıcı: düşünme kapalı
+    assert kw["json"]["provider"] == {"max_price": {"prompt": 0, "completion": 0}}
+
+
+def test_ucretsiz_olmayan_ad_istek_atmadan_reddedilir(monkeypatch):
+    # 2026-09-02 dersi: `:free` düşerse istek 200 döner, fatura işler. Kilit isteği hiç atmaz.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
+    ucretli = "openrouter/google/gemma-4-31b-it"
+    monkeypatch.setitem(translate.OPENROUTER_MODELLER, ucretli, {"etiket": "x", "not": "x"})
+    monkeypatch.setattr(translate.httpx, "stream", lambda *a, **k: pytest.fail("istek atıldı"))
+    with pytest.raises(Exception):
+        translate._akisli_uret(ucretli, "p", "s", 100)

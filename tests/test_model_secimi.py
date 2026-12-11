@@ -91,6 +91,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "cohere/command-a-plus-05-2026",
         "explabs/gpt-6-luna:free",  # 2026-12-08: ücretsiz plan, Experiential Labs
         "explabs/deepseek-v4.1-flash:free",
+        "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "vertex/gemini-4-neon",  # 2026-11-27: ÜCRETLİ, çıkış tarihine göre yeniden eskiye
         "vertex/gemini-4-hydrogen",
         "vertex/gemini-4-carbon",

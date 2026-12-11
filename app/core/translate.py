@@ -388,6 +388,36 @@ def _explabs_modeli(model: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# OPENROUTER — YALNIZ `:free` MODELLER, GOOGLE DIŞI GEÇİT, YALNIZ SEÇİLİNCE (2026-12-11)
+# ---------------------------------------------------------------------------
+# Kullanıcı isteği: Gemma 4 31B'nin OpenRouter üzerinden ücretsiz sürümü (Gemini API'deki
+# `gemma-4-31b-it`ten ayrı kota). 2026-09-02'de OpenRouter, `:free` soneki düşünce isteğin
+# 200 dönüp sessizce FATURA işlemesi yüzünden kaldırılmıştı; geri dönüşte iki yapısal kilit:
+# (1) `:free` ile bitmeyen model adı istek ATILMADAN reddedilir (`_akisli_uret`), (2) her
+# isteğe `provider.max_price` 0 konur: OpenRouter ücretli bir sağlayıcıya yönlendirmez.
+# Düşünme kullanıcı kararıyla KAPALI (`reasoning.enabled: false`). Ücretsiz sınır: dakikada
+# 20, kredisiz hesapta günde 50 istek. Çeviri kalitesi ÖLÇÜLMEDİ.
+OPENROUTER_ANAHTAR_ENVLERI = ("OPENROUTER_API_KEY",)
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_ONEKI = "openrouter/"
+OPENROUTER_MODELLER = {
+    "openrouter/google/gemma-4-31b-it:free": {
+        "etiket": "Gemma 4 31B (OpenRouter)",
+        "kisa": "Gemma 4 31B",
+        "not": "Ücretsiz (günde 50 istek), Google'ın açık modeli, düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        "ek_govde": {
+            "reasoning": {"enabled": False, "exclude": True},
+            "provider": {"max_price": {"prompt": 0, "completion": 0}},
+        },
+    },
+}
+
+
+def _openrouter_modeli(model: str | None) -> bool:
+    return bool(model) and model in OPENROUTER_MODELLER
+
+
+# ---------------------------------------------------------------------------
 # WAYFINDER — ÜCRETSİZ ÇOK MODELLİ ÇEVİRİ (2026-12-08, kullanıcı kararı: "B seçeneği")
 # ---------------------------------------------------------------------------
 # WMT26'daki Wayfinder sisteminin hafif hâli. Seçilince bölümü adayların HEPSİ aynı anda
@@ -596,6 +626,7 @@ def gemini_modeli(model: str | None) -> bool:
         and not _orca_modeli(model)
         and not _cohere_modeli(model)
         and not _explabs_modeli(model)
+        and not _openrouter_modeli(model)
         and model != WAYFINDER_MODELI
         and not _vertex_modeli(model)
     )
@@ -635,6 +666,14 @@ def cohere_anahtari() -> str:
 
 def explabs_anahtari() -> str:
     for ad in EXPLABS_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger:
+            return deger
+    return ""
+
+
+def openrouter_anahtari() -> str:
+    for ad in OPENROUTER_ANAHTAR_ENVLERI:
         deger = (os.getenv(ad) or "").strip()
         if deger:
             return deger
@@ -724,6 +763,7 @@ GRUP_SANDBASE = "SandBase · ücretsiz"
 GRUP_ORCA = "OrcaRouter · ücretsiz"
 GRUP_COHERE = "Cohere · ücretsiz deneme"
 GRUP_EXPLABS = "Experiential Labs · ücretsiz"
+GRUP_OPENROUTER = "OpenRouter · ücretsiz"
 GRUP_WAYFINDER = "Wayfinder · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
@@ -745,6 +785,7 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_ORCA) for ad, b in ORCA_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_COHERE) for ad, b in COHERE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_EXPLABS) for ad, b in EXPLABS_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_OPENROUTER) for ad, b in OPENROUTER_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items())
 )
@@ -880,6 +921,7 @@ def anahtar_degiskenleri() -> list[str]:
         ad
         for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + SANDBASE_ANAHTAR_ENVLERI
         + ORCA_ANAHTAR_ENVLERI + COHERE_ANAHTAR_ENVLERI + EXPLABS_ANAHTAR_ENVLERI
+        + OPENROUTER_ANAHTAR_ENVLERI
         + (VERTEX_PROJE_ENV,)
         if (os.getenv(ad) or "").strip()
     ]
@@ -1257,6 +1299,8 @@ def motor_adi(model: str | None) -> str | None:
             return "cohere"
         if _explabs_modeli(m):
             return "explabs"
+        if _openrouter_modeli(m):
+            return "openrouter"
         return "gemini"
 
     return " + ".join(
@@ -1279,6 +1323,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
         or bool(orca_anahtari())
         or bool(cohere_anahtari())
         or bool(explabs_anahtari())
+        or bool(openrouter_anahtari())
         or bool(vertex_projesi())
     )
 
@@ -4624,7 +4669,7 @@ def _vertex_uret(model: str, user: str, system: str, max_tokens: int):
 
 
 def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
-    """NVIDIA, SandBase, OrcaRouter, Cohere ya da Experiential Labs'in OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
+    """NVIDIA, SandBase, OrcaRouter, Cohere, Experiential Labs ya da OpenRouter'ın OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
 
     Hatalar Claude yolundaki sözleşmeyle `_KodluHata`'ya çevrilir, böylece
     `_tek_anahtarla_uret`'teki TEK düşme mantığı aynen çalışır:
@@ -4646,6 +4691,11 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     elif _explabs_modeli(model):
         saglayici, url, oneki, modeller = "explabs", EXPLABS_URL, EXPLABS_ONEKI, EXPLABS_MODELLER
         anahtar = explabs_anahtari()
+    elif _openrouter_modeli(model):
+        saglayici, url, oneki, modeller = "openrouter", OPENROUTER_URL, OPENROUTER_ONEKI, OPENROUTER_MODELLER
+        anahtar = openrouter_anahtari()
+        if not model.endswith(":free"):  # kilit: soneksiz ad ücretli kayıttır, istek atılmaz
+            raise _KodluHata(404, f"openrouter: {model} ücretsiz değil, istek atılmadı")
     else:
         saglayici, url, oneki, modeller = "nvidia", NVIDIA_URL, "", NVIDIA_MODELLER
         anahtar = nvidia_anahtari()
@@ -4882,7 +4932,7 @@ def _generate_once_with_retry(
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens
         )
-    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model):
+    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model) or _openrouter_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
         # geri-çekilmeli tekrarını zaten yapıyor.
