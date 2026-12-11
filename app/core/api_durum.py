@@ -169,14 +169,48 @@ def mevcut_baglam() -> dict:
     return dict(_BAGLAM.get() or {})
 
 
+# Okuyucunun yükleme ekranı için CANLI durum (2026-12-11 kullanıcı: "Yükleniyor" yerine hangi
+# model, hangi aşama). url → {model, asama, parca, amac, baslangic, zaman}. Yalnız bellekte:
+# kalıcı değeri yok, süreç yeniden başlayınca boşalması doğru. Ön çeviri ve okuma aynı url'ye
+# yazar; okuyucu hangisi çeviriyorsa onu görür.
+_CANLI: dict[str, dict] = {}
+_CANLI_KILIDI = threading.Lock()
+
+
+def canli_guncelle(**alanlar) -> None:
+    """Bu bağlamdaki işlemin canlı durumunu güncelle; url'siz işlem (sözlük vb.) yazılmaz."""
+    b = _BAGLAM.get() or {}
+    url = b.get("url")
+    if not url:
+        return
+    simdi = time.time()
+    with _CANLI_KILIDI:
+        kayit = _CANLI.get(url)
+        if not kayit or kayit.get("islem") != b.get("islem"):
+            kayit = _CANLI[url] = {"islem": b.get("islem"), "baslangic": simdi}
+        kayit.update({"amac": b.get("amac"), "asama": b.get("asama"), "zaman": simdi})
+        kayit.update(alanlar)
+
+
+def canli_durum(url: str) -> dict | None:
+    with _CANLI_KILIDI:
+        kayit = _CANLI.get(url)
+        return dict(kayit) if kayit else None
+
+
 @contextlib.contextmanager
 def islem(amac: str, url: str | None = None):
     """YENİ bir işlem başlat (okuma, prefetch, toplu, sözlük önerisi…)."""
-    token = _BAGLAM.set({"islem": _yeni_kimlik(), "amac": amac, "url": url, "asama": None})
+    kimlik = _yeni_kimlik()
+    token = _BAGLAM.set({"islem": kimlik, "amac": amac, "url": url, "asama": None})
     try:
         yield
     finally:
         _BAGLAM.reset(token)
+        if url:
+            with _CANLI_KILIDI:
+                if (_CANLI.get(url) or {}).get("islem") == kimlik:
+                    del _CANLI[url]
 
 
 @contextlib.contextmanager

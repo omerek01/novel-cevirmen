@@ -1732,6 +1732,18 @@ def get_api_olaylari(
     }
 
 
+@app.get("/api/chapter/durum")
+def get_chapter_durum(response: Response, url: str = Query(..., description="Bölümün URL'i")) -> dict:
+    """Bölüm şu an çevriliyorsa hangi model, hangi aşama, kaçıncı parça (okuyucunun yükleme
+    ekranı için). Çevrilmiyorsa `durum: null`. Kota TÜKETMEZ, bellekten okur."""
+    response.headers["Cache-Control"] = "no-store"
+    canli = api_durum.canli_durum(url)
+    if canli:
+        canli.pop("islem", None)
+        canli["gecen_sn"] = round(time.time() - canli["baslangic"])
+    return {"durum": canli}
+
+
 @app.get("/api/settings/api-neden")
 def get_model_nedeni(
     response: Response, url: str = Query(..., description="Bölümün URL'i")

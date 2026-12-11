@@ -456,12 +456,13 @@ export async function loadChapter(url, opts = {}) {
   diyalogKapat("settingsPanel");
   resetStream();
   const nesil = akisNesli;
-  setStatus(refresh ? "Yeniden çevriliyor…" : "Yükleniyor…");
+  const durdurCanli = canliDurumIzle(url, (m) => setStatus(m), refresh ? "Yeniden çevriliyor…" : "Yükleniyor…");
 
   try {
-    const data = await fetchChapterData(url, refresh);
+    const data = await fetchChapterData(url, refresh).finally(durdurCanli);
     if (nesil !== akisNesli) return; // bu arada başka bölüm açıldı
     setStatus(null);
+    gecisiBildir(url, data);
     failedAttempts = 0;
     isNavigating = false;
     const entry = buildChapterEntry(url, data);
@@ -1400,7 +1401,8 @@ export async function maybeAppendNext() {
     s.replaceChildren();
     const load = document.createElement("div");
     load.className = "stream-loading";
-    load.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span> Sonraki bölüm yükleniyor…`;
+    const yukYaz = (m) => { load.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span> ${escapeHtml(m)}`; };
+    yukYaz("Sonraki bölüm yükleniyor…");
     s.appendChild(load);
     if (mangaContinue) {
       // Site'den SONRAKİ bölümü çek + zincire ekle (novel sonsuz okumanın manga karşılığı).
@@ -1421,8 +1423,10 @@ export async function maybeAppendNext() {
       if (!cont.has_next) mangaNextExhausted = true; // bu son bölümdü
     }
     // track=false: önden eklenen bölüm okunmuş sayılmaz → konumu ilerletmez.
-    const data = await fetchChapterData(targetUrl, false, false);
+    const data = await fetchChapterData(targetUrl, false, false)
+      .finally(canliDurumIzle(targetUrl, yukYaz, "Sonraki bölüm yükleniyor…"));
     if (nesil !== akisNesli) return;
+    gecisiBildir(targetUrl, data);
     const entry = buildChapterEntry(targetUrl, data);
     stream.push(entry);
     el("readerBody").insertBefore(entry.el, s);
@@ -1590,29 +1594,12 @@ export async function prependPrev(btn) {
 }
 
 // Aktif bölümü yeniden çevir (Ayarlar → "Bu bölüm"). Ayraç korunur, gövde yeniden çizilir.
-/* Geçen süreyi SAYARAK göster. Sabit "Yükleniyor…" ile donmuş ekran ayırt
-   edilemiyordu: kullanıcı 1-2 dakikalık normal bir işi "takıldı" sandı. Sayaç
-   ilerledikçe iş yürüyor demektir — sunucudan ilerleme taşımadan (tek istek/yanıt)
-   verilebilecek en dürüst geri bildirim bu. */
-export function sureliDugmeSayaci(btn, etiket) {
-  const bas = Date.now();
-  const ciz = () => {
-    const sn = Math.round((Date.now() - bas) / 1000);
-    btn.innerHTML =
-      `<span class="loading-spinner" aria-hidden="true"></span> ${etiket}` +
-      (sn >= 3 ? ` ${sn} sn` : "");
-  };
-  ciz();
-  const timer = setInterval(ciz, 1000);
-  return () => clearInterval(timer);
-}
-
 export async function retranslateChapter(entry, refetch = false) {
   const btn = el("retranslate");
   const orig = btn.innerHTML;
-  const durdur = sureliDugmeSayaci(
-    btn, refetch ? "Siteden çekiliyor…" : "Çevriliyor…"
-  );
+  const durdur = canliDurumIzle(entry.url, (m) => {
+    btn.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span> ${escapeHtml(m)}`;
+  }, refetch ? "Siteden çekiliyor…" : "Çevriliyor…");
   btn.disabled = true;
   try {
     const data = await fetchChapterData(entry.url, true, true, refetch);
@@ -1633,7 +1620,7 @@ export async function retranslateChapter(entry, refetch = false) {
       }
     }
     if (entry.url === activeUrl) el("readerChapter").textContent = entry.title || "Bölüm";
-    gecisiBildir(entry.url);
+    gecisiBildir(entry.url, data);
   } catch (err) {
     alert("Yeniden çevrilemedi: " + (err.message || err));
   } finally {
@@ -1644,16 +1631,69 @@ export async function retranslateChapter(entry, refetch = false) {
 }
 
 /* Seçilen model çeviremeyip zincirde aşağı inildiyse SÖYLE (2026-12-11 kullanıcı: Gemma
-   seçiliyken 3.6 Flash çevirdi, ekranda hiçbir şey yazmadı). Neden künye rozetiyle aynı uçtan. */
-async function gecisiBildir(url) {
+   seçiliyken 3.6 Flash çevirdi, ekranda hiçbir şey yazmadı). Okuma, ön çeviri ve yeniden
+   çevirmede aynı kural: her ÇEVİRİ için bir kez (url + çeviri zamanı hatırlanır); önden
+   çevrilmiş bölümde bildirim o bölüme gelince çıkar. Neden künye rozetiyle aynı uçtan. */
+const GECIS_GORULEN = "novellink-gecis-bildirildi";
+const GECIS_TAZELIK_SN = 6 * 3600;
+async function gecisiBildir(url, data) {
+  const zaman = data && data.ceviri_zamani;
+  if (!zaman || Date.now() / 1000 - zaman > GECIS_TAZELIK_SN) return;
+  const anahtar = `${url}|${zaman}`;
+  let gorulen = [];
+  try { gorulen = JSON.parse(localStorage.getItem(GECIS_GORULEN) || "[]"); } catch { gorulen = []; }
+  if (gorulen.includes(anahtar)) return;
+  localStorage.setItem(GECIS_GORULEN, JSON.stringify([...gorulen, anahtar].slice(-200)));
   try {
     const r = await fetch(`/api/settings/api-neden?url=${encodeURIComponent(url)}`, { cache: "no-store" });
     const j = r.ok ? await r.json() : null;
     if (j && j.durum === "gecis" && j.nedenler.length) {
-      bildir(`Seçtiğin model çeviremedi, ${modelAdlari(j.bolum_modeli)} ile çevrildi. ${j.nedenler[j.nedenler.length - 1]}`,
+      const no = data.chapter_no ? `Bölüm ${data.chapter_no}: ` : "";
+      bildir(`${no}seçtiğin model çeviremedi, ${modelAdlari(j.bolum_modeli)} ile çevrildi. ${j.nedenler[j.nedenler.length - 1]}`,
         { sure: 15000 });
     }
   } catch { /* bildirim yalnız bilgi: ağ hatası çeviriyi etkilemez */ }
+}
+
+/* Yükleme yazısı: "Yükleniyor…" yerine bölümü şu an hangi modelin, hangi aşamada çevirdiği
+   (2026-12-11 kullanıcı isteği). Sunucu bellekteki canlı durumu verir (`/api/chapter/durum`);
+   bölüm hazırsa ya da çeviri başlamadıysa etiket + geçen süre. Döner: durdurma fonksiyonu. */
+const ASAMA_ADI = {
+  bolum_analizi: "bölüm analizi", onceki_bolum_ozeti: "önceki bölüm özeti", cilalama: "cilalama",
+  kalite_denetimi: "kalite denetimi", kalite_dogrulama: "kalite doğrulama", kalite_onarimi: "kalite onarımı",
+  wayfinder_hakem: "hakem", kisalma_onarimi: "kısalma onarımı", hizalama_onarimi: "hizalama onarımı",
+  sozluk_onarimi: "sözlük onarımı", karsilik_onarimi: "karşılık onarımı", sayi_onarimi: "sayı onarımı",
+  alfabe_onarimi: "alfabe onarımı", kalinti_onarimi: "kalıntı onarımı", anlam_onarimi: "anlam onarımı",
+  ret_onarimi: "ret onarımı", terim_alani_onarimi: "terim onarımı",
+};
+function canliDurumMetni(d) {
+  const asama = d.asama ? (ASAMA_ADI[d.asama] || d.asama.replace(/_/g, " ")) : "çeviri";
+  const parcalar = [
+    d.model ? modelAdlari(d.model) : null,
+    asama,
+    !d.asama && d.parca && d.parca !== "1/1" ? `parça ${d.parca}` : null,
+    d.deneme > 1 ? `${d.deneme}. deneme` : null,
+  ].filter(Boolean);
+  return `${parcalar.join(" · ")} · ${sureYaz(d.gecen_sn)}`;
+}
+export function canliDurumIzle(url, yaz, etiket) {
+  const bas = Date.now();
+  let bitti = false;
+  const tur = async () => {
+    if (bitti) return;
+    let d = null;
+    try {
+      const r = await fetch(`/api/chapter/durum?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+      d = r.ok ? (await r.json()).durum : null;
+    } catch { d = null; }
+    if (bitti) return;
+    const sn = (Date.now() - bas) / 1000;
+    yaz(d ? canliDurumMetni(d) : sn >= 3 ? `${etiket} ${sureYaz(sn)}` : etiket);
+    setTimeout(tur, 2000);
+  };
+  yaz(etiket);
+  setTimeout(tur, 1200);
+  return () => { bitti = true; };
 }
 
 /* ---------- çift-tık/çift-dokunma: paragrafın İngilizce orijinali ----------
