@@ -107,12 +107,11 @@ from .ceviri_dili import ROMAN_DILI
 # (2026-09-06, 3 gerçek bölüm — oran 0,932, hizalama 3/3, 3 bölümde 1 sözlük
 # ihlali, ölçülenlerin en hızlısı). Ölçülmemiş olsaydı yine listede kalırdı.
 #
-# DÖRDÜNCÜ ve SON halka `z-ai/glm-5.3` — GOOGLE DIŞI, NVIDIA üzerinden (2026-09-26,
-# kullanıcı kararı; ayrıntı aşağıdaki NVIDIA bölümünde). Aynı dersin bir adım
-# ötesi: 3.x ile 2.5 AYRI nesil ama AYNI sağlayıcı — Google tarafındaki bir
-# erişim/kota arızası ikisini birlikte düşürebilir. SONA konur: ölçümde 3.6-flash
-# daha iyi (3 bölüm medyan oran 0,996 / 0,966) ve bölüm başına 2-3 dk sürüyor,
-# yani yalnız Gemini halkalarının hepsi elendiğinde inilir.
+# Bir dönem DÖRDÜNCÜ ve SON halka `z-ai/glm-5.3` vardı — GOOGLE DIŞI, NVIDIA
+# üzerinden (2026-09-26). NVIDIA modeli 2026-10-28'de kaldırdı (istek 410 "end of
+# life"); halka o günden beri sessizce atlanıyordu. 2026-12-11'de kullanıcı kararıyla
+# çıkarıldı, yerine bir şey konmadı: zincir yine tek sağlayıcıya (Google) bağlı.
+# Google dışı bir halka eklenecekse önce ÖLÇÜLÜR (bkz. NVIDIA bölümü).
 #
 # AÇIK YAPILANDIRMA (Faz 1I, 2026-10-07): birincil model ve yedekler ADIYLA durur;
 # model adları çeviri mantığına dağılmaz. `DEFAULT_MODELS` adı geriye uyumluluk için
@@ -123,7 +122,6 @@ PRIMARY_TRANSLATION_MODEL = "gemini-3.6-flash"
 FALLBACK_TRANSLATION_MODELS = (
     "gemini-3.5-flash",
     "gemini-2.5-flash",
-    "z-ai/glm-5.3",
 )
 DEFAULT_MODELS = (PRIMARY_TRANSLATION_MODEL, *FALLBACK_TRANSLATION_MODELS)
 
@@ -205,8 +203,10 @@ def claude_anahtari() -> str:
 
 
 # ---------------------------------------------------------------------------
-# NVIDIA (build.nvidia.com) — ÜCRETSİZ, GOOGLE DIŞI SON HALKA (2026-09-26)
+# NVIDIA (build.nvidia.com) — ÜCRETSİZ, GOOGLE DIŞI (2026-09-26)
 # ---------------------------------------------------------------------------
+# 2026-12-11'den beri zincirde DEĞİL, yalnız seçilince (Kimi): son halka glm-5.3'tü,
+# NVIDIA onu 2026-10-28'de kaldırdı. Aşağıdaki ölçüm ve kurallar o halkanın kaydıdır.
 # Kullanıcı kararı. 2026-09-02'de Gemini dışı sağlayıcılar KOTA gerekçesiyle
 # girip KALİTE ölçümüyle çıkmıştı; bu halka tersine önce ölçüldü
 # (`scratch/nvidia_kiyas.py`, 3 gerçek bölüm, tek geçiş, onarımsız):
@@ -242,14 +242,8 @@ NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 # Ölçümde en uzun başarılı bölüm 300 sn sürdü (glm-5.3-flash).
 NVIDIA_OKUMA_ZAMAN_ASIMI_SN = 180.0
 NVIDIA_TOPLAM_SURE_SN = 480.0
+# `z-ai/glm-5.3` 2026-12-11'de çıkarıldı: NVIDIA 2026-10-28'de kaldırdı (410).
 NVIDIA_MODELLER = {
-    "z-ai/glm-5.3": {
-        "etiket": "GLM-5.3 (NVIDIA)",
-        "kisa": "GLM-5.3",
-        "not": "Ücretsiz, Google dışı. 3 bölümde oran 0,966, sıfır ihlal; bölüm başı 2-3 dk.",
-        # Kullanıcı isteği: düşünme LOW. glm-5.3 ölçümde hiç düşünme tokeni üretmedi.
-        "dusunme": "low",
-    },
     # Kullanıcı isteği (Wayfinder denemesi, 2026-12-08). Kısa yoklamada `low` kabul edildi
     # (69 düşünme tokeni); yoğun saatte NVIDIA 15 sn kuyrukta 503 veriyor.
     "moonshotai/kimi-k3.1-pro": {
@@ -658,6 +652,19 @@ GEMINI_SECENEKLERI = (
         "etiket": "4 Hydrogen",
         "not": "Ücretsiz Gemini 4 hızlı modeli. Yoğun saatte 503 veriyor; "
                "çeviri kalitesi ölçülmedi.",
+        "zaman_asimi_ms": 300_000,
+    },
+    # GEMMA 4 31B, Google'ın açık modeli (2026-12-11, kullanıcı isteği). Ücretli sürümü
+    # YOK: kota dolunca 429 döner, faturaya dönmez. Intento 2026'da İngilizce->Türkçe
+    # açık modellerin en iyisi (42 sistemde 5.). Aynı ücretsiz anahtarlarla çalışır;
+    # sistem talimatı ve JSON kipini kabul ediyor, düşünme ayarlarını REDDEDİYOR (400,
+    # bkz. `_DUSUNME_AYARI_OLMAYANLAR`). Kısa istek 24 sn sürdü: süre 300 sn.
+    # Roman çevirisi kalitesi ÖLÇÜLMEDİ: zincire değil, yalnız listeye.
+    {
+        "ad": "gemma-4-31b-it",
+        "etiket": "Gemma 4 31B",
+        "not": "Google'ın açık modeli, yalnız ücretsiz sürümü var. Türkçe kıyasta açık "
+               "modellerin en iyisi; romanda kalitesi ölçülmedi, yavaş olabilir.",
         "zaman_asimi_ms": 300_000,
     },
     {
@@ -4491,12 +4498,16 @@ _MINIMAL_DUZEYI_REDDEDENLER = _DUSUNME_BUTCESI_REDDEDENLER | {"gemini-3.1-pro-pr
 # Vertex'te 2.5 Pro için ikisi de doğrulandı (sunucu, 2026-11-20).
 _DUSUNME_DUZEYI_REDDEDENLER = frozenset({"gemini-2.5-flash", "gemini-2.5-pro"})
 _DUSUNMEYI_KAPATAMAYANLAR = frozenset({"gemini-2.5-pro"})
+# Ne bütçeyi ne düzeyi kabul edenler (400 "not supported", yoklama 2026-12-11).
+_DUSUNME_AYARI_OLMAYANLAR = frozenset({"gemma-4-31b-it"})
 
 
 def _dusunme_alanlari(model: str | None) -> dict | None:
     """Bu çağrıya gidecek `ThinkingConfig` alanları; None = hiç gönderme.
 
     Öncelik eskisiyle aynı: çağrı başına ayar (`_DUSUNME_AYARI`) > global bütçe."""
+    if model in _DUSUNME_AYARI_OLMAYANLAR:
+        return None
     ayar = _DUSUNME_AYARI.get()
     alanlar = (
         dict(ayar) if ayar

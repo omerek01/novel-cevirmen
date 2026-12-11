@@ -158,10 +158,10 @@ geçer; geri-çekilme uykuları kapı DIŞINDA tutulur. Tipli hatalar:
 `MAX_WORDS_PER_CHUNK` (2800 kelime) sınırında parçalar, parçalar arası son cümleleri
 bağlam olarak taşır, glossary'i prompt'a enjekte eder. **`[[n]]` işaretçileri**
 Türkçe↔İngilizce paragrafları hizalar (iki-dilli okuma; hizalama tutmazsa o parça tek
-blok, `source` None). **ANA MOTOR: Gemini** (2026-09-02, kullanıcı kararı; 2026-09-26'dan
-beri Google DIŞI tek bir son halka var, aşağıya bak) ve **TEK model
+blok, `source` None). **ANA MOTOR: Gemini** (2026-09-02, kullanıcı kararı; 2026-09-26 – 2026-12-11
+arası Google DIŞI bir son halka vardı, aşağıya bak) ve **TEK model
 yedek zinciri, KALİTE öncelikli**: `DEFAULT_MODELS` = **`gemini-3.6-flash`** →
-`gemini-3.5-flash` → `gemini-2.5-flash` → `z-ai/glm-5.3` (NVIDIA). Bu sıra HER YERDE geçerlidir — okuma,
+`gemini-3.5-flash` → `gemini-2.5-flash` (NVIDIA'daki son halka `z-ai/glm-5.3` 2026-12-11'de çıktı: NVIDIA modeli 2026-10-28'de kaldırdı, 410). Bu sıra HER YERDE geçerlidir — okuma,
 prefetch, toplu çeviri, "yeniden çevir", içe aktarılan sayfa çevirisi (`import_translate`)
 ve sözlük terim önerisi (`suggest_term`) aynı sabiti kullanır; `refresh` YALNIZ önbelleği
 yok sayar, model sırasına karışmaz. Yola göre AYRI zincir (ucuz okuma / kaliteli refresh)
@@ -520,8 +520,9 @@ Soğuma **MODEL BAŞINADIR**: günlük kota model başına ayrı tutulduğu içi
 3.6-flash'ta tükenen anahtar 3.5-flash'ta hâlâ çalışır; tek bir "anahtar bitti" bayrağı
 çalışan halkaları da kapatırdı. Testler `tests/test_gemini_anahtarlari.py`.
 
-**NVIDIA HALKASI: `z-ai/glm-5.3`, ÜCRETSİZ, ZİNCİRİN SONU** (2026-09-26, kullanıcı
-kararı). build.nvidia.com'un OpenAI uyumlu ucu, `NVIDIA_API_KEY`. Gerekçe dayanıklılık:
+**NVIDIA HALKASI: `z-ai/glm-5.3`, ÜCRETSİZ, ZİNCİRİN SONU — TARİHSEL** (2026-09-26, kullanıcı
+kararı; NVIDIA modeli 2026-10-28'de kaldırdı, 2026-12-11'de zincirden çıktı. NVIDIA bugün
+yalnız seçilebilir Kimi K3.1 Pro'yu taşır). build.nvidia.com'un OpenAI uyumlu ucu, `NVIDIA_API_KEY`. Gerekçe dayanıklılık:
 3.x ile 2.5 ayrı nesil ama AYNI sağlayıcı, Google tarafındaki bir erişim/kota arızası
 hepsini birlikte düşürebilir. Aşağıdaki "Gemini dışı sağlayıcılar kaldırıldı" kararının
 TERSİNE bu halka önce ÖLÇÜLDÜ (`scratch/nvidia_kiyas.py`, 3 gerçek bölüm, tek geçiş,
@@ -1859,7 +1860,7 @@ kalır.
 | `GEMINI_API_KEY` | Evet | Zincirin BİRİNCİ anahtarı (yalnız yeni çeviri için; cache isabeti gerektirmez) |
 | `GEMINI2_API_KEY` | Hayır | İKİNCİ anahtar: birincinin kotası dolunca (429) aynı MODELDE devralır. Yoksa sessizce atlanır. Ad esnek — `GEMINI_API_KEY_2` / `GEMINI3_API_KEY`… da tanınır, sıra addaki sayıdan gelir. **Kota PROJE başına olduğu için ayrı bir Google Cloud projesinden alınmadıkça hiçbir şey kazandırmaz** |
 | `SANDBASE_API_KEY` | Hayır | Seçilebilir `sandbase/deepseek/deepseek-v4.1-flash:free` (sandbase.ai, ÜCRETSİZ). Varsayılan zincirde yok, YALNIZ okuyucudan seçilince. Yoksa seçenek anahtarsız sayılıp atlanır |
-| `NVIDIA_API_KEY` | Hayır | Zincirin SON halkası `z-ai/glm-5.3` (build.nvidia.com, ÜCRETSİZ, kartsız). Google dışı yedek: Gemini halkalarının hepsi düştüğünde çeviri durmaz. Yoksa halka sessizce atlanır |
+| `NVIDIA_API_KEY` | Hayır | Seçilebilir Kimi K3.1 Pro (build.nvidia.com, ÜCRETSİZ, kartsız). Zincirde NVIDIA halkası yok (`z-ai/glm-5.3` 2026-12-11'de çıktı). Yoksa seçenek sessizce atlanır |
 | `VERTEX_PROJE` | Hayır | Vertex halkası (`vertex/gemini-3.6-flash`) için Google Cloud proje kimliği. **ÜCRETLİ** (deneme kredisinden düşer), YALNIZ okuyucudan seçilince. Sır değil — kimlik VM servis hesabı. `VERTEX_KONUM` boşsa `global`. Yoksa halka sessizce atlanır |
 | `CLAUDE_API_KEY` | Hayır | Claude halkaları (`claude-haiku-4-5` · `claude-sonnet-5`). **ÜCRETLİ** ve YALNIZ okuyucudan açıkça seçilince kullanılır — ücretsiz zincir asla buraya inmez. `ANTHROPIC_API_KEY` de tanınır (SDK'nın kanonik adı). Yoksa halka sessizce atlanır |
 | `FETCH_HTTP_FIRST` | Hayır | `0` → düz HTTP yolunu KAPAT, doğrudan tarayıcıya düş. **ACİL ÇIKIŞ**; varsayılan açık. Bölüm sayfalarında CF koruması yok, düz HTTP 1 sn'de çekiyor (tarayıcı yolu aynı bölümde 68 sn) |

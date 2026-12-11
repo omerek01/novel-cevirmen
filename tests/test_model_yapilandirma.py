@@ -10,7 +10,7 @@ from core import translate
 def test_zincir_birincil_ve_yedeklerden_turer_davranis_ayni():
     assert translate.DEFAULT_MODELS == (translate.PRIMARY_TRANSLATION_MODEL, *translate.FALLBACK_TRANSLATION_MODELS)
     # Varsayılan DEĞİŞMEDİ (değiştirmek ayrı, ölçülmüş bir karar).
-    assert translate.DEFAULT_MODELS == ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.5-flash", "z-ai/glm-5.3")
+    assert translate.DEFAULT_MODELS == ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.5-flash")
     assert translate.VARSAYILAN_MODEL == translate.PRIMARY_TRANSLATION_MODEL
     # Ücretli model zincire sızmaz.
     assert not any(translate._ucretli_modeli(m) for m in translate.DEFAULT_MODELS)

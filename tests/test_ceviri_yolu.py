@@ -160,9 +160,8 @@ def test_zincir_kaliteden_ucuza_iner():
         "gemini-3.6-flash",
         "gemini-3.5-flash",
         "gemini-2.5-flash",
-        # 2026-09-26: Google DIŞI son halka (NVIDIA). Aynı ders bir adım ötede:
-        # 3.x ile 2.5 ayrı nesil ama AYNI sağlayıcı.
-        "z-ai/glm-5.3",
+        # NVIDIA'daki son halka `z-ai/glm-5.3` 2026-12-11'de çıkarıldı (NVIDIA modeli
+        # 2026-10-28'de kaldırdı, istek 410).
     )
 
 

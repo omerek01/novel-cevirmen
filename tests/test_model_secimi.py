@@ -77,12 +77,12 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
     assert translate.SECILEBILIR_ADLAR == (
         "wayfinder/ucretsiz",  # 2026-12-08: çok modelli ücretsiz çeviri (B seçeneği)
         "gemini-4-hydrogen",  # 2026-12-08: ücretsiz katmanda, Gemini 4'ün tek ücretsizi
+        "gemma-4-31b-it",  # 2026-12-11: Google'ın açık modeli, yalnız ücretsiz sürümü var
         "gemini-3.8-flash",
         "gemini-3.7-flash",
         "gemini-3.6-flash",
         "gemini-3.5-flash",
         "gemini-2.5-flash",
-        "z-ai/glm-5.3",  # 2026-09-26: ücretsiz, NVIDIA üzerinden
         "moonshotai/kimi-k3.1-pro",  # 2026-12-08: ücretsiz, NVIDIA üzerinden
         "sandbase/deepseek/deepseek-v4.1-flash:free",  # 2026-12-07: ücretsiz, SandBase üzerinden
         "orca/tencent/hy4-preview-free",  # 2026-12-08: ücretsiz, OrcaRouter üzerinden
@@ -118,7 +118,7 @@ def test_secilebilir_liste_zincire_KENDILIGINDEN_girmez():
     kanıtı: 3.8 ve 3.7 uzun bölümleri 503 ile reddediyor, Claude ise ÜCRETLİ ve
     asla yedek halka olamaz.
     """
-    for ad in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash",
+    for ad in ("gemini-4-hydrogen", "gemma-4-31b-it", "gemini-3.8-flash", "gemini-3.7-flash",
                "claude-haiku-4-5", "claude-sonnet-5"):
         assert ad in translate.SECILEBILIR_ADLAR
         assert ad not in translate.DEFAULT_MODELS
@@ -430,3 +430,23 @@ def test_ucretsiz_hydrogen_istek_basina_uzun_sure_alir_ucretli_yedek_almaz():
     assert translate._gemini_yapilandirmasi("s", 100, "gemini-3.6-flash").http_options is None
     assert translate.zincir_kur("gemini-4-hydrogen") == ("gemini-4-hydrogen", *translate.DEFAULT_MODELS)
     assert translate.gemini_modeli("gemini-4-hydrogen")
+
+
+def test_gemma_ucretsiz_havuzdan_gecer_dusunme_alani_hic_gitmez():
+    """Gemma 4 düşünme bütçesini de düzeyini de 400 ile reddediyor (yoklama 2026-12-11).
+    Yan işlerin çağrı başına düşünme ayarı ona sızsaydı her çağrı düşer, seçim sessizce
+    sıradaki modele inerdi. Kısa istek 24 sn sürdü: süresi Hydrogen gibi 300 sn."""
+    gemma = "gemma-4-31b-it"
+    for ayar in ({"thinking_level": "low"}, {"thinking_budget": 0}, {"thinking_budget": 2048}):
+        tok = translate._DUSUNME_AYARI.set(ayar)
+        try:
+            assert translate._gemini_yapilandirmasi("s", 100, gemma).thinking_config is None
+            # Öteki modeller etkilenmez.
+            assert translate._gemini_yapilandirmasi("s", 100, "gemini-3.6-flash").thinking_config
+        finally:
+            translate._DUSUNME_AYARI.reset(tok)
+    assert translate._gemini_yapilandirmasi("s", 100, gemma).http_options.timeout == 300_000
+    assert translate.gemini_modeli(gemma)
+    assert translate.zincir_kur(gemma) == (gemma, *translate.DEFAULT_MODELS)
+    secenek = next(m for m in translate.SECILEBILIR_MODELLER if m["ad"] == gemma)
+    assert not secenek.get("ucretli") and secenek["grup"] == translate.GRUP_GEMINI
