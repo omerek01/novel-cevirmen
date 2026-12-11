@@ -1277,9 +1277,12 @@ class AdBagi(BaseModel):
 
 
 def _ad_kimligi(canonical: str, kimlik: str | None, kaynak: str | None) -> str:
-    satirlar = glossary.get_glossary_rows(canonical)
-    bulunan = next((r["kimlik"] for r in satirlar if r["kimlik"] and (
-        r["kimlik"] == kimlik if kimlik else r["source"] == (kaynak or "").strip())), None)
+    satirlar = [r for r in glossary.get_glossary_rows(canonical) if r["kimlik"]]
+    if kimlik:
+        bulunan = next((r["kimlik"] for r in satirlar if r["kimlik"] == kimlik), None)
+    else:  # sözlük kaynağı kaydederken sadeleştirir ("Sunny's" -> "Sunny"): katlanmış eşleşme
+        aranan = glossary.fold_term(glossary.normalize_source(kaynak or ""))
+        bulunan = next((r["kimlik"] for r in satirlar if aranan and glossary.fold_term(r["source"]) == aranan), None)
     if bulunan is None:
         raise _kayit_bulunamadi()
     return bulunan
@@ -1302,11 +1305,13 @@ def book_person_link_name(slug: str, req: AdBagi) -> dict:
 
 
 @app.delete("/api/book/{slug}/kisi/ad")
-def book_person_unlink_name(slug: str, kisi: str = Query(...), ad: str = Query(...)) -> dict:
-    """Ad bağını kaldır (reddeder; model önerisi geri gelmez). Geri almak için yeniden bağla."""
+def book_person_unlink_name(slug: str, kisi: str = Query(...), ad: str = Query(...),
+                             oneriye: bool = False) -> dict:
+    """Ad bağını kaldır (reddeder; model önerisi geri gelmez). Geri almak için yeniden bağla.
+    `oneriye=true`: kabul edilen önerinin geri alınması, bağ yeniden öneri olur."""
     canonical = library.resolve_slug(slug)
     n = varlik_grafigi.ad_bagini_kaldir(canonical, _ad_kimligi(canonical, kisi, None),
-                                        _ad_kimligi(canonical, ad, None))
+                                        _ad_kimligi(canonical, ad, None), oneriye)
     return {"kaldirilan": n, **book_person(slug, kisi, None, False)}
 
 

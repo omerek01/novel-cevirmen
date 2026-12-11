@@ -55,6 +55,25 @@ def test_ad_baglanir_tur_degisir_ve_kaldirilir():
     assert [a["source"] for a in _fis(k)["adlar"]] == ["Warden"]
 
 
+def test_karar_verilmis_cift_sorulmaz_ayni_ad_tek_soru():
+    k = _kur()
+    vg.ad_bagla(KITAP, k("Anvil"), k("Warden"), "donem_adi", 2152)
+    # Onaydan sonra gelen ters yönlü model önerisi aynı çift için: sorulmaz.
+    vg.bag_ekle(KITAP, k("Warden"), "takma_adi", k("Anvil"), 2160, "y", "model", 0.8)
+    # Aynı ada iki türde öneri: tek soru, listedeki sayı da 1.
+    vg.bag_ekle(KITAP, k("Anvil"), "takma_adi", k("King of Swords"), 1108, "z", "model", 0.8)
+    vg.bag_ekle(KITAP, k("Anvil"), "unvani", k("King of Swords"), 1108, "z", "model", 0.8)
+    assert [o["source"] for o in _fis(k)["oneriler"]] == ["King of Swords"]
+    assert {x["source"]: x["oneri"] for x in vg.kisiler(KITAP)}["Anvil"] == 1
+
+    # Öneriyi kabul edip geri almak: yeniden öneri olur (reddedilmiş sayılmaz).
+    vg.ad_bagla(KITAP, k("Anvil"), k("King of Swords"), "unvani", 1108)
+    assert _fis(k)["oneriler"] == []
+    assert vg.ad_bagini_kaldir(KITAP, k("Anvil"), k("King of Swords"), oneriye=True) == 2
+    assert [o["source"] for o in _fis(k)["oneriler"]] == ["King of Swords"]
+    assert [a["source"] for a in _fis(k)["adlar"]] == ["Warden"]
+
+
 def test_ozel_tur_eklenir_ve_listede_gorunur():
     k = _kur()
     vg.ad_bagla(KITAP, k("Anvil"), k("King of Swords"), "ozel:  Eski   lakap ", 1200)
@@ -101,6 +120,11 @@ def test_uc_noktalar():
     assert r.status_code == 200, r.text
     fis = r.json()
     assert fis["bolum"] == 2153 and fis["adlar"][0]["ilk_bolum"] == 2153
+    # Sözlük kaynağı sadeleştirir: "King of Swords's" kayıtlı "King of Swords"u bulur.
+    r = c.post(f"/api/book/{KITAP}/kisi/ad", json={"kisi": k("Anvil"), "ad_kaynak": "King of Swords's",
+                                                    "tur": "unvani"})
+    assert r.status_code == 200, r.text
+    assert {a["source"] for a in r.json()["adlar"]} == {"Warden", "King of Swords"}
     kisiler = c.get(f"/api/book/{KITAP}/kisiler").json()
     assert "Secret" not in {x["source"] for x in kisiler["kisiler"]}  # konum 2153 < 3000
     assert any(t["kod"] == "donem_adi" for t in kisiler["ad_turleri"])
@@ -110,4 +134,4 @@ def test_uc_noktalar():
     assert c.post(f"/api/book/{KITAP}/kisi/ad", json={"kisi": k("Anvil"), "ad_kaynak": "Yok",
                                                        "tur": "takma_adi"}).status_code == 404
     r = c.delete(f"/api/book/{KITAP}/kisi/ad", params={"kisi": k("Anvil"), "ad": k("Warden")})
-    assert r.json()["kaldirilan"] == 1 and r.json()["adlar"] == []
+    assert r.json()["kaldirilan"] == 1 and [a["source"] for a in r.json()["adlar"]] == ["King of Swords"]

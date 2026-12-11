@@ -1607,16 +1607,18 @@ def ad_bagla(
         conn.close()
 
 
-def ad_bagini_kaldir(book_slug: str, kisi: str, ad: str) -> int:
+def ad_bagini_kaldir(book_slug: str, kisi: str, ad: str, oneriye: bool = False) -> int:
     """Kişi ile ad arasındaki ad bağlarını reddeder (silmez: model önerisi geri gelmesin).
-    Geri alma `ad_bagla` ile. Döner: etkilenen bağ sayısı."""
+    Geri alma `ad_bagla` ile. `oneriye`: kabul edilmiş önerinin geri alınması; çiftin ad bağları
+    (kabulde reddedilen öteki türler dahil) yeniden öneri olur. Döner: etkilenen bağ sayısı."""
+    durum = "aday" if oneriye else "reddedildi"
     conn = _connect()
     try:
         kosul, parametre = _ad_ciftini_esle(kisi, ad, kisi, ad)
         n = conn.execute(
-            f"UPDATE varlik_bag SET durum = 'reddedildi', updated_at = ? WHERE book_slug = ? AND {kosul} "
-            "AND durum != 'reddedildi'",
-            (time.time(), book_slug, *parametre),
+            f"UPDATE varlik_bag SET durum = ?, updated_at = ? WHERE book_slug = ? AND {kosul} "
+            "AND durum != ?",
+            (durum, time.time(), book_slug, *parametre, durum),
         ).rowcount
         conn.commit()
         return n
@@ -1635,11 +1637,17 @@ def _ad_ozeti(b: dict, satir: dict, kisi: str) -> dict:
     return {
         "kimlik": taban_kimlik(ad_ucu), "source": satir["source"], "target": satir["target"],
         "kosul": satir.get("kosul"), "first_chapter": satir.get("first_chapter"),
-        "tur": tur, "tur_ad": AD_TURLERI.get(tur) or b.get("ad_turu") or ILISKILER[b["iliski"]]["etiket"],
+        "kaynak_cumle": satir.get("kaynak_cumle"), "tur": tur, "tur_ad": AD_TURLERI.get(tur) or b.get("ad_turu") or ILISKILER[b["iliski"]]["etiket"],
         "ters": taban_kimlik(b["kaynak_kimlik"]) != kisi, "durum": b["durum"], "origin": b["origin"],
         "ilk_bolum": b["ilk_bolum"], "kanit": b["kanit"], "kanit_bolum": b["kanit_bolum"],
         "baslangic": b["gecerli_baslangic"], "bitis": b["gecerli_bitis"], "donem": b.get("donem"),
     }
+
+
+def _onayli_ciftler(ad_baglari) -> set[frozenset]:
+    """Arasında onaylı ad bağı olan (kişi, ad) çiftleri, yönsüz. Karar verilmiş çiftin
+    öteki tür/yön önerileri bir daha sorulmaz."""
+    return {frozenset((k, a)) for b, k, a in ad_baglari if b["durum"] == "onaylandi"}
 
 
 def kisiler(book_slug: str, en_cok_bolum: int | None = None) -> list[dict]:
@@ -1648,22 +1656,24 @@ def kisiler(book_slug: str, en_cok_bolum: int | None = None) -> list[dict]:
     o kişinin fişinde durur. `en_cok_bolum`: sonra geçen kişi/ad ve sonra kurulan bağ gizli."""
     satirlar = {r["kimlik"]: r for r in glossary.get_glossary_rows(book_slug)}
     adlar: dict[str, list[dict]] = {}
-    oneri: dict[str, int] = {}
+    oneri_ciftleri: dict[str, set[str]] = {}
     ad_olanlar: set[str] = set()
-    for b in baglar(book_slug, en_cok_bolum):
-        if b["iliski"] not in AD_ILISKILERI:
-            continue
-        k, a = taban_kimlik(b["kaynak_kimlik"]), taban_kimlik(b["hedef_kimlik"])
-        if not (_gorunur(satirlar.get(k), en_cok_bolum) and _gorunur(satirlar.get(a), en_cok_bolum)):
-            continue
+    ad_baglari = [
+        (b, taban_kimlik(b["kaynak_kimlik"]), taban_kimlik(b["hedef_kimlik"]))
+        for b in baglar(book_slug, en_cok_bolum) if b["iliski"] in AD_ILISKILERI
+    ]
+    ad_baglari = [(b, k, a) for b, k, a in ad_baglari
+                  if _gorunur(satirlar.get(k), en_cok_bolum) and _gorunur(satirlar.get(a), en_cok_bolum)]
+    onayli = _onayli_ciftler(ad_baglari)
+    for b, k, a in ad_baglari:
         if b["durum"] == "onaylandi":
             adlar.setdefault(k, []).append(_ad_ozeti(b, satirlar[a], k))
             ad_olanlar.add(a)
-        else:
-            oneri[k] = oneri.get(k, 0) + 1
+        elif frozenset((k, a)) not in onayli:
+            oneri_ciftleri.setdefault(k, set()).add(a)
     out = [
         {"kimlik": kimlik, "source": r["source"], "target": r["target"], "first_chapter": r.get("first_chapter"),
-         "adlar": adlar.get(kimlik, []), "oneri": oneri.get(kimlik, 0)}
+         "adlar": adlar.get(kimlik, []), "oneri": len(oneri_ciftleri.get(kimlik, ()))}
         for kimlik, r in satirlar.items()
         if (r.get("tur") == "kisi" or kimlik in adlar) and kimlik not in ad_olanlar
         and _gorunur(r, en_cok_bolum)
@@ -1679,19 +1689,22 @@ def kisi_fisi(book_slug: str, kimlik: str, en_cok_bolum: int | None = None) -> d
     if not _gorunur(kisi, en_cok_bolum):
         return None
     adlar, sahipler, oneriler, iliskiler = [], [], [], []
+    ilgili = []
     for b in baglar(book_slug, en_cok_bolum):
         k, a = taban_kimlik(b["kaynak_kimlik"]), taban_kimlik(b["hedef_kimlik"])
-        if kimlik not in (k, a):
-            continue
+        if kimlik in (k, a) and _gorunur(satirlar.get(a if k == kimlik else k), en_cok_bolum):
+            ilgili.append((b, k, a))
+    onayli = _onayli_ciftler([x for x in ilgili if x[0]["iliski"] in AD_ILISKILERI])
+    sorulan: set[str] = set()
+    for b, k, a in ilgili:
         diger = a if k == kimlik else k
-        if not _gorunur(satirlar.get(diger), en_cok_bolum):
-            continue
         if b["iliski"] in AD_ILISKILERI:
             ozet = _ad_ozeti(b, satirlar[diger], kimlik)
-            if b["durum"] != "onaylandi":
-                oneriler.append(ozet)
-            else:  # ters: bu kayıt başka bir kişinin adı
+            if b["durum"] == "onaylandi":  # ters: bu kayıt başka bir kişinin adı
                 (sahipler if ozet["ters"] else adlar).append(ozet)
+            elif frozenset((k, a)) not in onayli and diger not in sorulan:
+                sorulan.add(diger)  # aynı ad için tek soru (tür ya da yön farklı öneriler)
+                oneriler.append(ozet)
         else:
             iliskiler.append({**b, "etiket": ILISKILER[b["iliski"]]["etiket" if k == kimlik else "ters"]})
     return {
