@@ -4432,7 +4432,7 @@ class _KodluHata(Exception):
     """
 
     def __init__(self, code: int | None, detay: str = "") -> None:
-        super().__init__(f"claude HTTP {detay or code}")
+        super().__init__(f"HTTP {detay or code}")
         self.code = code
 
 
