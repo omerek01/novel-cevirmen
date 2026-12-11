@@ -13,7 +13,11 @@ export function modelAdi(ham) {
   const ucretli = /^(vertex|claude)\//.test(ad) || ad.startsWith("claude-");
   const kisa = ad
     .replace(/^[a-z0-9]+[:/]/, "")
+    .replace(/:free$/, "")
+    .replace(/^.*\//, "") // "google/gemma-4-31b-it" (OpenRouter) -> "gemma-4-31b-it"
     .replace(/^gemini-/, "")
+    .replace(/-it$/, "")
+    .replace(/-(\d+)b(?=-|$)/, "-$1B")
     .split("-")
     .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
     .join(" ");

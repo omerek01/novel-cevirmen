@@ -25,19 +25,31 @@ export function canliDurumMetni(d) {
 export function canliDurumIzle(url, yaz, etiket) {
   const bas = Date.now();
   let bitti = false;
-  const tur = async () => {
+  let son = null; // sunucudan son gelen durum ve işlemin yerel saatle başlangıcı
+  // Yazı her saniye yerelde ilerler; sunucu 2 sn'de bir yalnız model/aşamayı tazeler
+  // (eskiden sayı da sorguyla yenilendiği için 2–3 sn'de bir atlıyordu).
+  const ciz = () => {
+    if (bitti) return;
+    const sn = (Date.now() - bas) / 1000;
+    if (son) yaz(canliDurumMetni({ ...son.d, gecen_sn: (Date.now() - son.bas) / 1000 }));
+    else yaz(sn >= 3 ? `${etiket} ${sureYaz(sn)}` : etiket);
+  };
+  const sor = async () => {
     if (bitti) return;
     let d = null;
     try {
       const r = await fetch(`/api/chapter/durum?url=${encodeURIComponent(url)}`, { cache: "no-store" });
       d = r.ok ? (await r.json()).durum : null;
     } catch { d = null; }
-    if (bitti) return;
-    const sn = (Date.now() - bas) / 1000;
-    yaz(d ? canliDurumMetni(d) : sn >= 3 ? `${etiket} ${sureYaz(sn)}` : etiket);
-    setTimeout(tur, 2000);
+    // Başlangıç bir kez hesaplanır: sunucunun yuvarlanmış saniyesi sayıyı geri atlatmasın.
+    // 2 sn'den çok kayarsa yeni bir işlem başlamıştır (ör. ön çeviri bitti, okuma başladı).
+    const tahmin = d ? Date.now() - d.gecen_sn * 1000 : 0;
+    son = d ? { d, bas: son && Math.abs(son.bas - tahmin) < 2000 ? son.bas : tahmin } : null;
+    ciz();
+    if (!bitti) setTimeout(sor, 2000);
   };
   yaz(etiket);
-  setTimeout(tur, 1200);
-  return () => { bitti = true; };
+  const saat = setInterval(ciz, 1000);
+  setTimeout(sor, 1200);
+  return () => { bitti = true; clearInterval(saat); };
 }

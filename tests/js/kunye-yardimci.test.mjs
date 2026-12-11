@@ -15,6 +15,8 @@ test("ham model kimliği okunur ada döner, ücretli olan işaretlenir", () => {
   assert.equal(modelAdi("vertex/gemini-4-argon"), "4 Argon (ücretli)");
   assert.equal(modelAdi("gemini-3.6-flash"), "3.6 Flash");
   assert.equal(modelAdi("mistral:mistral-medium-latest"), "Mistral Medium Latest");
+  assert.equal(modelAdi("gemma-4-31b-it"), "Gemma 4 31B");
+  assert.equal(modelAdi("openrouter/google/gemma-4-31b-it:free"), "Gemma 4 31B");
 });
 
 test("birden çok model birleşik yazılır, tekrar eden ad bir kez geçer", () => {
