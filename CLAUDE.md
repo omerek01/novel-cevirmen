@@ -287,11 +287,13 @@ Daralan kapasitenin karşılığı anahtar tarafında ödendi (aşağıdaki iki 
 1. **Kota (429) → aynı MODELDE sıradaki ANAHTAR**, ve o anahtar soğumaya alınır. Model
    sabit kalır: kota bir kalite kusuru değildir, kaliteden ödün vermek için de sebep
    değildir.
-2. **Geçici arıza (500/503/taşıma) → İKİ KATMAN.** İÇ katman havuzu **uykusuz**
-   dolaşır (sağlam anahtar ara); hiçbiri çeviremediyse DIŞ katman geri-çekilerek
-   **turu tekrarlar** (`MAX_RETRIES` tur, 2s→4s). Tur tekrarı yalnız geçici arızaya
-   özgüdür: kota beklemekle açılmaz, orada tekrar saf kayıptır (`turda_gecici`
-   bayrağı bunu ayırır).
+2. **Geçici arıza (500/503/taşıma) → sıradaki ANAHTAR, her anahtar BİR kez** (2026-12-11,
+   kullanıcı kararı). Havuz uykusuz, tek tur dolaşılır; bitince sıradaki MODELE inilir.
+   Başlangıç anahtarı istekten isteğe döner (`_sonraki_baslangic`). Eski DIŞ katman
+   (`MAX_RETRIES` tur tekrarı) ve 60 sn deneme bütçesi kalktı: Gemma'nın 503'ü 25–38 sn
+   sürdüğü için 15 anahtardan ancak 2–3'ü deneniyordu. İstisnalar: süre aşımı (504 /
+   okuma zaman aşımı) öteki anahtarlarda denenmez; tek anahtarlı kurulumda geri-çekilmeli
+   `MAX_RETRIES` tekrar kalır.
 
    **Model TÜKENİRSE soğumaya alınır** (2026-09-21, ölçümle EKLENDİ — eski kural
    "503 soğutmaz" diyordu). Gerekçe: **503 dönen istek de GÜNLÜK KOTADAN sayılıyor.**

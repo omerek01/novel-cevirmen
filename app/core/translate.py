@@ -1375,14 +1375,7 @@ PREV_CHAPTER_CONTEXT_WORDS = 160
 RETRY_CODES = {500, 503}  # geçici sunucu hatası: aynı modelde tekrar dene
 FALLBACK_CODES = {404, 429}  # model yok / kota doldu: bekleme, sıradaki modele geç
 MAX_RETRIES = 3
-# Canlı kayıtta başarılı çeviriler 30–55 sn; 503 denemeleri ise 29 sn'ye
-# çıkıyor. Beş anahtar x üç tur, yedek modele geçmeden dakikalar harcatıyordu.
-# Devam eden üretimi kesmeyiz; bütçe dolunca YENİ bir deneme başlatmayız.
 GEMINI_ISTEK_ZAMAN_ASIMI_MS = 90_000
-MODEL_DENEME_BUTCESI_SN = 60.0
-# Gemma 4 31B: 503'ü 25–38 sn sürüyor, 60 sn'de 15 anahtardan ancak 2–3'ü deneniyordu (2026-12-11);
-# günlük kotası geniş (14.4K istek), yoğunluk anahtara göre değişiyor.
-MODEL_DENEME_BUTCELERI = {"gemma-4-31b-it": 180.0}
 # Günlük kotası çok küçük modellerde bir çağrının en fazla kaç GERÇEK istek atacağı.
 # Hydrogen ücretsizde proje başına günde 20 istek (429 gövdesi, 2026-12-08) ve 503 alan
 # denemeler de kotadan düşüyor görünüyor: 2111 için 21 deneme kotaları boşuna yaktı.
@@ -4963,104 +4956,82 @@ def _generate_once_with_retry(
             OPENROUTER_MODELLER.get(model, {}).get("tekrar", 1)
         )
     sayi = max(1, getattr(client_factory, "anahtar_sayisi", 1))
-    # İKİ KATMAN, ve ayrım ölçülerek bulundu (iki ayrı yanlıştan sonra):
-    #   İÇ  — havuzu UYKUSUZ dolaş. Sıradaki anahtar zaten yeni bir denemedir ve
-    #         ölçüm 503'ün anahtara bağlı olduğunu gösterdi (bir anahtar 503
-    #         alırken diğerleri aynı anda açık dönüyordu). Anahtar başına ayrıca
-    #         3 kez geri-çekilmek 5 anahtar x 2 modelde 30 istek + 60 sn UYKU
-    #         demekti; kullanıcı bunu "aşırı yavaş çeviriyor" diye gördü.
-    #   DIŞ — hiçbir anahtar çeviremediyse geri-çekilerek turu TEKRARLA. Uykuyu
-    #         tümden kaldırmak ters yönde bir hataydı: 10 deneme saniyeler içinde
-    #         tükeniyor ve zincir pes ediyordu (gerçek vaka 2026-09-10, 15
-    #         bölümlük toplu çeviri ikinci bölümde durdu). Google'ın 503 gövdesi
-    #         "Spikes in demand are usually temporary. Please try again later."
-    #         diyor — beklemek BAZEN tam olarak doğru cevaptır.
-    # Tur tekrarı YALNIZ geçici arızaya özgüdür: kota beklemekle açılmaz, orada
-    # tekrar saf kayıp olur ve okumayı sebepsiz geciktirirdi.
+    # TEK TUR, HER ANAHTAR BİR KEZ (2026-12-11, kullanıcı kararı): hata veren anahtardan
+    # sıradakine geçilir, havuz bitince sıradaki MODELE inilir. Başlangıç istekten isteğe
+    # döner (`_sonraki_baslangic`), yani 15 anahtar dönüşümlü kullanılır. Eskiden 60 sn'lik
+    # deneme bütçesi turu kesiyordu (Gemma'nın 503'ü 25–38 sn: 15 anahtardan 2–3'ü
+    # deneniyordu) ve tur geri-çekilerek 3 kez tekrarlanıyordu; ikisi de kalktı.
+    # İki istisna: kota soğumasındaki anahtar istek atılmadan geçilir (429'u az önce
+    # yedi), ve SÜRE AŞIMI (504) öteki anahtarlarda denenmez — model o isteği o sürede
+    # bitiremiyor, anahtar değiştirmek açmaz ve her deneme dakikalar sürer.
     son: Exception | None = None
     # Havuzda görülen sonuç sınıfları: yalnız erişim/red ise zincir "meşgul"
     # DEMEMELİ. Tek bir kota/geçici/soğuma bile beklemenin işe yarayabileceğini
     # gösterir.
     siniflar: set[str] = set()
     # Bu çağrıda 503/taşıma veren anahtarlar. Model HİÇ çeviremeden çıkılırsa
-    # (turlar ya da süre bütçesi tükenince) bunlar o modelde soğumaya alınır;
-    # 503 de günlük kotadan sayıldığı için ısrar etmek kotayı yakıyor.
+    # bunlar o modelde soğumaya alınır; 503 de günlük kotadan sayıldığı için
+    # ısrar etmek kotayı yakıyor.
     gecici_indeksler: set[int] = set()
-    son_tarih = time.monotonic() + MODEL_DENEME_BUTCELERI.get(model, MODEL_DENEME_BUTCESI_SN)
-    delay = 2.0
     deneme_siniri = MODEL_DENEME_SINIRI.get(model)
     deneme = 0
-    for tur in range(MAX_RETRIES):
-        turda_gecici = False
-        for adim in range(sayi):
-            if son is not None and (time.monotonic() >= son_tarih
-                                    or (deneme_siniri and deneme >= deneme_siniri)):
-                # Son hata sınıfını koru: yedek zincir ve gözlem kaydı gerçek
-                # nedeni (503/bağlantı/kota) görmeye devam etsin.
-                _gecici_sogut(gecici_indeksler, model)
-                raise son
-            indeks = (baslangic + adim) % sayi
-            if _sogumada(indeks, model):
-                # Bu anahtar bu modelde az önce 429 yedi; boşuna gitme. Sebep yine
-                # de TAŞINIR: zincir tükenirse mesaj "meşgul" değil "kota" demeli.
-                siniflar.add("soguma")
-                if tur == 0:
-                    # İstek ATILMADI: sayaca girmez, ama geçişin nedeni olabilir.
-                    api_durum.atlama_kaydet(
-                        _anahtar_kimligi(client_factory, indeks), indeks + 1, model
-                    )
-                if son is None:
-                    son = _Retryable()
-                    # Sebep AYIRT EDİLİR: "kota soğumasında" diyen bir mesaj,
-                    # yoğunluktan soğuyan anahtarda kullanıcıyı arızayı kota
-                    # tarafında aramaya iter (ölçülen vaka 2026-09-21).
-                    neden = (
-                        "yoğunluk" if _SOGUMA_SEBEBI.get((indeks, model)) == "gecici"
-                        else "kota"
-                    )
-                    son.detay = (
-                        f"{model}: anahtar #{indeks + 1} {neden} soğumasında"
-                    )
-                continue
-            deneme += 1
-            try:
-                yanit = _tek_anahtarla_uret(
-                    client_factory, indeks, model, user, system, max_tokens, 1
+    for adim in range(sayi):
+        if son is not None and deneme_siniri and deneme >= deneme_siniri:
+            break
+        indeks = (baslangic + adim) % sayi
+        if _sogumada(indeks, model):
+            # Bu anahtar bu modelde az önce 429 yedi; boşuna gitme. Sebep yine
+            # de TAŞINIR: zincir tükenirse mesaj "meşgul" değil "kota" demeli.
+            siniflar.add("soguma")
+            # İstek ATILMADI: sayaca girmez, ama geçişin nedeni olabilir.
+            api_durum.atlama_kaydet(
+                _anahtar_kimligi(client_factory, indeks), indeks + 1, model
+            )
+            if son is None:
+                son = _Retryable()
+                # Sebep AYIRT EDİLİR: "kota soğumasında" diyen bir mesaj,
+                # yoğunluktan soğuyan anahtarda kullanıcıyı arızayı kota
+                # tarafında aramaya iter (ölçülen vaka 2026-09-21).
+                neden = (
+                    "yoğunluk" if _SOGUMA_SEBEBI.get((indeks, model)) == "gecici"
+                    else "kota"
                 )
-            except _Retryable as exc:
-                son = exc
-                if getattr(exc, "kota", False):
-                    siniflar.add("kota")
-                    _sogut(indeks, model, getattr(exc, "kota_sn", None))
-                    continue  # KOTA → sıradaki anahtar, model aynı kalır
-                if getattr(exc, "gecici", False):
-                    # GEÇİCİ (500/503/taşıma) → sıradaki anahtar. SOĞUTMA YOK:
-                    # soğuma kotaya özgüdür ve 503 alan anahtar ölçümde bir
-                    # sonraki turda AÇIK dönüyor.
-                    siniflar.add("gecici")
-                    turda_gecici = True
-                    gecici_indeksler.add(indeks)
-                    continue
-                if getattr(exc, "yok", False) or getattr(exc, "anahtar_red", False):
-                    # 404 / 401-403 → sıradaki ANAHTAR. Soğutma YOK (kota değil)
-                    # ve `turda_gecici` de İŞARETLENMEZ: erişim beklemekle açılmaz,
-                    # tur tekrarı burada saf kayıp olurdu. Havuz tükenirse zincir
-                    # sıradaki MODELe iner.
-                    siniflar.add("yok" if getattr(exc, "yok", False) else "red")
-                    continue
-                raise  # engellenmiş / anahtarsız → sıradaki model
-            else:
-                # Model çevirdi: geçmiş doygunluk cezası taşınmaz, sonraki
-                # tökezleme yine en kısa aralıkla denenir.
-                _GECICI_SAYAC.pop(model, None)
-                return yanit
-        if not turda_gecici:
-            break  # kota / anahtarsızlık: beklemek hiçbir şeyi değiştirmez
-        if tur < MAX_RETRIES - 1:
-            if time.monotonic() + delay >= son_tarih:
-                break
-            time.sleep(delay)
-            delay *= 2
+                son.detay = (
+                    f"{model}: anahtar #{indeks + 1} {neden} soğumasında"
+                )
+            continue
+        deneme += 1
+        try:
+            # Tek anahtarlı kurulumda geçecek başka anahtar yok: orada geri-çekilmeli tekrar kalır.
+            yanit = _tek_anahtarla_uret(
+                client_factory, indeks, model, user, system, max_tokens,
+                1 if sayi > 1 else MAX_RETRIES,
+            )
+        except _Retryable as exc:
+            son = exc
+            if getattr(exc, "kota", False):
+                siniflar.add("kota")
+                _sogut(indeks, model, getattr(exc, "kota_sn", None))
+                continue  # KOTA → sıradaki anahtar, model aynı kalır
+            if getattr(exc, "gecici", False):
+                # GEÇİCİ (500/503/taşıma) → sıradaki anahtar. SOĞUTMA YOK burada:
+                # 503 alan anahtar ölçümde kısa süre sonra AÇIK dönüyor.
+                siniflar.add("gecici")
+                gecici_indeksler.add(indeks)
+                if getattr(exc, "kod", None) == 504:
+                    break  # süre aşımı: öteki anahtarlar da bitiremez
+                continue
+            if getattr(exc, "yok", False) or getattr(exc, "anahtar_red", False):
+                # 404 / 401-403 → sıradaki ANAHTAR. Soğutma YOK (kota değil).
+                # Havuz tükenirse zincir sıradaki MODELe iner.
+                siniflar.add("yok" if getattr(exc, "yok", False) else "red")
+                continue
+            raise  # engellenmiş / anahtarsız → sıradaki model
+        else:
+            # Model çevirdi: geçmiş doygunluk cezası taşınmaz, sonraki
+            # tökezleme yine en kısa aralıkla denenir.
+            _GECICI_SAYAC.pop(model, None)
+            return yanit
     _gecici_sogut(gecici_indeksler, model)
     son = son or _Retryable()
     if siniflar and siniflar <= {"yok", "red"}:
@@ -5234,6 +5205,8 @@ def _tek_anahtarla_uret(
                 continue
             atla = _Retryable()
             atla.gecici = True  # 503 ile aynı sınıf: sıradaki ANAHTAR denenir
+            if isinstance(exc, httpx.TimeoutException):
+                atla.kod = 504  # süre aşımı: havuz öteki anahtarlarda denemez
             atla.detay = f"{model} (anahtar #{indeks + 1}): {type(exc).__name__}"
             raise atla from exc
         # Yanıt geldi ama boş/engellenmiş olabilir (finish_reason PROHIBITED_CONTENT/

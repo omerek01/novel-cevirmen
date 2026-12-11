@@ -116,18 +116,18 @@ def _fabrika(*istemciler):
     return fabrika
 
 
-def test_uzun_503_dalgasi_butcede_yedek_modele_gecer(monkeypatch):
-    """Beş anahtar x üç uzun tur yerine süre dolunca çalışan yedek denenir."""
+def test_503te_her_anahtar_BIR_kez_denenir_sonra_yedek_model(monkeypatch):
+    """Kullanıcı kararı (2026-12-11): her anahtar bir kez, hata verirse sıradaki;
+    havuz bitince yedek model. Süre bütçesi ve tur tekrarı yok."""
     _api_hatasi_yakalansin(monkeypatch)
-    saat = [0.0]
+    uyku = []
+    monkeypatch.setattr(translate.time, "sleep", uyku.append)
     cagrilar = []
-    monkeypatch.setattr(translate.time, "monotonic", lambda: saat[0])
 
     class Modeller:
         def generate_content(self, **kw):
             cagrilar.append(kw["model"])
             if kw["model"] == "gemini-3.6-flash":
-                saat[0] += 30
                 raise _APIHatasi(503)
             return type("Y", (), {"text": '{"translation": "yedek"}'})()
 
@@ -138,7 +138,8 @@ def test_uzun_503_dalgasi_butcede_yedek_modele_gecer(monkeypatch):
     )
     assert model == "gemini-3.5-flash"
     assert "yedek" in yanit.text
-    assert cagrilar == ["gemini-3.6-flash"] * 2 + ["gemini-3.5-flash"]
+    assert cagrilar == ["gemini-3.6-flash"] * 5 + ["gemini-3.5-flash"]
+    assert uyku == []
 
 
 def test_butceyi_asan_basarili_yanit_atilmaz(monkeypatch):
@@ -619,13 +620,10 @@ def test_503_modeli_ATLAMAZ_sonraki_ANAHTARI_dener(monkeypatch):
 
 
 def test_503_tum_anahtarlarda_cikarsa_alt_modele_inilir(monkeypatch):
-    """Anahtarlar tükenince model boyutu devreye girer — zincir yine de iner."""
+    """Anahtarlar tükenince zincir alt modele iner."""
     _api_hatasi_yakalansin(monkeypatch)
-    # Alt modele inmek için TUR TEKRARININ da tükenmesi gerekir: geçici arızada
-    # zincir, anahtarları uykusuz dolaştıktan sonra geri-çekilip turu tekrarlar.
-    tuketen = [_APIHatasi(503)] * translate.MAX_RETRIES
-    birinci = _SahteClient(tuketen + ['{"translation": "alt halka"}'])
-    ikinci = _SahteClient(list(tuketen) + ['{"translation": "alt halka"}'])
+    birinci = _SahteClient([_APIHatasi(503), '{"translation": "alt halka"}'])
+    ikinci = _SahteClient([_APIHatasi(503), '{"translation": "alt halka"}'])
     yanit, model = translate._generate_with_fallback(
         _fabrika(birinci, ikinci), ("gemini-3.6-flash", "gemini-3.5-flash"), "p"
     )
@@ -775,22 +773,8 @@ def test_503_BASKA_anahtar_calisiyorsa_SOGUTMAZ(monkeypatch):
     assert not translate._sogumada(1, "gemini-3.6-flash")
 
 
-def test_gecici_hatada_uyku_ANAHTAR_basina_DEGIL_TUR_basina(monkeypatch):
-    """Havuz UYKUSUZ dolaşılır; uyku yalnız tüm anahtarlar tükendikten sonra.
-
-    İki ayrı yanlış arasındaki denge, ikisi de ölçüldü:
-      * Anahtar başına 3 deneme + uyku (2026-09-09 hâli) -> zincirin tamamı 503
-        verdiğinde 5 anahtar x 2 model = 30 istek ve 60 sn UYKU. Kullanıcı bunu
-        "aşırı yavaş çeviriyor" diye gördü.
-      * Uykuyu TÜMDEN kaldırmak -> 10 deneme saniyeler içinde tükeniyor ve zincir
-        pes ediyor. Gerçek vaka (2026-09-10): 15 bölümlük toplu çeviri ikinci
-        bölümde "Tüm modeller şu anda meşgul" ile durdu. Oysa Google'ın kendi
-        503 gövdesi "Spikes in demand are usually temporary. Please try again
-        later." diyor — yani beklemek BAZEN tam olarak doğru cevap.
-
-    Doğrusu ikisinin arası: sağlam anahtarı UYKUSUZ ara (hızlı), hiçbiri
-    çeviremediyse geri-çekilerek turu tekrarla (dayanıklı).
-    """
+def test_gecici_hatada_havuz_UYKUSUZ_ve_TEK_tur(monkeypatch):
+    """Her anahtar bir kez, uykusuz; havuz bitince model bırakılır (2026-12-11)."""
     uyku = []
     monkeypatch.setattr(translate.time, "sleep", uyku.append)
     _api_hatasi_yakalansin(monkeypatch)
@@ -799,21 +783,30 @@ def test_gecici_hatada_uyku_ANAHTAR_basina_DEGIL_TUR_basina(monkeypatch):
         translate._generate_with_fallback(
             _fabrika(*istemciler), ("gemini-3.6-flash",), "p"
         )
-    # 3 anahtar x MAX_RETRIES tur — anahtar başına tek istek, tur başına bir uyku.
-    assert sum(len(c.models.cagrilar) for c in istemciler) == 3 * translate.MAX_RETRIES
-    assert uyku == [2.0, 4.0]
+    assert [len(c.models.cagrilar) for c in istemciler] == [1, 1, 1]
+    assert uyku == []
 
 
-def test_gecici_hata_sonraki_TURDA_gecerse_model_ATLANMAZ(monkeypatch):
-    """503 gerçekten geçiciyse bir sonraki tur çevirir; alt modele inilmez."""
+def test_sure_asimi_oteki_anahtarlarda_denenmez(monkeypatch):
+    """Okuma süre aşımı anahtara bağlı değil: 15 anahtarda dakikalarca beklenmez."""
     _api_hatasi_yakalansin(monkeypatch)
-    a1 = _SahteClient([_APIHatasi(503), '{"translation": "ikinci tur"}'])
-    a2 = _SahteClient([_APIHatasi(503)] * 5)
+    istemciler = [_SahteClient([httpx.ReadTimeout("geç")] * 3) for _ in range(3)]
+    istemciler.append(_SahteClient(['{"translation": "alt"}']))
+    with pytest.raises(translate.TranslateError):
+        translate._generate_with_fallback(_fabrika(*istemciler[:3]), ("gemini-3.6-flash",), "p")
+    assert sum(len(c.models.cagrilar) for c in istemciler[:3]) == 1
+
+
+def test_gecici_hata_SONRAKI_anahtarda_gecerse_model_ATLANMAZ(monkeypatch):
+    """503 veren anahtardan sonrakine geçilir; o çevirirse alt modele inilmez."""
+    _api_hatasi_yakalansin(monkeypatch)
+    a1 = _SahteClient([_APIHatasi(503)] * 5)
+    a2 = _SahteClient(['{"translation": "ikinci anahtar"}'])
     yanit, model = translate._generate_with_fallback(
         _fabrika(a1, a2), ("gemini-3.6-flash", "gemini-3.5-flash"), "p"
     )
     assert model == "gemini-3.6-flash"
-    assert yanit.text == '{"translation": "ikinci tur"}'
+    assert yanit.text == '{"translation": "ikinci anahtar"}'
 
 
 def test_tum_anahtarlar_KOTADAYSA_tur_tekrari_YAPILMAZ(monkeypatch):
