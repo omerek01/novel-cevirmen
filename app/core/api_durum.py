@@ -175,10 +175,35 @@ def mevcut_baglam() -> dict:
 # yazar; okuyucu hangisi çeviriyorsa onu görür.
 _CANLI: dict[str, dict] = {}
 _CANLI_KILIDI = threading.Lock()
+# İptal edilen işlemler (2026-12-11 kullanıcı: "boşa beklemeyelim"). Süren HTTP isteği
+# kesilemez; işlem bir sonraki denemede/aşamada `Iptal` fırlatır, sonuç kaydedilmez.
+_IPTAL: set[str] = set()
+
+
+class Iptal(Exception):
+    """Okur çeviriyi iptal etti (ya da modeli değiştirdi): işlem durur, sonuç yazılmaz."""
+
+
+def iptal_et(url: str) -> bool:
+    """Bu bölümü şu an çeviren işlemi iptal et. Döner: iptal edilecek işlem var mıydı."""
+    with _CANLI_KILIDI:
+        kayit = _CANLI.pop(url, None)
+        if kayit and kayit.get("islem"):
+            _IPTAL.add(kayit["islem"])
+            return True
+    return False
+
+
+def iptal_kontrol() -> None:
+    kimlik = (_BAGLAM.get() or {}).get("islem")
+    if kimlik and kimlik in _IPTAL:
+        raise Iptal("Çeviri iptal edildi.")
 
 
 def canli_guncelle(**alanlar) -> None:
-    """Bu bağlamdaki işlemin canlı durumunu güncelle; url'siz işlem (sözlük vb.) yazılmaz."""
+    """Bu bağlamdaki işlemin canlı durumunu güncelle; url'siz işlem (sözlük vb.) yazılmaz.
+    Her deneme ve parçada çağrıldığı için iptal denetimi de burada (`Iptal`)."""
+    iptal_kontrol()
     b = _BAGLAM.get() or {}
     url = b.get("url")
     if not url:
@@ -207,10 +232,10 @@ def islem(amac: str, url: str | None = None):
         yield
     finally:
         _BAGLAM.reset(token)
-        if url:
-            with _CANLI_KILIDI:
-                if (_CANLI.get(url) or {}).get("islem") == kimlik:
-                    del _CANLI[url]
+        with _CANLI_KILIDI:
+            _IPTAL.discard(kimlik)
+            if url and (_CANLI.get(url) or {}).get("islem") == kimlik:
+                del _CANLI[url]
 
 
 @contextlib.contextmanager

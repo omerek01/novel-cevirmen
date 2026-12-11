@@ -36,6 +36,8 @@ class _Flight:
         self.exc: BaseException | None = None
         # E-1: uçuş kapıda beklerken interaktif katılımcı gelirse boost edilir.
         self.ticket = _fetch_mod._FETCH_GATE.ticket("bulk" if background else "interactive")
+        # Uçuşu açarkenki seçili model: okur başka model seçtiyse yeni istek katılmaz.
+        self.model = _translate_mod.secili_zincir()[0]
 
 
 _FLIGHTS: dict[str, _Flight] = {}
@@ -351,9 +353,15 @@ def _fetch_translate_save(
     ile aynı kural. İki çağıran aynı URL için farklı bayrakla gelirse ilkinin
     davranışı geçerlidir; ikinci bir uçuş açmak aynı bölümü iki kez çevirirdi.
     """
+    secim = None if background else _translate_mod.secili_zincir()[0]
     with _FLIGHTS_LOCK:
         flight = _FLIGHTS.get(url)
         joined = flight is not None
+        if joined and secim and flight.model != secim:
+            # Okur modeli değiştirdi (2026-12-11): eski seçimle süren çeviri iptal edilir,
+            # sonucu kaydedilmez; bu istek yeni seçimle kendi uçuşunu açar.
+            api_durum.iptal_et(url)
+            joined = False
         if not joined:
             flight = _Flight(background)
             _FLIGHTS[url] = flight
@@ -368,6 +376,8 @@ def _fetch_translate_save(
         # URL bağlama burada girer: çeviriyi FİİLEN yapan uçuşu açandır, katılanlar
         # istek atmaz. Amaç (okuma/prefetch/toplu) giriş noktasından gelir.
         with api_durum.baglam(url=url):
+            # Canlı kayıt hemen açılır: indirme sürerken de iptal edilebilsin.
+            api_durum.canli_guncelle(asama="hazirlik")
             flight.result = _do_fetch_translate_save(
                 url, api_key, background, flight.ticket, refetch
             )
@@ -379,8 +389,15 @@ def _fetch_translate_save(
         raise
     finally:
         with _FLIGHTS_LOCK:
-            _FLIGHTS.pop(url, None)
+            if _FLIGHTS.get(url) is flight:  # iptalle yerine yenisi açılmış olabilir
+                del _FLIGHTS[url]
         flight.event.set()
+
+
+def ucusu_birak(url: str) -> None:
+    """İptal edilen bölümün uçuşunu bırak: sonraki istek beklemeden yenisini açar."""
+    with _FLIGHTS_LOCK:
+        _FLIGHTS.pop(url, None)
 
 
 def _roman_baglami(slug, url, prev_url, no):
@@ -618,6 +635,7 @@ def _do_fetch_translate_save(
         "sure_dokumu": sure,
         "cached": False,
     }
+    api_durum.iptal_kontrol()  # iptal edilen çevirinin sonucu kaydedilmez
     cache.save_chapter(url, payload)
     # BİLGİ GRAFİĞİ (Faz 2A, canlı mod): çeviri KAYDEDİLDİKTEN SONRA bölüm delta
     # kuyruğuna girer. Çıkarım okumayı ASLA beklemez ve hatası çeviriyi geri almaz.

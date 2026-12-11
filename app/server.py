@@ -107,6 +107,8 @@ def _pipeline_http_error(exc: BaseException) -> HTTPException:
         from core.fetch import CF_ORIGIN_ERRORS
         ec = "OriginError" if any(f"HTTP {e}" in str(exc) for e in CF_ORIGIN_ERRORS) else "FetchError"
         return HTTPException(502, {"message": str(exc), "error_class": ec})
+    if isinstance(exc, api_durum.Iptal):
+        return HTTPException(409, {"message": str(exc), "error_class": "Iptal"})
     if isinstance(exc, TranslateError):
         # Ölçüt "API_KEY değişkeni dolu mu" DEĞİL: ikinci anahtar yalnız `.env`'de
         # duruyor olabilir (`GEMINI2_API_KEY`) ve onu görmeyen bir kapı, pekâlâ
@@ -164,7 +166,7 @@ def get_chapter(
             "translation": "", "source": None, "detected_names": [], "chunk_count": 1,
             "done": exc.done, "total": exc.total, "cached": False,
         }
-    except (ImportedChapterMissing, CloudflareChallenge, FetchError, TranslateError) as exc:
+    except (ImportedChapterMissing, CloudflareChallenge, FetchError, TranslateError, api_durum.Iptal) as exc:
         raise _pipeline_http_error(exc)
 
 
@@ -1535,7 +1537,7 @@ def paragraf_onerisi(req: ParagrafOneriRequest) -> dict:
                 if "\n\n" in aday:
                     # Model paragrafı böldü: kabul edilirse hizalama kayardı.
                     aday = " ".join(p.strip() for p in aday.split("\n\n") if p.strip())
-    except TranslateError as exc:
+    except (TranslateError, api_durum.Iptal) as exc:
         raise _pipeline_http_error(exc)
     return {"sira": req.sira, "mevcut": tr[req.sira], "aday": aday or None,
             "model": model, "kalan": kalan, "mod": req.mod, "slug": slug, "bekleyen": bekleyen}
@@ -1730,6 +1732,22 @@ def get_api_olaylari(
         "olaylar": api_durum.olaylari_disa_ver(olaylar, _anahtar_kimlikleri(), bolumler),
         "sonraki": olaylar[-1]["id"] if devam and olaylar else None,
     }
+
+
+class IptalRequest(BaseModel):
+    url: str
+
+
+@app.post("/api/chapter/iptal")
+def chapter_iptal(req: IptalRequest) -> dict:
+    """Bölümü şu an çeviren işlemi iptal et (okuma, ön çeviri, yeniden çeviri, paragraf).
+    Süren istek kesilemez; döndüğünde işlem durur ve sonuç KAYDEDİLMEZ. Uçuş hemen
+    bırakılır: sonraki istek eskisini beklemeden yeni çeviri açar."""
+    var = api_durum.iptal_et(req.url)
+    pipeline.ucusu_birak(req.url)
+    with _PREFETCH_LOCK:
+        _PREFETCH_INFLIGHT.discard(req.url)
+    return {"ok": True, "iptal": var}
 
 
 @app.get("/api/chapter/durum")
