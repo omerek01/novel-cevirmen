@@ -4740,7 +4740,9 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
                     atla.detay = f"{model}: {saglayici} anahtarı reddedildi (HTTP {kod})"
                     raise atla
                 if kod == 429 or kod >= 500:
-                    raise _KodluHata(503, f"{saglayici} {kod}")
+                    hata = _KodluHata(503, f"{saglayici} {kod}")
+                    hata.asil_kod = kod  # geçiş özeti gerçek kodu söylesin (429 ≠ 503)
+                    raise hata
                 raise _KodluHata(404, f"{saglayici} {kod}: {yanit.text[:200]}")
             for satir in yanit.iter_lines():
                 if time.monotonic() > son_tarih:
@@ -4826,6 +4828,15 @@ def _generate_with_fallback(
                 )
             except _Retryable as exc:
                 last_exc = exc
+                if not (gemini_modeli(model) or _vertex_modeli(model)):
+                    # Google dışı halkanın çağrısı anahtar tablosuna yazılmaz; yazılmazsa
+                    # geçiş özeti "Gemma → 3.6" der ama NEDENİ boş kalır (2026-12-11 vakası).
+                    denemeler.append({"model": model, "sira": 0, "kod": getattr(exc, "kod", None), "sonuc": (
+                        "anahtar yok" if getattr(exc, "anahtarsiz", False)
+                        else api_durum.ANAHTAR if getattr(exc, "anahtar_red", False)
+                        else api_durum.GECICI if getattr(exc, "gecici", False)
+                        else api_durum.ERISIM if getattr(exc, "yok", False) or getattr(exc, "erisimsiz", False)
+                        else api_durum.DIGER)})
                 blocked = blocked or getattr(exc, "blocked", False)
                 if not getattr(exc, "anahtarsiz", False):
                     anahtarsiz = False
@@ -5166,6 +5177,7 @@ def _tek_anahtarla_uret(
                 # varsayımı ölçümle çürüdü (2026-09-09): 503 tek bir anahtarda
                 # çıkarken diğerleri AYNI ANDA açık dönüyor.
                 atla.gecici = True
+                atla.kod = kayit_kodu
                 atla.detay = f"{model} (anahtar #{indeks + 1}): {exc}"
                 raise atla from exc
             if kaydet and anahtar_reddi_mi(code, exc):

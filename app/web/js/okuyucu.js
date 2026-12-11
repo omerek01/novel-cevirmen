@@ -2,6 +2,7 @@
    bölümde arama, köken odağı. */
 
 import { kalanDakika, sonrakiHal } from "./alt-cubuk.js";
+import { bildir } from "./bildirim.js";
 import { diyalogAcikMi, diyalogKapat } from "./diyalog.js";
 import { saveSettings, settings } from "./ayarlar.js";
 import { OBEK_EN_BUYUK, OBEK_EN_KUCUK, obekBoyuSinirla, obekSuresiMs, parcalar, sabitObekler } from "./obek-yardimci.js";
@@ -1632,6 +1633,7 @@ export async function retranslateChapter(entry, refetch = false) {
       }
     }
     if (entry.url === activeUrl) el("readerChapter").textContent = entry.title || "Bölüm";
+    gecisiBildir(entry.url);
   } catch (err) {
     alert("Yeniden çevrilemedi: " + (err.message || err));
   } finally {
@@ -1639,6 +1641,19 @@ export async function retranslateChapter(entry, refetch = false) {
     btn.innerHTML = orig;
     btn.disabled = false;
   }
+}
+
+/* Seçilen model çeviremeyip zincirde aşağı inildiyse SÖYLE (2026-12-11 kullanıcı: Gemma
+   seçiliyken 3.6 Flash çevirdi, ekranda hiçbir şey yazmadı). Neden künye rozetiyle aynı uçtan. */
+async function gecisiBildir(url) {
+  try {
+    const r = await fetch(`/api/settings/api-neden?url=${encodeURIComponent(url)}`, { cache: "no-store" });
+    const j = r.ok ? await r.json() : null;
+    if (j && j.durum === "gecis" && j.nedenler.length) {
+      bildir(`Seçtiğin model çeviremedi, ${modelAdlari(j.bolum_modeli)} ile çevrildi. ${j.nedenler[j.nedenler.length - 1]}`,
+        { sure: 15000 });
+    }
+  } catch { /* bildirim yalnız bilgi: ağ hatası çeviriyi etkilemez */ }
 }
 
 /* ---------- çift-tık/çift-dokunma: paragrafın İngilizce orijinali ----------

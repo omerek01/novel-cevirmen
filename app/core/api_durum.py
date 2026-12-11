@@ -554,8 +554,11 @@ def gecis_ozeti(tercih: str, kullanilan: str | None, denemeler: list[dict]) -> s
         for sonuc in anahtarlar.values():
             sayim[sonuc] = sayim.get(sonuc, 0) + 1
         if set(anahtarlar) == {0}:
-            # Vertex (sıra 0): anahtar havuzu yok, "1 anahtarda" demek yanıltırdı.
+            # Vertex / Google dışı (sıra 0): anahtar havuzu yok, "1 anahtarda" demek yanıltırdı.
             dokum = ", ".join(ETIKET.get(s, s) for s in sayim)
+            kodlar = sorted({str(d["kod"]) for d in denemeler if d.get("model") == model and d.get("kod")})
+            if kodlar:
+                dokum += f" (HTTP {', '.join(kodlar)})"
         else:
             dokum = ", ".join(
                 f"{n} anahtarda {ETIKET.get(s, s)}"

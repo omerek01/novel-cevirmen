@@ -66,3 +66,25 @@ def test_ucretsiz_olmayan_ad_istek_atmadan_reddedilir(monkeypatch):
     monkeypatch.setattr(translate.httpx, "stream", lambda *a, **k: pytest.fail("istek atıldı"))
     with pytest.raises(Exception):
         translate._akisli_uret(ucretli, "p", "s", 100)
+
+
+def test_dusus_nedeni_gecis_kaydina_yazilir(monkeypatch):
+    # 2026-12-11: Gemma (OpenRouter) 429 verdi, 3.6'ya inildi; özet nedeni boş bırakıyordu.
+    from core import api_durum
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
+    monkeypatch.setenv("EXPLABS_API_KEY", "xpl_test")
+
+    def stream(method, url, **kw):
+        if url == translate.OPENROUTER_URL:
+            return _SahteAkis(kod=429)
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": "merhaba"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    gecisler = []
+    monkeypatch.setattr(api_durum, "gecis_kaydet", lambda t, k, d: gecisler.append((t, k, d)))
+    _, model = translate._generate_with_fallback(
+        _fabrika_kullanilmamali, (GEMMA, "explabs/gpt-6-luna:free"), "p")
+    assert model == "explabs/gpt-6-luna:free"
+    [(tercih, kullanilan, denemeler)] = gecisler
+    assert denemeler == [{"model": GEMMA, "sira": 0, "kod": 429, "sonuc": api_durum.GECICI}]
+    assert "(HTTP 429)" in api_durum.gecis_ozeti(tercih, kullanilan, denemeler)
