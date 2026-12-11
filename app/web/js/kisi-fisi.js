@@ -198,7 +198,7 @@ function adSatiri(a, { kendisi = false } = {}) {
   if (a.kosul) etiketler.push(etk("Koşullu", "kosul"));
   if (foldTerim(a.target) === foldTerim(a.source)) etiketler.push(etk("Aynen"));
   const cak = cakisanlar(fis.slug, a.target, a.source);
-  return h("button", {
+  return h("div", { class: "ad-blok" }, h("button", {
     type: "button", class: "ad-satiri",
     "aria-label": `${a.source}, ${a.target || a.source}. ${kendisi ? "Terimi düzenle" : "Bağı düzenle"}`,
     on: { click: () => (kendisi ? terimiDuzenle(a.source) : formAc({ kip: "duzenle", ad: a })) },
@@ -206,7 +206,25 @@ function adSatiri(a, { kendisi = false } = {}) {
   terimCifti(a.source, a.target),
   etiketler.length ? h("span", { class: "etiketler" }, etiketler) : null,
   cak.length ? h("span", { class: "cakisma" },
-    `«${a.target}» başka kayıtta da var: `, h("i", { lang: "en", textContent: cak.slice(0, 3).join(", ") })) : null);
+    `«${a.target}» başka kayıtta da var: `, h("i", { lang: "en", textContent: cak.slice(0, 3).join(", ") })) : null),
+  ornekSatiri(a));
+}
+
+/* Adın çevirideki cümlesi + o paragrafa bağlantı (2026-12-11 kullanıcı: İngilizce kanıt anlaşılmaz). */
+function ornekSatiri(x) {
+  const o = x.ornek;
+  if (!o) return null;
+  const i = o.vurgu ? o.metin.indexOf(o.vurgu) : -1;
+  const metin = i < 0 ? [o.metin]
+    : [o.metin.slice(0, i), h("b", { textContent: o.vurgu }), o.metin.slice(i + o.vurgu.length)];
+  return h("p", { class: "ad-ornek" },
+    h("q", {}, metin),
+    h("span", { class: "alt" },
+      h("span", { textContent: `Bölüm ${o.bolum}` }),
+      h("button", {
+        type: "button", class: "metin-baglanti", textContent: "Cümleye git",
+        on: { click: () => cumleyeGit(x) },
+      })));
 }
 
 function terimiDuzenle(source) {
@@ -235,8 +253,6 @@ function fisiCiz() {
     if (!iliskiGrup.has(b.etiket)) iliskiGrup.set(b.etiket, []);
     iliskiGrup.get(b.etiket).push({ ad, aday: b.durum !== "onaylandi" });
   }
-  const yerler = [k, ...v.adlar].filter((x) => x.kaynak_cumle && x.first_chapter)
-    .sort((a, b) => b.first_chapter - a.first_chapter);
   const adSayisi = v.adlar.length + 1;
 
   icerik(
@@ -272,17 +288,6 @@ function fisiCiz() {
           title: x.aday ? "Öneri: henüz onaylanmadı" : null,
         }))))),
     ] : null,
-    yerler.length ? [
-      h("p", { class: "bolum-etiketi", textContent: "Geçtiği yerler" }),
-      h("ul", { class: "gecisler" }, yerler.map((x) => h("li", {},
-        h("q", { lang: "en", textContent: x.kaynak_cumle }),
-        h("span", { class: "alt" },
-          h("span", { textContent: `Bölüm ${x.first_chapter} · ${x.source}` }),
-          h("button", {
-            type: "button", class: "metin-baglanti", textContent: "Cümleye git",
-            on: { click: () => cumleyeGit(x) },
-          }))))),
-    ] : null,
     h("div", { class: "fis-alt-eylemler" },
       h("button", { type: "button", class: "pill", textContent: "Terimi düzenle", on: { click: () => terimiDuzenle(k.source) } })),
   );
@@ -290,7 +295,7 @@ function fisiCiz() {
 
 function cumleyeGit(x) {
   diyalogKapat(DIYALOG);
-  kokeneGit(x.first_chapter, x.kaynak_cumle, x.source, x.target);
+  kokeneGit(x.ornek.bolum, x.ornek.metin, x.source, x.target);
 }
 
 function oneriKutusu(v) {
@@ -304,7 +309,9 @@ function oneriKutusu(v) {
           ? ["Bu kişi, ", h("i", { lang: "en", textContent: o.source }), " kişisinin bir adı mı?"]
           : [h("i", { lang: "en", textContent: o.source }), " bu kişinin bir adı mı?"],
         h("span", { class: "kisi-meta", textContent: ` · ${o.tur_ad} önerisi${o.ilk_bolum ? ` · B.${o.ilk_bolum}` : ""}` })),
-      o.kanit ? h("q", { class: "kanit", lang: "en", textContent: o.kanit }) : null,
+      o.ornek ? ornekSatiri(o)
+        : o.kanit ? h("p", { class: "ad-ornek" }, h("q", { lang: "en", textContent: o.kanit }),
+          h("span", { class: "alt", textContent: "Çevirideki cümle bulunamadı (bölüm henüz çevrilmemiş olabilir)" })) : null,
       h("div", { class: "kucuk-dugmeler" },
         h("button", { type: "button", class: "next-btn", textContent: `Evet · ${o.tur_ad}`, on: { click: () => oneriKabul(o) } }),
         h("button", { type: "button", class: "pill", textContent: "Başka tür", on: { click: () => formAc({ kip: "duzenle", ad: o, oneri: true }) } }),
@@ -638,4 +645,64 @@ export function kur() {
     // Fişte yapılan değişiklik listeye yansısın (sekme açıksa).
     if (liste && !el("glossKisiler").closest("[hidden]")) kisileriAc(liste.slug);
   });
+}
+
+/* ---------- Okurken ön izleme kartı (karar 5) ----------
+   Okurken bir kişi adı seçilince "Sözlüğe ekle" düğmesinden ÖNCE küçük kart açılır:
+   kişi, öteki adları, Kişi fişi / Düzenle. Kişiye bağlı olmayan sözcükte kart çıkmaz,
+   düğme olduğu gibi kalır. */
+let onizlemeSirasi = 0;
+
+function adKaydiBul(terim) {
+  const kok = foldTerim(String(terim).split(/['’]/)[0]);
+  if (!kok) return null;
+  return Object.values(glossRows).find((r) => r && r.kimlik &&
+    (foldTerim(r.target || "") === kok || foldTerim(r.source || "") === kok)) || null;
+}
+
+export function kisiOnizlemeGizle() {
+  onizlemeSirasi++;
+  const kart = document.getElementById("kisiOnizleme");
+  if (kart) kart.hidden = true;
+}
+
+/* Kişiye bağlı bir ad ise kartı `konum`da ({x, y}) açar ve true döner. */
+export async function kisiOnizlemeGoster(slug, terim, konum) {
+  const sira = ++onizlemeSirasi;
+  const kayit = slug ? adKaydiBul(terim) : null;
+  if (!kayit) return false;
+  let v;
+  try {
+    v = await istek(api(slug, `kisi?kimlik=${enc(kayit.kimlik)}`));
+    if (v.sahipler.length) v = await istek(api(slug, `kisi?kimlik=${enc(v.sahipler[0].kimlik)}`));
+  } catch { return false; }
+  if (sira !== onizlemeSirasi) return false;
+  if (v.kisi.tur !== "kisi" && !v.adlar.length) return false;
+  const buAd = v.adlar.find((a) => a.kimlik === kayit.kimlik);
+  const digerleri = v.adlar.filter((a) => a.kimlik !== kayit.kimlik);
+  let kart = document.getElementById("kisiOnizleme");
+  if (!kart) {
+    kart = h("div", { id: "kisiOnizleme", class: "kisi-onizleme", role: "dialog", "aria-label": "Kişi ön izlemesi" });
+    document.body.append(kart);
+  }
+  kart.replaceChildren(...[
+    h("p", { class: "terim-etiket", textContent: "KİŞİ" }),
+    h("p", { class: "onizleme-ad" }, h("b", { textContent: v.kisi.target || v.kisi.source }),
+      v.kisi.target && v.kisi.target !== v.kisi.source ? h("span", { lang: "en", textContent: ` · ${v.kisi.source}` }) : null),
+    buAd ? h("p", { class: "fis-kucuk", textContent: `Bu ad: ${buAd.target || buAd.source} · ${buAd.tur_ad}` }) : null,
+    digerleri.length ? h("p", { class: "ad-seridi" }, digerleri.slice(0, 6).map((a) =>
+      h("span", { class: "ad-cip", textContent: a.target || a.source }))) : null,
+    h("div", { class: "kucuk-dugmeler" },
+      h("button", { type: "button", class: "next-btn", textContent: "Kişi fişi",
+        on: { click: () => { kisiOnizlemeGizle(); window.getSelection()?.removeAllRanges(); kisiFisiAc(slug, v.kisi.kimlik); } } }),
+      h("button", { type: "button", class: "pill", textContent: "Düzenle",
+        on: { click: () => { kisiOnizlemeGizle(); window.getSelection()?.removeAllRanges(); terimPaneliAc({ slug, source: kayit.source }); } } })),
+  ].filter(Boolean));
+  kart.hidden = false;
+  const g = Math.min(320, window.innerWidth - 16);
+  kart.style.width = g + "px";
+  kart.style.left = Math.min(Math.max(8, konum.x - g / 2), window.innerWidth - g - 8) + "px";
+  const y = konum.y + kart.offsetHeight + 8 < window.innerHeight ? konum.y : Math.max(8, konum.ust - kart.offsetHeight - 8);
+  kart.style.top = y + "px";
+  return true;
 }

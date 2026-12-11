@@ -1,6 +1,7 @@
 /* Okurken seçimden sözlüğe: kayan "+ SÖZLÜĞE EKLE" düğmesi → terim paneli. */
 
 import { durum, views } from "./durum.js";
+import { kisiOnizlemeGizle, kisiOnizlemeGoster } from "./kisi-fisi.js";
 import { entryFor } from "./okuyucu.js";
 import { sozlukBellekte, sozluguIsit } from "./sozluk.js";
 import { terimPaneliAc } from "./terim-paneli.js";
@@ -26,6 +27,7 @@ export let selGlossTimer = null;
 
 export function hideSelGloss() {
   selGlossData = null;
+  kisiOnizlemeGizle();
   const btn = el("selGlossBtn");
   if (btn) btn.hidden = true;
 }
@@ -87,6 +89,11 @@ export function updateSelGloss() {
       : r.top - btn.offsetHeight - 8; // ekranın dibinde seçim: üste al
   btn.style.left = x + "px";
   btn.style.top = Math.max(8, y) + "px";
+  // Kişi adıysa önce ön izleme kartı (karar 5); kart açılırsa düğme gizlenir.
+  const veri = selGlossData;
+  kisiOnizlemeGoster(slug, terim, { x: r.left + r.width / 2, y: altta, ust: r.top }).then((acildi) => {
+    if (acildi && selGlossData === veri) btn.hidden = true;
+  });
 }
 
 export function openGlossQuick() {

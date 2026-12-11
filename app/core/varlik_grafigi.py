@@ -1707,12 +1707,46 @@ def kisi_fisi(book_slug: str, kimlik: str, en_cok_bolum: int | None = None) -> d
                 oneriler.append(ozet)
         else:
             iliskiler.append({**b, "etiket": ILISKILER[b["iliski"]]["etiket" if k == kimlik else "ters"]})
-    return {
+    fis = {
         "kisi": {a: kisi.get(a) for a in ("kimlik", "source", "target", "first_chapter", "kosul",
                                           "tanim", "tur", "kaynak_cumle")},
         "adlar": adlar, "sahipler": sahipler, "oneriler": oneriler, "iliskiler": iliskiler,
         "ad_turleri": ad_turleri(book_slug),
     }
+    _ornekleri_ekle(book_slug, satirlar, fis, en_cok_bolum)
+    return fis
+
+
+def _ornekleri_ekle(book_slug: str, satirlar: dict, fis: dict, en_cok_bolum: int | None) -> None:
+    """Her ada (ve öneriye) Türkçe örnek cümle: `ornek = {bolum, metin, vurgu}` ya da None.
+
+    Kullanıcı kararı (2026-12-11): fiş, adın nereden geldiğini ÇEVİRİDEKİ cümleyle gösterir ve
+    o paragrafa götürür; İngilizce kanıt anlaşılmaz. Sıra: önerinin kanıt bölümü → inceleme
+    kartının örneği (`inceleme_ornekleri`) → adın ilk geçtiği bölüm. Okunan bölümden sonrası yok."""
+    kayitlar = [fis["kisi"], *fis["adlar"], *fis["sahipler"], *fis["oneriler"]]
+    tam = [satirlar[x["kimlik"]] for x in kayitlar if x.get("kimlik") in satirlar]
+    ek = {n for x in kayitlar for n in (x.get("kanit_bolum"), x.get("first_chapter")) if n}
+    ceviriler = glossary._ornek_cevirileri(book_slug, tam, ek)
+
+    def uygun(n):
+        return bool(n) and (en_cok_bolum is None or n <= en_cok_bolum)
+
+    def bolumde(n, hedef):
+        for p in ceviriler.get(n) or [] if uygun(n) else []:
+            bulunan = glossary._cumle_bul(p, hedef)
+            if bulunan:
+                return {"bolum": n, "metin": bulunan[0], "vurgu": bulunan[1]}
+        return None
+
+    for x in kayitlar:
+        hedef = x.get("target") or x.get("source")
+        satir = satirlar.get(x.get("kimlik"))
+        ornek = bolumde(x.get("kanit_bolum"), hedef)
+        if not ornek and satir:
+            ornek = next(({"bolum": o["bolum"], "metin": o["metin"], "vurgu": o["vurgu"]}
+                          for o in glossary.inceleme_ornekleri(satir, ceviriler)
+                          if o["dil"] == "tr" and uygun(o.get("bolum"))), None)
+        x["ornek"] = ornek or bolumde(x.get("first_chapter"), hedef)
 
 
 def graph_json(book_slug: str, en_cok_bolum: int | None = None) -> dict:

@@ -135,3 +135,23 @@ def test_uc_noktalar():
                                                        "tur": "takma_adi"}).status_code == 404
     r = c.delete(f"/api/book/{KITAP}/kisi/ad", params={"kisi": k("Anvil"), "ad": k("Warden")})
     assert r.json()["kaldirilan"] == 1 and [a["source"] for a in r.json()["adlar"]] == ["King of Swords"]
+
+
+def test_fis_adlara_ve_onerilere_turkce_ornek_cumle_koyar():
+    # 2026-12-11 kullanıcı: ad ve önerilerde İngilizce kanıt değil, çevirideki cümle ve bağlantı.
+    import time
+    from core import cache
+    k = _kur()
+    conn = cache._connect()
+    for no, tr in ((2152, ["Önce bir şey oldu.", "Sonra Muhafız'ın gözleri parladı. Herkes sustu."]),
+                   (2200, ["Muhafız yine geldi."])):
+        conn.execute("INSERT INTO chapters (url, book_slug, chapter_no, translation, source_text, created_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?)", (f"https://x/{no}", KITAP, no, "\n\n".join(tr), "en", time.time()))
+    conn.commit()
+    conn.close()
+    vg.bag_ekle(KITAP, k("Anvil"), "takma_adi", k("Warden"), 2152, "The Warden's eyes shone.", "model", 0.8)
+    [o] = _fis(k)["oneriler"]
+    assert o["ornek"] == {"bolum": 2152, "metin": "Sonra Muhafız'ın gözleri parladı.", "vurgu": "Muhafız'ın"}
+    vg.ad_bagla(KITAP, k("Anvil"), k("Warden"), "takma_adi", 2152)
+    assert _fis(k)["adlar"][0]["ornek"]["bolum"] == 2152
+    assert _fis(k, 2100)["kisi"]["ornek"] is None  # okunmamış bölümden cümle gösterilmez

@@ -2664,9 +2664,9 @@ def _cumle_bul(paragraf: str, terim: str) -> tuple[str, str] | None:
     return None
 
 
-def _ornek_cevirileri(book_slug: str, satirlar: list[dict]) -> dict[int, list[str]]:
+def _ornek_cevirileri(book_slug: str, satirlar: list[dict], ek_bolumler=()) -> dict[int, list[str]]:
     """Örnek cümleler için gereken bölümlerin çeviri paragrafları, TEK sorguyla."""
-    gerekli = set()
+    gerekli = {int(n) for n in ek_bolumler if n}
     for r in satirlar:
         for kimlik in re.findall(r'"id": "(\d+):', r.get("dogrulama_notu") or ""):
             gerekli.add(int(kimlik))
