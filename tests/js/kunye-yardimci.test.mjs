@@ -17,6 +17,8 @@ test("ham model kimliği okunur ada döner, ücretli olan işaretlenir", () => {
   assert.equal(modelAdi("mistral:mistral-medium-latest"), "Mistral Medium Latest");
   assert.equal(modelAdi("gemma-4-31b-it"), "Gemma 4 31B");
   assert.equal(modelAdi("openrouter/google/gemma-4-31b-it:free"), "Gemma 4 31B (OpenRouter)");
+  assert.equal(modelAdi("gemma-4-26b-a4b-it"), "Gemma 4 26B");
+  assert.equal(modelAdi("openrouter/google/gemma-4-26b-a4b-it:free"), "Gemma 4 26B (OpenRouter)");
 });
 
 test("birden çok model birleşik yazılır, tekrar eden ad bir kez geçer", () => {

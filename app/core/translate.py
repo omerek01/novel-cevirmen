@@ -413,6 +413,18 @@ OPENROUTER_MODELLER = {
             "provider": {"max_price": {"prompt": 0, "completion": 0}},
         },
     },
+    # Gemma 4 26B A4B (2026-12-11, kullanıcı isteği): 26B parametre, adım başına 4B çalışır
+    # (MoE) — 31B'den hızlı beklenir. Aynı ücretsiz kilitler, düşünme kapalı.
+    "openrouter/google/gemma-4-26b-a4b-it:free": {
+        "etiket": "Gemma 4 26B (OpenRouter)",
+        "kisa": "Gemma 4 26B",
+        "not": "Ücretsiz, Google'ın açık modelinin hızlı (MoE) sürümü, düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        "tekrar": 3,
+        "ek_govde": {
+            "reasoning": {"enabled": False, "exclude": True},
+            "provider": {"max_price": {"prompt": 0, "completion": 0}},
+        },
+    },
 }
 
 
@@ -708,6 +720,16 @@ GEMINI_SECENEKLERI = (
         "not": "Google'ın açık modeli, yalnız ücretsiz sürümü var. Türkçe kıyasta açık "
                "modellerin en iyisi; romanda kalitesi ölçülmedi, yavaş olabilir.",
         # 2026-12-11 ölçüm: bölüm 180–245 sn; 8,2 bin karakterlik 2154 iki kez 300 sn'de 504 oldu.
+        "zaman_asimi_ms": 480_000,
+    },
+    # GEMMA 4 26B A4B (2026-12-11, kullanıcı isteği): 26B'nin adım başına 4B'si çalışır (MoE),
+    # 31B'den hızlı. Düşünme ayarlarında 31B ile aynı (yalnız `minimal`/`high` geçer; ayarsız
+    # düşünür: kısa cümlede 794 düşünme tokeni, 21 sn). Kalitesi ölçülmedi: yalnız listede.
+    {
+        "ad": "gemma-4-26b-a4b-it",
+        "etiket": "Gemma 4 26B",
+        "not": "Google'ın açık modelinin hızlı (MoE) sürümü, yalnız ücretsiz sürümü var. "
+               "Romanda kalitesi ölçülmedi.",
         "zaman_asimi_ms": 480_000,
     },
     {
@@ -4547,7 +4569,7 @@ _DUSUNMEYI_KAPATAMAYANLAR = frozenset({"gemini-2.5-pro"})
 # Düşünme ayarı hiç gönderilmeyenler: Gemma bütçeyi, `low` ve `medium`u 400 ile reddediyor,
 # yalnız `minimal` ve `high` geçiyor (yoklama 2026-12-11). `minimal` denendi, kullanıcı
 # kaliteyi düşük buldu; ayarsız hâli `high` kadar düşünüyor (883 / 1030 düşünme tokeni).
-_DUSUNME_AYARI_OLMAYANLAR = frozenset({"gemma-4-31b-it"})
+_DUSUNME_AYARI_OLMAYANLAR = frozenset({"gemma-4-31b-it", "gemma-4-26b-a4b-it"})
 
 
 def _dusunme_alanlari(model: str | None) -> dict | None:

@@ -78,6 +78,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "wayfinder/ucretsiz",  # 2026-12-08: çok modelli ücretsiz çeviri (B seçeneği)
         "gemini-4-hydrogen",  # 2026-12-08: ücretsiz katmanda, Gemini 4'ün tek ücretsizi
         "gemma-4-31b-it",  # 2026-12-11: Google'ın açık modeli, yalnız ücretsiz sürümü var
+        "gemma-4-26b-a4b-it",  # 2026-12-11: aynı ailenin hızlı (MoE) sürümü
         "gemini-3.8-flash",
         "gemini-3.7-flash",
         "gemini-3.6-flash",
@@ -92,6 +93,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "explabs/gpt-6-luna:free",  # 2026-12-08: ücretsiz plan, Experiential Labs
         "explabs/deepseek-v4.1-flash:free",
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
+        "openrouter/google/gemma-4-26b-a4b-it:free",
         "vertex/gemini-4-neon",  # 2026-11-27: ÜCRETLİ, çıkış tarihine göre yeniden eskiye
         "vertex/gemini-4-hydrogen",
         "vertex/gemini-4-carbon",
@@ -119,7 +121,7 @@ def test_secilebilir_liste_zincire_KENDILIGINDEN_girmez():
     kanıtı: 3.8 ve 3.7 uzun bölümleri 503 ile reddediyor, Claude ise ÜCRETLİ ve
     asla yedek halka olamaz.
     """
-    for ad in ("gemini-4-hydrogen", "gemma-4-31b-it", "gemini-3.8-flash", "gemini-3.7-flash",
+    for ad in ("gemini-4-hydrogen", "gemma-4-31b-it", "gemma-4-26b-a4b-it", "gemini-3.8-flash", "gemini-3.7-flash",
                "claude-haiku-4-5", "claude-sonnet-5"):
         assert ad in translate.SECILEBILIR_ADLAR
         assert ad not in translate.DEFAULT_MODELS
@@ -437,7 +439,11 @@ def test_gemma_ucretsiz_havuzdan_gecer_dusunme_alani_hic_gitmez():
     """Gemma 4 düşünme bütçesini de düzeyini de 400 ile reddediyor (yoklama 2026-12-11).
     Yan işlerin çağrı başına düşünme ayarı ona sızsaydı her çağrı düşer, seçim sessizce
     sıradaki modele inerdi. Kısa istek 24 sn sürdü: süresi Hydrogen gibi 300 sn."""
-    gemma = "gemma-4-31b-it"
+    for gemma in ("gemma-4-31b-it", "gemma-4-26b-a4b-it"):
+        _gemma_dusunme_ayari_gitmez(gemma)
+
+
+def _gemma_dusunme_ayari_gitmez(gemma):
     for ayar in ({"thinking_level": "low"}, {"thinking_budget": 0}, {"thinking_budget": 2048}):
         tok = translate._DUSUNME_AYARI.set(ayar)
         try:
