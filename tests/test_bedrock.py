@@ -1,0 +1,63 @@
+"""Bedrock seçeneği (Gemma 4, AWS kredisinden): OpenAI uyumlu `bedrock-mantle` ucu (2026-12-12).
+
+OpenRouter ile aynı üretim yolu; burada yalnız bu sağlayıcıya özgü olanlar sınanır: ayrı anahtar,
+uç, düşünme düzeyi, ücretli işareti ve 503'te ikinci deneme. Testler çevrimdışı.
+"""
+import pytest
+
+from core import api_durum, translate
+from test_nvidia_halkasi import _akis_satirlari, _fabrika_kullanilmamali, _SahteAkis
+
+GEMMA = "bedrock/google.gemma-4-31b"
+
+
+@pytest.fixture(autouse=True)
+def _temiz_ortam(monkeypatch):
+    """`server` importu `.env`i sürece yüklüyor: geliştiricinin anahtarı görünmesin."""
+    for ad in translate.anahtar_degiskenleri():
+        monkeypatch.delenv(ad, raising=False)
+    monkeypatch.setattr(translate.time, "sleep", lambda s: None)
+
+
+def test_ucretli_secilebilir_ve_varsayilan_zincirde_yok():
+    secenekler = {m["ad"]: m for m in translate.SECILEBILIR_MODELLER if m["ad"].startswith("bedrock/")}
+    assert set(secenekler) == set(translate.BEDROCK_MODELLER)
+    assert all(m.get("ucretli") for m in secenekler.values())
+    assert not set(secenekler) & set(translate.DEFAULT_MODELS)
+    assert translate.zincir_kur(GEMMA)[0] == GEMMA
+    assert not translate.gemini_modeli(GEMMA)
+    assert translate.motor_adi(GEMMA) == "bedrock"
+
+
+@pytest.mark.parametrize("ad", translate.BEDROCK_ANAHTAR_ENVLERI)
+def test_anahtar_kapidan_gecirir(monkeypatch, ad):
+    assert not translate.ceviri_anahtari_var_mi(None)
+    monkeypatch.setenv(ad, "br_test")
+    assert translate.ceviri_anahtari_var_mi(None)
+    assert ad in translate.anahtar_degiskenleri()
+
+
+def test_istek_mantle_ucuna_oneksiz_model_ve_orta_dusunme_ile_gider(monkeypatch):
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append((url, kw))
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": ', '"merhaba"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    yanit, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (GEMMA,), "p")
+    assert model == GEMMA and yanit.text == '{"translation": "merhaba"}'
+    url, kw = istekler[0]
+    assert url == translate.BEDROCK_URL
+    assert kw["headers"]["Authorization"] == "Bearer br_test"
+    assert kw["json"]["model"] == "google.gemma-4-31b"
+    assert kw["json"]["reasoning_effort"] == "medium"  # Gemini'deki `minimal` zayıf bulundu
+
+
+def test_503te_bir_kez_daha_denenir(monkeypatch):
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    yanitlar = iter([_SahteAkis(kod=503), _SahteAkis(satirlar=_akis_satirlari('{"translation": "x"}'))])
+    monkeypatch.setattr(translate.httpx, "stream", lambda *a, **k: next(yanitlar))
+    _, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (GEMMA,), "p")
+    assert model == GEMMA

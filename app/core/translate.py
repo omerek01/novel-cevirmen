@@ -433,6 +433,49 @@ def _openrouter_modeli(model: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# AMAZON BEDROCK — GEMMA 4, AWS KREDİSİNDEN (ÜCRETLİ), YALNIZ SEÇİLİNCE (2026-12-12)
+# ---------------------------------------------------------------------------
+# Kullanıcı isteği: AWS hesabındaki 200 $ krediyle Gemma 4'ün üç boyu. Gemma 4 klasik
+# Bedrock listesinde YOK, yalnız OpenAI uyumlu `bedrock-mantle` ucunda (AWS blogu,
+# 2026-06). Kimlik: Bedrock API anahtarı (Bearer). Bölge `us-east-1`: hesapta Stockholm'ün
+# model sınırları 0, us-east-1 çalışıyor (2026-12-10). Fiyat (1M token, giriş/çıkış):
+# 31B 0,14/0,40 $, 26B 0,13/0,40 $ — bölüm başına ~0,003 $ (tahmin). Gemini API'den farkı:
+# düşünme düzeyi `low`/`medium`/`high` seçilebiliyor; kullanıcı Gemini'de `minimal`i zayıf
+# buldu, burada `medium`. E2B'de AWS `high` öneriyor (az düşünürse düşüncesi cevaba sızıyor).
+# Dakikalık istek sınırı yok, yoğunlukta 503: kısa aralıklı 2 deneme. Kalite ÖLÇÜLMEDİ.
+BEDROCK_ANAHTAR_ENVLERI = ("BEDROCK_API_KEY", "AWS_BEARER_TOKEN_BEDROCK")
+BEDROCK_URL = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completions"
+BEDROCK_ONEKI = "bedrock/"
+BEDROCK_MODELLER = {
+    "bedrock/google.gemma-4-31b": {
+        "etiket": "Gemma 4 31B (Bedrock)",
+        "kisa": "Gemma 4 31B",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,003 $/bölüm, düşünme orta. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "medium",
+        "tekrar": 2,
+    },
+    "bedrock/google.gemma-4-26b-a4b": {
+        "etiket": "Gemma 4 26B (Bedrock)",
+        "kisa": "Gemma 4 26B",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,003 $/bölüm, hızlı (MoE) sürüm, düşünme orta. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "medium",
+        "tekrar": 2,
+    },
+    "bedrock/google.gemma-4-e2b": {
+        "etiket": "Gemma 4 E2B (Bedrock)",
+        "kisa": "Gemma 4 E2B",
+        "not": "ÜCRETLİ, AWS kredisinden, ailenin en küçüğü (2B); çeviri için zayıf olabilir. Kalite ölçülmedi.",
+        "dusunme": "high",
+        "tekrar": 2,
+    },
+}
+
+
+def _bedrock_modeli(model: str | None) -> bool:
+    return bool(model) and model in BEDROCK_MODELLER
+
+
+# ---------------------------------------------------------------------------
 # WAYFINDER — ÜCRETSİZ ÇOK MODELLİ ÇEVİRİ (2026-12-08, kullanıcı kararı: "B seçeneği")
 # ---------------------------------------------------------------------------
 # WMT26'daki Wayfinder sisteminin hafif hâli. Seçilince bölümü adayların HEPSİ aynı anda
@@ -627,7 +670,7 @@ def vertex_projesi() -> str:
 
 
 def _ucretli_modeli(model: str | None) -> bool:
-    return _claude_modeli(model) or _vertex_modeli(model)
+    return _claude_modeli(model) or _vertex_modeli(model) or _bedrock_modeli(model)
 
 
 def gemini_modeli(model: str | None) -> bool:
@@ -642,6 +685,7 @@ def gemini_modeli(model: str | None) -> bool:
         and not _cohere_modeli(model)
         and not _explabs_modeli(model)
         and not _openrouter_modeli(model)
+        and not _bedrock_modeli(model)
         and model != WAYFINDER_MODELI
         and not _vertex_modeli(model)
     )
@@ -689,6 +733,14 @@ def explabs_anahtari() -> str:
 
 def openrouter_anahtari() -> str:
     for ad in OPENROUTER_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger:
+            return deger
+    return ""
+
+
+def bedrock_anahtari() -> str:
+    for ad in BEDROCK_ANAHTAR_ENVLERI:
         deger = (os.getenv(ad) or "").strip()
         if deger:
             return deger
@@ -790,6 +842,7 @@ GRUP_ORCA = "OrcaRouter · ücretsiz"
 GRUP_COHERE = "Cohere · ücretsiz deneme"
 GRUP_EXPLABS = "Experiential Labs · ücretsiz"
 GRUP_OPENROUTER = "OpenRouter · ücretsiz"
+GRUP_BEDROCK = "Bedrock · AWS kredisi (ücretli)"
 GRUP_WAYFINDER = "Wayfinder · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
@@ -812,6 +865,7 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_COHERE) for ad, b in COHERE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_EXPLABS) for ad, b in EXPLABS_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_OPENROUTER) for ad, b in OPENROUTER_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_BEDROCK, True) for ad, b in BEDROCK_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items())
 )
@@ -947,7 +1001,7 @@ def anahtar_degiskenleri() -> list[str]:
         ad
         for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + SANDBASE_ANAHTAR_ENVLERI
         + ORCA_ANAHTAR_ENVLERI + COHERE_ANAHTAR_ENVLERI + EXPLABS_ANAHTAR_ENVLERI
-        + OPENROUTER_ANAHTAR_ENVLERI
+        + OPENROUTER_ANAHTAR_ENVLERI + BEDROCK_ANAHTAR_ENVLERI
         + (VERTEX_PROJE_ENV,)
         if (os.getenv(ad) or "").strip()
     ]
@@ -1327,6 +1381,8 @@ def motor_adi(model: str | None) -> str | None:
             return "explabs"
         if _openrouter_modeli(m):
             return "openrouter"
+        if _bedrock_modeli(m):
+            return "bedrock"
         return "gemini"
 
     return " + ".join(
@@ -1350,6 +1406,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
         or bool(cohere_anahtari())
         or bool(explabs_anahtari())
         or bool(openrouter_anahtari())
+        or bool(bedrock_anahtari())
         or bool(vertex_projesi())
     )
 
@@ -4694,7 +4751,7 @@ def _vertex_uret(model: str, user: str, system: str, max_tokens: int):
 
 
 def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
-    """NVIDIA, SandBase, OrcaRouter, Cohere, Experiential Labs ya da OpenRouter'ın OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
+    """NVIDIA, SandBase, OrcaRouter, Cohere, Experiential Labs, OpenRouter ya da Bedrock'un OpenAI uyumlu ucuyla, AKIŞLI üret (bkz. NVIDIA bölümü).
 
     Hatalar Claude yolundaki sözleşmeyle `_KodluHata`'ya çevrilir, böylece
     `_tek_anahtarla_uret`'teki TEK düşme mantığı aynen çalışır:
@@ -4721,6 +4778,9 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         anahtar = openrouter_anahtari()
         if not model.endswith(":free"):  # kilit: soneksiz ad ücretli kayıttır, istek atılmaz
             raise _KodluHata(404, f"openrouter: {model} ücretsiz değil, istek atılmadı")
+    elif _bedrock_modeli(model):
+        saglayici, url, oneki, modeller = "bedrock", BEDROCK_URL, BEDROCK_ONEKI, BEDROCK_MODELLER
+        anahtar = bedrock_anahtari()
     else:
         saglayici, url, oneki, modeller = "nvidia", NVIDIA_URL, "", NVIDIA_MODELLER
         anahtar = nvidia_anahtari()
@@ -4972,13 +5032,13 @@ def _generate_once_with_retry(
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens
         )
-    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model) or _openrouter_modeli(model):
+    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model) or _openrouter_modeli(model) or _bedrock_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
         # geri-çekilmeli tekrarını zaten yapıyor. İstisna: modeli `tekrar` diyen sağlayıcı.
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens,
-            OPENROUTER_MODELLER.get(model, {}).get("tekrar", 1)
+            (OPENROUTER_MODELLER.get(model) or BEDROCK_MODELLER.get(model) or {}).get("tekrar", 1)
         )
     sayi = max(1, getattr(client_factory, "anahtar_sayisi", 1))
     # TEK TUR, HER ANAHTAR BİR KEZ (2026-12-11, kullanıcı kararı): hata veren anahtardan

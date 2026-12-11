@@ -94,6 +94,9 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "explabs/deepseek-v4.1-flash:free",
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "openrouter/google/gemma-4-26b-a4b-it:free",
+        "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta
+        "bedrock/google.gemma-4-26b-a4b",
+        "bedrock/google.gemma-4-e2b",
         "vertex/gemini-4-neon",  # 2026-11-27: ÜCRETLİ, çıkış tarihine göre yeniden eskiye
         "vertex/gemini-4-hydrogen",
         "vertex/gemini-4-carbon",
@@ -182,7 +185,7 @@ def test_ucretli_modeller_isaretli():
     """Okuyucu ücretliyi ücretsizden AYIRT edebilmeli: rozetsiz bir liste,
     kullanıcının farkında olmadan para harcayan bir model seçmesine yol açardı."""
     ucretli = {m["ad"] for m in translate.SECILEBILIR_MODELLER if m.get("ucretli")}
-    assert ucretli == set(translate.CLAUDE_MODELLER) | set(translate.VERTEX_MODELLER)
+    assert ucretli == set(translate.CLAUDE_MODELLER) | set(translate.VERTEX_MODELLER) | set(translate.BEDROCK_MODELLER)
     for m in translate.SECILEBILIR_MODELLER:
         if m.get("ucretli"):
             assert "ÜCRETLİ" in m["not"], m  # not da açıkça söylemeli
