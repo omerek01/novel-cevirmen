@@ -12,7 +12,7 @@ import { durum, views } from "./durum.js";
 import { navigate, showView } from "./gezinme.js";
 import { oneriDugmesi } from "./paragraf-oneri.js";
 import { damgaOzeti, damgaSatiri } from "./paragraf-oneri-yardimci.js";
-import { canliDurumIzle } from "./canli-durum.js";
+import { canliDurumIzle, iptalDugmesi } from "./canli-durum.js";
 import { modelAdlari, sureYaz } from "./kunye-yardimci.js";
 import { openBook } from "./kitap.js";
 import { kapat as otoKaydirKapat, otoKaydirAkiyor, otoKaydirBaslat, otoKaydirCiz, otoKaydirKur } from "./oto-kaydir.js";
@@ -457,10 +457,13 @@ export async function loadChapter(url, opts = {}) {
   diyalogKapat("settingsPanel");
   resetStream();
   const nesil = akisNesli;
-  const durdurCanli = canliDurumIzle(url, (m) => setStatus(m), refresh ? "Yeniden çevriliyor…" : "Yükleniyor…");
+  const ac = new AbortController();
+  const iptal = iptalDugmesi(url, ac);
+  const durdurCanli = canliDurumIzle(url, (m) => { setStatus(m); el("status").append(" ", iptal); },
+    refresh ? "Yeniden çevriliyor…" : "Yükleniyor…");
 
   try {
-    const data = await fetchChapterData(url, refresh).finally(durdurCanli);
+    const data = await fetchChapterData(url, refresh, true, false, ac.signal).finally(durdurCanli);
     if (nesil !== akisNesli) return; // bu arada başka bölüm açıldı
     setStatus(null);
     gecisiBildir(url, data);
@@ -503,13 +506,16 @@ export async function loadChapter(url, opts = {}) {
 // refetch=true: sunucuyu SİTEDEN indirmeye zorlar. Varsayılan false — önbellekte
 // hizalı İngilizce kaynak varsa "yeniden çevir" web'e hiç gitmez. Yalnız kaynağın
 // KENDİSİ bozuk geldiğinde ("Bölüm Boş" kartı) indirmek gerekir.
-export function fetchChapterData(url, refresh, track = true, refetch = false) {
+export function fetchChapterData(url, refresh, track = true, refetch = false, signal = undefined) {
   const query =
     `/api/chapter?url=${encodeURIComponent(url)}` +
     (refresh ? "&refresh=1" : "") +
     (track ? "" : "&track=0") +
     (refetch ? "&refetch=1" : "");
-  return fetch(query).then(async (res) => {
+  return fetch(query, { signal }).catch((e) => {
+    if (e && e.name === "AbortError") throw { message: "Çeviri iptal edildi.", errorClass: "Iptal" };
+    throw e;
+  }).then(async (res) => {
     if (!res.ok) {
       const e = await res.json().catch(() => ({}));
       throw {
@@ -1402,7 +1408,12 @@ export async function maybeAppendNext() {
     s.replaceChildren();
     const load = document.createElement("div");
     load.className = "stream-loading";
-    const yukYaz = (m) => { load.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span> ${escapeHtml(m)}`; };
+    const ac = new AbortController();
+    const iptal = iptalDugmesi(targetUrl, ac);
+    const yukYaz = (m) => {
+      load.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span> ${escapeHtml(m)} `;
+      load.append(iptal);
+    };
     yukYaz("Sonraki bölüm yükleniyor…");
     s.appendChild(load);
     if (mangaContinue) {
@@ -1424,7 +1435,7 @@ export async function maybeAppendNext() {
       if (!cont.has_next) mangaNextExhausted = true; // bu son bölümdü
     }
     // track=false: önden eklenen bölüm okunmuş sayılmaz → konumu ilerletmez.
-    const data = await fetchChapterData(targetUrl, false, false)
+    const data = await fetchChapterData(targetUrl, false, false, false, ac.signal)
       .finally(canliDurumIzle(targetUrl, yukYaz, "Sonraki bölüm yükleniyor…"));
     if (nesil !== akisNesli) return;
     gecisiBildir(targetUrl, data);
@@ -1442,7 +1453,7 @@ export async function maybeAppendNext() {
     const band = document.createElement("div");
     band.className = "stitch-error";
     const msg = document.createElement("span");
-    msg.textContent = "Sonraki bölüm yüklenemedi.";
+    msg.textContent = err && err.errorClass === "Iptal" ? "Çeviri iptal edildi." : "Sonraki bölüm yüklenemedi.";
     const retry = document.createElement("button");
     retry.className = "pill";
     retry.textContent = "TEKRAR DENE";
@@ -1601,9 +1612,12 @@ export async function retranslateChapter(entry, refetch = false) {
   const durdur = canliDurumIzle(entry.url, (m) => {
     btn.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span> ${escapeHtml(m)}`;
   }, refetch ? "Siteden çekiliyor…" : "Çevriliyor…");
+  const ac = new AbortController();
+  const iptal = iptalDugmesi(entry.url, ac);
+  btn.after(iptal);
   btn.disabled = true;
   try {
-    const data = await fetchChapterData(entry.url, true, true, refetch);
+    const data = await fetchChapterData(entry.url, true, true, refetch, ac.signal);
     entry.nextUrl = data.next_url || entry.nextUrl;
     entry.title = data.title || entry.title;
     Object.assign(entry, kunyeAlanlari(data)); // künye YENİ çeviriyi anlatsın
@@ -1623,9 +1637,11 @@ export async function retranslateChapter(entry, refetch = false) {
     if (entry.url === activeUrl) el("readerChapter").textContent = entry.title || "Bölüm";
     gecisiBildir(entry.url, data);
   } catch (err) {
-    alert("Yeniden çevrilemedi: " + (err.message || err));
+    if (err && err.errorClass === "Iptal") bildir("Çeviri iptal edildi.");
+    else alert("Yeniden çevrilemedi: " + (err.message || err));
   } finally {
     durdur();
+    iptal.remove();
     btn.innerHTML = orig;
     btn.disabled = false;
   }

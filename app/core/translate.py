@@ -4824,13 +4824,17 @@ def _generate_with_fallback(
     modelsiz = True
     yok_goruldu = red_goruldu = False
     with api_durum.cagri() as denemeler:
+        dusenler: list[str] = []  # canlı durum: bu çağrıda düşen modeller
         for model in models:
+            # Yeni model: önceki modelin anahtar/hata bilgisi taşınmaz.
+            api_durum.canli_guncelle(dusenler=list(dusenler), anahtar=None, hatalar=[], son_hata=None)
             try:
                 yanit = _generate_once_with_retry(
                     client_factory, model, user, system, max_tokens, baslangic
                 )
             except _Retryable as exc:
                 last_exc = exc
+                dusenler.append(model)
                 if not (gemini_modeli(model) or _vertex_modeli(model)):
                     # Google dışı halkanın çağrısı anahtar tablosuna yazılmaz; yazılmazsa
                     # geçiş özeti "Gemma → 3.6" der ama NEDENİ boş kalır (2026-12-11 vakası).
@@ -4974,6 +4978,7 @@ def _generate_once_with_retry(
     gecici_indeksler: set[int] = set()
     deneme_siniri = MODEL_DENEME_SINIRI.get(model)
     deneme = 0
+    hatalar: list[str] = []  # canlı durum: "#3 503" gibi, okur hangi anahtarın düştüğünü görür
     for adim in range(sayi):
         if son is not None and deneme_siniri and deneme >= deneme_siniri:
             break
@@ -5000,6 +5005,8 @@ def _generate_once_with_retry(
                 )
             continue
         deneme += 1
+        if sayi > 1:
+            api_durum.canli_guncelle(anahtar=indeks + 1, havuz=sayi, hatalar=hatalar[-4:])
         try:
             # Tek anahtarlı kurulumda geçecek başka anahtar yok: orada geri-çekilmeli tekrar kalır.
             yanit = _tek_anahtarla_uret(
@@ -5008,6 +5015,10 @@ def _generate_once_with_retry(
             )
         except _Retryable as exc:
             son = exc
+            hatalar.append(f"#{indeks + 1} " + (
+                "kota" if getattr(exc, "kota", False)
+                else str(getattr(exc, "kod", None) or "geçici") if getattr(exc, "gecici", False)
+                else "erişim yok"))
             if getattr(exc, "kota", False):
                 siniflar.add("kota")
                 _sogut(indeks, model, getattr(exc, "kota_sn", None))
@@ -5152,6 +5163,7 @@ def _tek_anahtarla_uret(
                 # Süre aşımı (Vertex 504) aynı modelde tekrarlanmaz: model o isteği o
                 # sürede bitiremiyor; argonda 3 deneme ~15 dk ve 3 ücretli çağrıydı.
                 if attempt < tekrar_sayisi - 1 and kayit_kodu != 504:
+                    api_durum.canli_guncelle(son_hata=f"HTTP {kayit_kodu}")
                     time.sleep(delay)
                     delay *= 2
                     continue

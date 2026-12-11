@@ -1,23 +1,24 @@
 // Okuyucuda tek paragraf önerisi: üret → göster → "Kabul et" ya da "Atla" (Ö2/Ö4).
 // Öneri kaydedilmez; kabul edilirse sunucu okurun gördüğü metinle karşılaştırıp yazar.
 import { bildir } from "./bildirim.js";
-import { canliDurumIzle } from "./canli-durum.js";
+import { canliDurumIzle, iptalDugmesi } from "./canli-durum.js";
 import { modelAdlari } from "./kunye-yardimci.js";
 import { bolumuTazele } from "./terim-paneli.js";
 import {
   MODLAR, bekleyenNotu, hataMetni, kaydetGovdesi, oneriDurumu, oneriGovdesi,
 } from "./paragraf-oneri-yardimci.js";
 
-async function postJson(yol, govde) {
+async function postJson(yol, govde, signal = undefined) {
   let res;
   try {
     res = await fetch(yol, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(govde),
+      signal,
     });
-  } catch {
-    return { ok: false, durum: 0 };
+  } catch (e) {
+    return { ok: false, durum: 0, iptal: e && e.name === "AbortError" };
   }
   let veri = null;
   try { veri = await res.json(); } catch { /* gövdesiz hata */ }
@@ -44,12 +45,14 @@ export function oneriDugmesi(url, sira, mod, { mevcutGoster = false } = {}) {
     kap.querySelector(".paragraf-oneri-panel")?.remove();
     kap.querySelector(".paragraf-oneri-bekleyen")?.remove();
     // Paragraf işlemi bölümün url'siyle kaydedilir: canlı durum aynı uçtan okunur.
-    const durdur = canliDurumIzle(url, (m) => { durum.textContent = m; }, MODLAR[mod].bekleme);
-    const r = await postJson("/api/chapter/paragraf/oneri", oneriGovdesi(url, sira, mod))
+    const ac = new AbortController();
+    const iptal = iptalDugmesi(url, ac);
+    const durdur = canliDurumIzle(url, (m) => { durum.textContent = m + " "; durum.append(iptal); }, MODLAR[mod].bekleme);
+    const r = await postJson("/api/chapter/paragraf/oneri", oneriGovdesi(url, sira, mod), ac.signal)
       .finally(durdur);
     dugme.disabled = false;
     if (!r.ok) {
-      durum.textContent = hataMetni(r.durum, r.veri?.detail);
+      durum.textContent = r.iptal ? "Çeviri iptal edildi." : hataMetni(r.durum, r.veri?.detail?.message || r.veri?.detail);
       return;
     }
     const not = bekleyenNotu(r.veri?.bekleyen);

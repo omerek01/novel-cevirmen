@@ -21,6 +21,7 @@ export function modelAdi(ham) {
     .split("-")
     .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
     .join(" ");
+  if (ad.startsWith("openrouter/")) return `${kisa} (OpenRouter)`; // aynı model Gemini'de de var
   return ucretli ? `${kisa} (ücretli)` : kisa;
 }
 

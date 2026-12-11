@@ -7,7 +7,7 @@ import { modelAdlari, sureYaz } from "./kunye-yardimci.js";
 const ASAMA_ADI = {
   bolum_analizi: "bölüm analizi", onceki_bolum_ozeti: "önceki bölüm özeti", cilalama: "cilalama",
   kalite_denetimi: "kalite denetimi", kalite_dogrulama: "kalite doğrulama", kalite_onarimi: "kalite onarımı",
-  wayfinder_hakem: "hakem", kisalma_onarimi: "kısalma onarımı", hizalama_onarimi: "hizalama onarımı",
+  wayfinder_hakem: "hakem", hazirlik: "hazırlık", kisalma_onarimi: "kısalma onarımı", hizalama_onarimi: "hizalama onarımı",
   sozluk_onarimi: "sözlük onarımı", karsilik_onarimi: "karşılık onarımı", sayi_onarimi: "sayı onarımı",
   alfabe_onarimi: "alfabe onarımı", kalinti_onarimi: "kalıntı onarımı", anlam_onarimi: "anlam onarımı",
   ret_onarimi: "ret onarımı", terim_alani_onarimi: "terim onarımı",
@@ -18,10 +18,39 @@ export function canliDurumMetni(d) {
     d.model ? modelAdlari(d.model) : null,
     asama,
     !d.asama && d.parca && d.parca !== "1/1" ? `parça ${d.parca}` : null,
+    d.anahtar ? `anahtar #${d.anahtar}/${d.havuz}` : null,
     d.deneme > 1 ? `${d.deneme}. deneme` : null,
   ].filter(Boolean);
-  return `${parcalar.join(" · ")} · ${sureYaz(d.gecen_sn)}`;
+  // Neden beklendiğini göster: düşen anahtarlar, aynı anahtarda son hata, düşen modeller.
+  const notlar = [
+    d.hatalar && d.hatalar.length ? `düşen: ${d.hatalar.join(", ")}` : null,
+    d.son_hata ? `son hata ${d.son_hata}` : null,
+    d.dusenler && d.dusenler.length ? `çeviremedi: ${modelAdlari(d.dusenler.join(" + "))}` : null,
+  ].filter(Boolean);
+  const onek = d.amac === "prefetch" ? "Önden çeviri · " : "";
+  return `${onek}${parcalar.join(" · ")} · ${sureYaz(d.gecen_sn)}${notlar.length ? ` (${notlar.join("; ")})` : ""}`;
 }
+
+/* "İptal" düğmesi: sunucudaki çeviriyi bırakır (sonuç kaydedilmez) ve bekleyen isteği
+   keser. Süren model isteği sunucuda döndüğünde durur; okur beklemez. */
+export function iptalDugmesi(url, ac) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "pill iptal-dugme";
+  b.textContent = "İptal";
+  b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    b.disabled = true;
+    try {
+      await fetch("/api/chapter/iptal", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
+      });
+    } catch { /* sunucuya ulaşılamasa da bekleme kesilir */ }
+    ac.abort();
+  });
+  return b;
+}
+
 export function canliDurumIzle(url, yaz, etiket) {
   const bas = Date.now();
   let bitti = false;
