@@ -1,7 +1,7 @@
 // SHELL_CACHE: statik kabuk, sürümle değişir → activate'te eskisi silinir.
 // DATA_CACHE: /api yanıtları (bölümler dahil), SABİT isim → sürüm artışı
 // çevrimdışı indirilen bölümleri asla silmez.
-const SHELL_CACHE = "novellink-shell-v184"; // Yükleme ekranında canlı model ve aşama, düşme bildirimi her yerde
+const SHELL_CACHE = "novellink-shell-v185"; // Paragraf yeniden çevirisinde canlı model ve aşama
 const DATA_CACHE = "novellink-data";
 const sozlukNesilleri = new Map(); // ret/yazım sonrası eski GET önbelleğe geri yazamaz
 
@@ -32,6 +32,7 @@ const SHELL = [
   // modül çevrimdışı açılışta ağdan istenir ve düşer.
   // tests/test_modul_kabugu.py her `js/*.js` dosyasının burada olduğunu tutar.
   "/js/alt-cubuk.js",
+  "/js/canli-durum.js",
   "/js/kunye-yardimci.js",
   "/js/oto-kaydir.js",
   "/js/oto-kaydir-yardimci.js",

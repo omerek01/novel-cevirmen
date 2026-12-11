@@ -1,6 +1,8 @@
 // Okuyucuda tek paragraf önerisi: üret → göster → "Kabul et" ya da "Atla" (Ö2/Ö4).
 // Öneri kaydedilmez; kabul edilirse sunucu okurun gördüğü metinle karşılaştırıp yazar.
 import { bildir } from "./bildirim.js";
+import { canliDurumIzle } from "./canli-durum.js";
+import { modelAdlari } from "./kunye-yardimci.js";
 import { bolumuTazele } from "./terim-paneli.js";
 import {
   MODLAR, bekleyenNotu, hataMetni, kaydetGovdesi, oneriDurumu, oneriGovdesi,
@@ -39,10 +41,12 @@ export function oneriDugmesi(url, sira, mod, { mevcutGoster = false } = {}) {
   dugme.addEventListener("click", async (e) => {
     e.stopPropagation(); // paragraf çift dokunuşu tetiklenmesin
     dugme.disabled = true;
-    durum.textContent = MODLAR[mod].bekleme;
     kap.querySelector(".paragraf-oneri-panel")?.remove();
     kap.querySelector(".paragraf-oneri-bekleyen")?.remove();
-    const r = await postJson("/api/chapter/paragraf/oneri", oneriGovdesi(url, sira, mod));
+    // Paragraf işlemi bölümün url'siyle kaydedilir: canlı durum aynı uçtan okunur.
+    const durdur = canliDurumIzle(url, (m) => { durum.textContent = m; }, MODLAR[mod].bekleme);
+    const r = await postJson("/api/chapter/paragraf/oneri", oneriGovdesi(url, sira, mod))
+      .finally(durdur);
     dugme.disabled = false;
     if (!r.ok) {
       durum.textContent = hataMetni(r.durum, r.veri?.detail);
@@ -52,7 +56,7 @@ export function oneriDugmesi(url, sira, mod, { mevcutGoster = false } = {}) {
     if (not) kap.appendChild(bekleyenKutusu(not, r.veri.slug, r.veri.bekleyen, dugme));
     const d = oneriDurumu(r.veri);
     if (d.tur === "yok") {
-      durum.textContent = d.metin;
+      durum.textContent = r.veri?.model ? `${d.metin} (${modelAdlari(r.veri.model)})` : d.metin;
       return;
     }
     durum.textContent = d.not;
@@ -109,7 +113,7 @@ function oneriPaneli(url, sira, oneri, mevcutGoster, kapandi) {
   const panel = document.createElement("div");
   panel.className = "paragraf-oneri-panel";
   if (mevcutGoster) panel.appendChild(metinBlogu("Şu an", oneri.mevcut, "mevcut"));
-  panel.appendChild(metinBlogu("Öneri", oneri.aday, "aday"));
+  panel.appendChild(metinBlogu(oneri.model ? `Öneri · ${modelAdlari(oneri.model)}` : "Öneri", oneri.aday, "aday"));
   const satir = document.createElement("div");
   satir.className = "paragraf-oneri-eylem";
   const kabul = document.createElement("button");
