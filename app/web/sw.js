@@ -1,7 +1,7 @@
 // SHELL_CACHE: statik kabuk, sürümle değişir → activate'te eskisi silinir.
 // DATA_CACHE: /api yanıtları (bölümler dahil), SABİT isim → sürüm artışı
 // çevrimdışı indirilen bölümleri asla silmez.
-const SHELL_CACHE = "novellink-shell-v180"; // İnceleme listesi spoiler süzgeci + doğrulama kutusu
+const SHELL_CACHE = "novellink-shell-v181"; // Kişi fişi: Kişiler sekmesi, fiş, ad bağlama
 const DATA_CACHE = "novellink-data";
 const sozlukNesilleri = new Map(); // ret/yazım sonrası eski GET önbelleğe geri yazamaz
 
@@ -54,6 +54,7 @@ const SHELL = [
   "/js/kitap.js",
   "/js/kitap-profili.js",
   "/js/kitap-profili-yardimci.js",
+  "/js/kisi-fisi.js",
   "/js/kredi-yardimci.js",
   "/js/paragraf-oneri.js",
   "/js/paragraf-oneri-yardimci.js",

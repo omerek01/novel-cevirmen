@@ -48,6 +48,7 @@ import { anahtarla } from "./sozluk-kuyruk.js";
 import { adayTerimler, cumleBul, sonucEtiketi, trimSecim } from "./terim-yardimci.js";
 import { el } from "./temel.js";
 import { turYoneticisiniBagla } from "./sozluk-turler.js";
+import { kisiKutusuCiz } from "./kisi-fisi.js";
 
 const PANEL = "terimPaneli";
 const IS_YOKLAMA_MS = 3000;
@@ -236,6 +237,7 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
     el("terimSonrasi").hidden = false;
     yaz("terimPaneli-baslik", kayitli);
     kokeniCiz(kayitli);
+    kisiKutusuCiz(panel.slug, kayitli);
     el("terimTur").value = (glossRows[kayitli] || {}).tur || "";
     panel.eskiTur = el("terimTur").value;
     ekleriCiz(kayitli);
@@ -254,6 +256,7 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
     el("terimSonrasi").hidden = true;
     yaz("terimPaneli-baslik", "YENİ TERİM");
     kokeniCiz(null);
+    kisiKutusuCiz(null);
     yaz("terimDurum", kaynak ? "Sözlükte yok — kaydedince eklenir." : "Kaynak terim gerekli.");
     if (oner && kaynak) oneriIste();
   }

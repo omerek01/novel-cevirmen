@@ -146,6 +146,23 @@
         okuyucuda "Yeniden çevir".
       </p>
       </details>
+      <!-- KİŞİ FİŞİ (2026-12-11, js/kisi-fisi.js): Kişiler ayrı sekme (kullanıcı kararı 1). -->
+      <div class="segmented gloss-sekmeler" role="group" aria-label="Sözlük bölümü">
+        <button class="seg" data-gloss-sekme="terimler" aria-pressed="true">Terimler</button>
+        <button class="seg" data-gloss-sekme="kisiler" aria-pressed="false">Kişiler</button>
+      </div>
+      <div id="glossKisiler" hidden>
+        <input id="kisiAra" type="search" placeholder="Kişi ya da ad ara…"
+               aria-label="Kişilerde ara" autocomplete="off" />
+        <div class="gloss-filters" role="group" aria-label="Kişi süzgeci">
+          <button class="chip" data-kisi-suzgec="hepsi" aria-pressed="true">Tümü</button>
+          <button class="chip" data-kisi-suzgec="adli" aria-pressed="false">Adı bağlı olanlar</button>
+          <button class="chip" data-kisi-suzgec="oneri" aria-pressed="false">Önerisi olanlar</button>
+        </div>
+        <p id="kisiBilgi" class="gloss-hint gloss-count" aria-live="polite"></p>
+        <div id="kisiListe" class="kisi-listesi"></div>
+      </div>
+      <div id="glossTerimler">
       <!-- YEDEK: sözlük tek bir PC'deki tek bir SQLite dosyasında yaşıyor; yedeği
            yoktu ve telefonda 267 satırı elden geçirmek pratik değil. -->
       <details id="glossIoBox" class="style-box">
@@ -215,6 +232,7 @@
       <p id="glossCount" class="gloss-hint gloss-count" aria-live="polite" hidden></p>
       <p id="glossSpoilerNote" class="gloss-hint gloss-spoiler-note" hidden><span></span><button id="glossSpoilerBtn" type="button" class="pill">Göster</button></p>
       <div id="glossList" class="gloss-list"></div>
+      </div>
     </div>
   </section>
 
@@ -584,6 +602,8 @@
         <button type="button" data-ek="gündelik anlamda çevrilmez">+ gündelik anlamda çevrilmez</button>
         <button type="button" data-ek="yalnız bir kişinin adı olarak geçtiğinde">+ yalnız kişi adı olarak</button>
       </div>
+      <!-- Kişi fişine geçiş: bu kayıt bir kişi mi, bir kişinin adı mı (js/kisi-fisi.js). -->
+      <div id="terimKisiKutusu" class="terim-kisi-kutusu" hidden></div>
       <div id="terimKoken" class="terim-koken" hidden></div>
       <!-- Kayıtlı terimde: onaylı alternatif yazımlar + ek anlamlar (çevrimiçi). -->
       <details id="terimEkler" class="terim-ekler" hidden>
@@ -620,6 +640,18 @@
       </div>
       <section id="terimEtki" class="terim-etki" hidden></section>
       <section id="terimGecmis" class="terim-gecmis" hidden></section>
+    </div>
+  </dialog>
+
+  <!-- KİŞİ FİŞİ: bir kişinin bütün adları, ad ekleme/bağlama/düzenleme (js/kisi-fisi.js). -->
+  <dialog id="kisiFisi" class="modal terim-paneli kisi-fisi" aria-labelledby="kisiFisi-baslik">
+    <div class="modal-card terim-kart">
+      <div class="terim-ust">
+        <button id="kisiFisiGeri" type="button" class="ghost-btn" aria-label="Fişe dön" hidden>←</button>
+        <h3 id="kisiFisi-baslik" class="modal-title">Kişi fişi</h3>
+        <button id="kisiFisiKapat" type="button" class="ghost-btn" aria-label="Kapat">×</button>
+      </div>
+      <div id="kisiFisiIcerik"></div>
     </div>
   </dialog>
 

@@ -6,6 +6,7 @@ import { navigate, showView } from "./gezinme.js";
 import { fetchBooks } from "./kutuphane.js";
 import { chapterListFor, ensureChapterList } from "./okuyucu.js";
 import { anahtarla, kuyrukOlustur } from "./sozluk-kuyruk.js";
+import { sekmeSec } from "./kisi-fisi.js";
 import { incelemeyiYukle, incelenecekler } from "./sozluk-inceleme.js";
 import { turleriAyarla } from "./sozluk-turler.js";
 import { terimPaneliAc } from "./terim-paneli.js";
@@ -534,6 +535,7 @@ export async function openGlossary(slug, filtre = null) {
   // listesini sebepsiz boş gösterirdi.
   glossFilter = "all";
   glossQuery = "";
+  sekmeSec("terimler");
   glossTurSuzgeci = "";
   if (el("glossTurSuz")) el("glossTurSuz").value = "";
   if (el("glossSearch")) el("glossSearch").value = "";
