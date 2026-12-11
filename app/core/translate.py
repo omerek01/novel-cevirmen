@@ -405,6 +405,9 @@ OPENROUTER_MODELLER = {
         "etiket": "Gemma 4 31B (OpenRouter)",
         "kisa": "Gemma 4 31B",
         "not": "Ücretsiz (günde 50 istek), Google'ın açık modeli, düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        # Ücretsiz Gemma'yı yalnız Google AI Studio sunuyor ve sık "temporarily rate-limited
+        # upstream" (429) diyor; 2155 aynı dakikalarda çevrildi. Kısa aralıklı 3 deneme.
+        "tekrar": 3,
         "ek_govde": {
             "reasoning": {"enabled": False, "exclude": True},
             "provider": {"max_price": {"prompt": 0, "completion": 0}},
@@ -696,15 +699,16 @@ GEMINI_SECENEKLERI = (
     # GEMMA 4 31B, Google'ın açık modeli (2026-12-11, kullanıcı isteği). Ücretli sürümü
     # YOK: kota dolunca 429 döner, faturaya dönmez. Intento 2026'da İngilizce->Türkçe
     # açık modellerin en iyisi (42 sistemde 5.). Aynı ücretsiz anahtarlarla çalışır;
-    # sistem talimatı ve JSON kipini kabul ediyor, düşünme ayarlarını REDDEDİYOR (400,
-    # bkz. `_DUSUNME_AYARI_OLMAYANLAR`). Kısa istek 24 sn sürdü: süre 300 sn.
+    # sistem talimatı ve JSON kipini kabul ediyor, düşünme bütçesini ve `low` düzeyini REDDEDİYOR (400; yalnız `minimal`,
+    # bkz. `_SABIT_DUSUNME`). Bölüm 180–245 sn sürdü: süre 480 sn.
     # Roman çevirisi kalitesi ÖLÇÜLMEDİ: zincire değil, yalnız listeye.
     {
         "ad": "gemma-4-31b-it",
         "etiket": "Gemma 4 31B",
         "not": "Google'ın açık modeli, yalnız ücretsiz sürümü var. Türkçe kıyasta açık "
                "modellerin en iyisi; romanda kalitesi ölçülmedi, yavaş olabilir.",
-        "zaman_asimi_ms": 300_000,
+        # 2026-12-11 ölçüm: bölüm 180–245 sn; 8,2 bin karakterlik 2154 iki kez 300 sn'de 504 oldu.
+        "zaman_asimi_ms": 480_000,
     },
     {
         "ad": "gemini-3.8-flash",
@@ -1376,6 +1380,9 @@ MAX_RETRIES = 3
 # Devam eden üretimi kesmeyiz; bütçe dolunca YENİ bir deneme başlatmayız.
 GEMINI_ISTEK_ZAMAN_ASIMI_MS = 90_000
 MODEL_DENEME_BUTCESI_SN = 60.0
+# Gemma 4 31B: 503'ü 25–38 sn sürüyor, 60 sn'de 15 anahtardan ancak 2–3'ü deneniyordu (2026-12-11);
+# günlük kotası geniş (14.4K istek), yoğunluk anahtara göre değişiyor.
+MODEL_DENEME_BUTCELERI = {"gemma-4-31b-it": 180.0}
 # Günlük kotası çok küçük modellerde bir çağrının en fazla kaç GERÇEK istek atacağı.
 # Hydrogen ücretsizde proje başına günde 20 istek (429 gövdesi, 2026-12-08) ve 503 alan
 # denemeler de kotadan düşüyor görünüyor: 2111 için 21 deneme kotaları boşuna yaktı.
@@ -2144,7 +2151,8 @@ def _translate_chapter_impl(
     aligned = True
     terim_alani_eksik = 0  # onarımdan sonra hâlâ ad/terim alanı gelmeyen parça sayısı
 
-    for chunk in chunks:
+    for parca_no, chunk in enumerate(chunks, 1):
+        api_durum.canli_guncelle(parca=f"{parca_no}/{len(chunks)}")
         chunk_en = [p.strip() for p in chunk.split("\n\n") if p.strip()]
         ipucu = anlam_ipucu(chunk_en, anlamlar, bolum_no)
         result = _translate_chunk(
@@ -4543,16 +4551,19 @@ _MINIMAL_DUZEYI_REDDEDENLER = _DUSUNME_BUTCESI_REDDEDENLER | {"gemini-3.1-pro-pr
 # Vertex'te 2.5 Pro için ikisi de doğrulandı (sunucu, 2026-11-20).
 _DUSUNME_DUZEYI_REDDEDENLER = frozenset({"gemini-2.5-flash", "gemini-2.5-pro"})
 _DUSUNMEYI_KAPATAMAYANLAR = frozenset({"gemini-2.5-pro"})
-# Ne bütçeyi ne düzeyi kabul edenler (400 "not supported", yoklama 2026-12-11).
-_DUSUNME_AYARI_OLMAYANLAR = frozenset({"gemma-4-31b-it"})
+# Bütçeyi ve `low` gibi düzeyleri 400 ile reddedip YALNIZ `minimal`i kabul edenler (yoklama
+# 2026-12-11). Ayarsız Gemma varsayılan olarak düşünüyor: kısa paragrafa 883 düşünme tokeni,
+# 50 sn; bölüm 3–4 dk sürüyordu. OpenRouter'da düşünme kapalıyken bölüm ~1 dk (kullanıcı).
+# Kullanıcı kararı: Gemini tarafında da kapalı. Çağrının kendi ayarı ne olursa olsun bu gider.
+_SABIT_DUSUNME = {"gemma-4-31b-it": {"thinking_level": "minimal"}}
 
 
 def _dusunme_alanlari(model: str | None) -> dict | None:
     """Bu çağrıya gidecek `ThinkingConfig` alanları; None = hiç gönderme.
 
     Öncelik eskisiyle aynı: çağrı başına ayar (`_DUSUNME_AYARI`) > global bütçe."""
-    if model in _DUSUNME_AYARI_OLMAYANLAR:
-        return None
+    if model in _SABIT_DUSUNME:
+        return dict(_SABIT_DUSUNME[model])
     ayar = _DUSUNME_AYARI.get()
     alanlar = (
         dict(ayar) if ayar
@@ -4946,9 +4957,10 @@ def _generate_once_with_retry(
     if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model) or _openrouter_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
-        # geri-çekilmeli tekrarını zaten yapıyor.
+        # geri-çekilmeli tekrarını zaten yapıyor. İstisna: modeli `tekrar` diyen sağlayıcı.
         return _tek_anahtarla_uret(
-            client_factory, 0, model, user, system, max_tokens, 1
+            client_factory, 0, model, user, system, max_tokens,
+            OPENROUTER_MODELLER.get(model, {}).get("tekrar", 1)
         )
     sayi = max(1, getattr(client_factory, "anahtar_sayisi", 1))
     # İKİ KATMAN, ve ayrım ölçülerek bulundu (iki ayrı yanlıştan sonra):
@@ -4974,7 +4986,7 @@ def _generate_once_with_retry(
     # (turlar ya da süre bütçesi tükenince) bunlar o modelde soğumaya alınır;
     # 503 de günlük kotadan sayıldığı için ısrar etmek kotayı yakıyor.
     gecici_indeksler: set[int] = set()
-    son_tarih = time.monotonic() + MODEL_DENEME_BUTCESI_SN
+    son_tarih = time.monotonic() + MODEL_DENEME_BUTCELERI.get(model, MODEL_DENEME_BUTCESI_SN)
     delay = 2.0
     deneme_siniri = MODEL_DENEME_SINIRI.get(model)
     deneme = 0
@@ -5095,6 +5107,7 @@ def _tek_anahtarla_uret(
     delay = 2.0
     for attempt in range(max(1, tekrar_sayisi)):
         bas = time.monotonic()
+        api_durum.canli_guncelle(model=model, deneme=attempt + 1)
         try:
             if not gemini_modeli(model):
                 uret = (

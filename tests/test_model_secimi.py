@@ -441,12 +441,15 @@ def test_gemma_ucretsiz_havuzdan_gecer_dusunme_alani_hic_gitmez():
     for ayar in ({"thinking_level": "low"}, {"thinking_budget": 0}, {"thinking_budget": 2048}):
         tok = translate._DUSUNME_AYARI.set(ayar)
         try:
-            assert translate._gemini_yapilandirmasi("s", 100, gemma).thinking_config is None
+            # Kullanıcı kararı 2026-12-11: düşünme kapalı; Gemma yalnız `minimal`i kabul ediyor.
+            tc = translate._gemini_yapilandirmasi("s", 100, gemma).thinking_config
+            assert (tc.thinking_level.value if hasattr(tc.thinking_level, "value") else str(tc.thinking_level)).lower() == "minimal"
+            assert tc.thinking_budget is None
             # Öteki modeller etkilenmez.
             assert translate._gemini_yapilandirmasi("s", 100, "gemini-3.6-flash").thinking_config
         finally:
             translate._DUSUNME_AYARI.reset(tok)
-    assert translate._gemini_yapilandirmasi("s", 100, gemma).http_options.timeout == 300_000
+    assert translate._gemini_yapilandirmasi("s", 100, gemma).http_options.timeout == 480_000
     assert translate.gemini_modeli(gemma)
     assert translate.zincir_kur(gemma) == (gemma, *translate.DEFAULT_MODELS)
     secenek = next(m for m in translate.SECILEBILIR_MODELLER if m["ad"] == gemma)
