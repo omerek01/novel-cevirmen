@@ -1,7 +1,7 @@
 # Sayfa modu: kitap gibi sayfa sayfa okuma
 
 **Tarih:** 2026-12-12
-**Durum:** Taslak, kullanıcı incelemesi bekliyor
+**Durum:** Uygulandı (`461ab40`)
 
 ## Amaç
 
