@@ -47,7 +47,7 @@ def hazirla(book_slug, kayit):
     """Aynı girdi/bağlam/sürüm aynı işi üretir; eşzamanlı tek sahibi olur."""
     imza = ozet({'sozlesme':SURUM, 'kayit':kayit_ozeti(kayit),
                  'baglam':kayit['baglam_hash'], 'ekler':kayit.get('ekler'),
-                 'politika':kayit.get('politikalar')})
+                 'politika':kayit.get('politikalar'), 'talimat':kayit.get('talimat')})
     with connect() as conn:
         conn.row_factory = __import__('sqlite3').Row
         conn.execute('BEGIN IMMEDIATE')
@@ -58,7 +58,8 @@ def hazirla(book_slug, kayit):
             eski = json.loads(row['istek'])
             if (eski['baglam_hash'] != kayit['baglam_hash'] or
                     eski.get('ekler') != kayit.get('ekler') or
-                    eski.get('politikalar') != kayit.get('politikalar')):
+                    eski.get('politikalar') != kayit.get('politikalar') or
+                    eski.get('talimat') != kayit.get('talimat')):
                 continue
             if row['durum']=='tamamlandi':
                 return dict(row),False

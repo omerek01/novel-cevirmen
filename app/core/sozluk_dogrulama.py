@@ -386,11 +386,16 @@ def dogrula_parti(kayitlar, api_key='', kitap_basligi='', models=None):
         raise translate.TranslateError(str(exc)) from exc
 
 
+TALIMAT_OZETI = hashlib.sha256(DOGRULAMA_INSTRUCTION.encode('utf-8')).hexdigest()[:16]
+
+
 def _hazirla(book_slug, r, bolumler, satirlar):
     baglamlar = baglamlari_kur(r,bolumler)
     return {**r, 'book_slug':book_slug, 'baglamlar':baglamlar,
         'baglam_hash':sozluk_isleri.ozet(baglamlar), 'kayit_hash':sozluk_isleri.kayit_ozeti(r),
         'ekler':glossary.ekler(book_slug).get(r['source'],{}), 'politikalar':glossary.politikalar(book_slug),
+        # Talimat özeti: politika (talimat) değişince önbellekteki eski yargı yeniden kullanılmaz.
+        'talimat':TALIMAT_OZETI,
         'kapi_notu':_kapi_notu(r), 'ayni_karsilik':[x['source'] for x in satirlar
             if x['source']!=r['source'] and x.get('target')==r.get('target') and r.get('target')!=r['source']],
         # Karakter defteri kimlik kartı: yalnız bağlam; `baglam_hash`e GİRMEZ (girse defter her

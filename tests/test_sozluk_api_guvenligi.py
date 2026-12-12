@@ -160,3 +160,16 @@ def test_bos_aciklama_null_gelirse_parti_durmaz(monkeypatch):
     from core import sozluk_dogrulama
     import inspect
     assert "x[alan] = ''" in inspect.getsource(sozluk_dogrulama)
+
+
+def test_talimat_degisince_onbellekteki_yargi_yeniden_kullanilmaz(monkeypatch):
+    # 2026-11-24: lakap politikası değişti ama imza talimatı içermediği için eski yargı
+    # ("lakap İngilizce kalmalı") önbellekten aynen geri geliyordu.
+    kayit = hazirla(monkeypatch)
+    calls = sahte(monkeypatch, kayit)
+    dogrulama.kitabi_dogrula(KITAP, 'hepsi', api_key='sahte')
+    dogrulama.kitabi_dogrula(KITAP, 'hepsi', api_key='sahte')
+    assert len(calls) == 1
+    monkeypatch.setattr(dogrulama, 'TALIMAT_OZETI', 'yeni-politika')
+    dogrulama.kitabi_dogrula(KITAP, 'hepsi', api_key='sahte')
+    assert len(calls) == 2
