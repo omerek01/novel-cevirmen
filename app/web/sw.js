@@ -1,7 +1,7 @@
 // SHELL_CACHE: statik kabuk, sürümle değişir → activate'te eskisi silinir.
 // DATA_CACHE: /api yanıtları (bölümler dahil), SABİT isim → sürüm artışı
 // çevrimdışı indirilen bölümleri asla silmez.
-const SHELL_CACHE = "novellink-shell-v190"; // harcama satırı yerine AWS kredisi
+const SHELL_CACHE = "novellink-shell-v191"; // Vertex kredisi bölümü kaldırıldı
 const DATA_CACHE = "novellink-data";
 const sozlukNesilleri = new Map(); // ret/yazım sonrası eski GET önbelleğe geri yazamaz
 
@@ -248,8 +248,7 @@ self.addEventListener("fetch", (event) => {
   // yanıtı zamanıyla tutup "bayat" diye işaretliyor. Kural genel /api/ dalından
   // ÖNCE durmalı (tests/test_api_durum_uclar.py tutar).
   if (url.pathname.startsWith("/api/settings/api-")) return;
-  // Kredi de canlıdır ve eşitleme 4 sn'yi aşabilir: networkFirst bayat rakama düşmesin.
-  if (url.pathname === "/api/settings/kredi") return;
+  // Kredi canlıdır: networkFirst bayat rakama düşmesin.
   if (url.pathname === "/api/settings/aws-kredi") return;
   // Sözlük uyarısı da canlıdır: çevrimdışı bayat sayı yanlış bilgidir.
   if (url.pathname.endsWith("/glossary/uyari")) return;
