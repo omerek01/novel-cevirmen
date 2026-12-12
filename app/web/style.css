@@ -1423,7 +1423,8 @@ body.reading .bildirim { bottom: calc(env(safe-area-inset-bottom) + var(--s-base
   border: 0;
   cursor: pointer;
   display: flex;
-  align-items: center;
+  /* Çok satırlı terim/karşılıkta ilk satırlar hizalı kalsın. */
+  align-items: baseline;
   /* Kosul satiri ikinci siraya dussun (flex-basis:100%); sarma olmadan
      satiri yatayda ezip karsilik kutusunu okunmaz hale getirirdi. */
   flex-wrap: wrap;
@@ -1466,13 +1467,12 @@ body.reading .bildirim { bottom: calc(env(safe-area-inset-bottom) + var(--s-base
 .kunye-terim-silindi .gloss-source { text-decoration: line-through; opacity: 0.6; }
 .kunye-terim-silindi .gloss-target { opacity: 0.5; }
 
+/* Terim kesilmez: sığmazsa kendi sütununda alt satıra iner ("…" ne yazdığını gizliyordu). */
 .gloss-source {
   font-weight: 700;
-  flex: 0 0 auto;
-  max-width: 42%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 0 1 auto;
+  max-width: 44%;
+  overflow-wrap: anywhere;
 }
 .gloss-arrow { color: var(--ink-soft); flex: 0 0 auto; }
 .gloss-target {
@@ -1542,14 +1542,32 @@ body.reading .bildirim { bottom: calc(env(safe-area-inset-bottom) + var(--s-base
    sözlük ekranıyla ORTAK: iki yerde iki görünüm, aynı işlemi iki farklı şey gibi
    gösterirdi. */
 .kunye-liste:has(.kunye-terim) { padding-left: 0; list-style: none; }
+/* İki satır: üstte terim + durum + sil, altta karşılık kutusu tam genişlikte.
+   Tek satırda uzun terimde kutu 0-40 piksele iniyor, karşılık okunmuyordu. */
 .kunye-terim {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-areas: "kaynak kaynak kayit yeni sil" "ok hedef hedef hedef hedef";
   align-items: center;
-  gap: 0.45rem;
-  padding: 0.3rem 0.2rem;
+  row-gap: 0.2rem;
+  padding: 0.45rem 0.2rem;
   border-bottom: 1px solid color-mix(in oklab, var(--ink) 12%, transparent);
 }
-.kunye-terim .gloss-target { font-size: 0.84rem; padding: 0.35rem 0.45rem; }
+.kunye-terim .gloss-source { grid-area: kaynak; max-width: none; }
+.kunye-terim .gloss-durum { grid-area: kayit; margin-left: 0.45rem; }
+.kunye-terim .kunye-yeni-durum { grid-area: yeni; margin-left: 0.45rem; }
+.kunye-terim .gloss-del { grid-area: sil; margin-left: 0.2rem; }
+.kunye-terim .gloss-arrow { grid-area: ok; margin-right: 0.45rem; }
+.kunye-terim .gloss-target {
+  grid-area: hedef;
+  font-size: 0.84rem;
+  padding: 0.35rem 0.45rem;
+  line-height: 1.35;
+  resize: none;
+  /* shortcut: field-sizing desteklemeyen tarayıcıda kutu tek satır kalır (tam genişlikte). */
+  field-sizing: content;
+  overflow-wrap: anywhere;
+}
 /* Bölümde bulunan otomatik kaydın güncel durumu: bekliyor (çeviriye girmez) / doğrulandı. */
 .kunye-yeni-durum {
   flex: 0 0 auto;
@@ -1891,11 +1909,9 @@ input:focus-visible {
 
 /* ---------- sözlük listesi: kısa satır ---------- */
 .gloss-target-metin {
-  flex: 1 1 6rem;
+  flex: 1 1 8rem;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .gloss-cipler { display: inline-flex; gap: var(--s-xs); flex: 0 0 auto; }
 .gloss-cip {

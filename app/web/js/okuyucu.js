@@ -1222,14 +1222,18 @@ export function kunyeTerimSatiri(entry, kaynak, karsilik) {
   ok.className = "gloss-arrow";
   ok.textContent = "→";
 
-  const alan = document.createElement("input");
+  // textarea: uzun karşılık alt satıra insin; Enter yeni satır açmaz (karşılık tek satırlık ad).
+  const alan = document.createElement("textarea");
   alan.className = "gloss-target";
-  alan.type = "text";
+  alan.rows = 1;
   alan.value = karsilik || kaynak;
+  alan.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); alan.blur(); }
+  });
   alan.setAttribute("aria-label", kaynak + " karşılığı");
   alan.addEventListener("change", () => {
     if (!slug) return;
-    saveTerm(slug, kaynak, alan.value.trim() || kaynak);
+    saveTerm(slug, kaynak, alan.value.replace(/\s+/g, " ").trim() || kaynak);
   });
 
   const sil = document.createElement("button");
