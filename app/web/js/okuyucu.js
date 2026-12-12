@@ -3,7 +3,8 @@
 
 import { kalanDakika, sonrakiHal } from "./alt-cubuk.js";
 import { bildir } from "./bildirim.js";
-import { diyalogAcikMi, diyalogKapat } from "./diyalog.js";
+import { diyalogAc, diyalogAcikMi, diyalogKapat } from "./diyalog.js";
+import { bolumOrani, bolumOranaGit, gecerliSayfa, kutu, ogeAraligi, ogeyeGit, sayfaDuzeniKur, sayfaModuMu } from "./okuma-duzeni.js";
 import { saveSettings, settings } from "./ayarlar.js";
 import { OBEK_EN_BUYUK, OBEK_EN_KUCUK, obekBoyuSinirla, obekSuresiMs, parcalar, sabitObekler } from "./obek-yardimci.js";
 import { sozcukDk } from "./okuma-hizi-yardimci.js";
@@ -64,6 +65,7 @@ export function readerBarBottom() {
 export function currentRatio() {
   const e = activeEntry();
   if (!e || !e.el) return 0;
+  if (sayfaModuMu()) return bolumOrani(e.el);
   const r = e.el.getBoundingClientRect();
   if (r.height <= 0) return 0;
   return Math.min(1, Math.max(0, (readerBarBottom() - r.top) / r.height));
@@ -74,9 +76,14 @@ export function currentRatio() {
 export function updateActiveChapter() {
   if (views.reader.hidden || !stream.length) return;
   const line = readerBarBottom() + 1;
+  // Sayfa modunda "çizgiyi geçen son bölüm" = okunan sayfada ya da öncesinde başlayan son bölüm.
+  const sayfa = sayfaModuMu() ? gecerliSayfa() : null;
   let active = stream[0];
   for (const e of stream) {
-    if (e.el && e.el.getBoundingClientRect().top <= line) active = e;
+    const gecti = sayfa == null
+      ? e.el && e.el.getBoundingClientRect().top <= line
+      : e.el && (ogeAraligi(e.el)?.ilk ?? Infinity) <= sayfa;
+    if (gecti) active = e;
     else break;
   }
   if (active && active.url !== activeUrl) setActiveChapter(active);
@@ -216,6 +223,7 @@ export function hudGuncelle() {
     bar.classList.remove("hud-gizli");
     return;
   }
+  if (sayfaModuMu()) return; // çubukları ortaya dokunuş açıp kapatır (sayfaHudu)
   const y = Math.max(0, window.scrollY);
   const fark = y - hudSonY;
   // Titreşim eşiği: parmak titremesi ve lastik-bant sıçraması HUD'u açıp
@@ -243,11 +251,13 @@ export function onReaderScroll() {
   // ekrandaki ilk öbeğe gelir: okunacak yer orası.
   if (settings.obekModu && !kilavuz && kilavuzSpan) {
     const r = kilavuzSpan.getBoundingClientRect();
-    if (r.bottom < readerBarBottom() || r.top > window.innerHeight) {
-      kilavuzSpan = ilkGorunenObek();
-      cizgiYerlestir(kilavuzSpan);
-    }
+    const disarida = sayfaModuMu()
+      ? r.right <= 0 || r.left >= window.innerWidth
+      : r.bottom < readerBarBottom() || r.top > window.innerHeight;
+    if (disarida) kilavuzSpan = ilkGorunenObek();
+    if (disarida || sayfaModuMu()) cizgiYerlestir(kilavuzSpan); // sayfa kayınca çizgi de kayar
   }
+  if (sayfaModuMu()) sayfaKaydi();
   hudGuncelle();
   if (isRestoring) return;
   if (scrollSaveTimer) return;
@@ -261,11 +271,15 @@ export function onReaderScroll() {
 export function scrollToChapterRatio(e, ratio) {
   isRestoring = true;
   requestAnimationFrame(() => {
-    const rect = e.el.getBoundingClientRect();
-    const absTop = rect.top + window.scrollY;
-    const barH = readerBar() ? readerBar().getBoundingClientRect().height : 0;
-    const target = absTop + (ratio > 0 ? ratio * rect.height : 0) - barH;
-    window.scrollTo(0, Math.max(0, Math.round(target)));
+    if (sayfaModuMu()) {
+      bolumOranaGit(e.el, ratio);
+    } else {
+      const rect = e.el.getBoundingClientRect();
+      const absTop = rect.top + window.scrollY;
+      const barH = readerBar() ? readerBar().getBoundingClientRect().height : 0;
+      const target = absTop + (ratio > 0 ? ratio * rect.height : 0) - barH;
+      window.scrollTo(0, Math.max(0, Math.round(target)));
+    }
     updateActiveChapter();
     if (ratio > 0.1) okumaHiziAtlama(); // ortaya zıplandı: bu bölüm okunarak geçilmedi
     updateProgress();
@@ -337,12 +351,13 @@ export function kokeneOdaklan(koken, url) {
     }
   });
   if (!hedef) return; // bölüm yeniden çevrilmiş olabilir: sessizce bölüm başında kal
-  hedef.scrollIntoView({ block: "center" });
+  ogeyeGit(hedef, { block: "center" });
   _vurgula(hedef, onek || target, target);
   // İngilizce karşılığı AÇ (çift-tık ile aynı yol) ve orada kaynak terimin
   // geçtiği cümleyi vurgula.
   const sonra = hedef.nextElementSibling;
-  if (!(sonra && sonra.classList.contains("source-line"))) toggleSource(hedef, idx, url);
+  // Sayfa modunda İngilizce satırı sayfaya girmez (sayfa kayardı); İngilizce kartı çift dokunuşla.
+  if (!sayfaModuMu() && !(sonra && sonra.classList.contains("source-line"))) toggleSource(hedef, idx, url);
   setTimeout(() => {
     const kaynak = hedef.nextElementSibling;
     if (kaynak && kaynak.classList.contains("source-line")) {
@@ -473,6 +488,7 @@ export async function loadChapter(url, opts = {}) {
     stream.push(entry);
     const body = el("readerBody");
     body.classList.toggle("manga-mode", entry.isManga); // webtoon kenardan kenara + kesintisiz
+    duzenUygula(); // manga sayfa moduna girmez
     body.replaceChildren(entry.el);
     body.hidden = false;
     ensureTopCard();
@@ -1338,7 +1354,8 @@ export function ensureBottomSentinel() {
     (entries) => {
       if (entries.some((en) => en.isIntersecting)) maybeAppendNext();
     },
-    { rootMargin: "800px 0px" } // görünmeden ~800px önce hazırla (dikişsiz akış)
+    // görünmeden ~800px önce hazırla (dikişsiz akış); sayfa modunda 3 sayfa önce
+    sayfaModuMu() ? { root: kutu(), rootMargin: "0px 300% 0px 0px" } : { rootMargin: "800px 0px" }
   );
   bottomObserver.observe(s);
 }
@@ -1680,6 +1697,7 @@ export let lastTapUrl = null;
 export let lastTapAt = 0;
 
 export function onParaTap(e) {
+  if (sayfaModuMu()) return; // sayfa modunda dokunuşları okuma-duzeni.js ayırır (sayfaOrtaDokunus)
   const p = e.target.closest("#readerBody article.chapter p[data-idx]");
   if (!p) return;
   const idx = Number(p.dataset.idx);
@@ -1738,22 +1756,113 @@ export async function loadSourceForChapter(p, idx, url) {
   if (!url || sourceLoading) return;
   sourceLoading = true;
   const note = insertSourceLine(p, "İngilizce getiriliyor…", "source-loading");
+  const src = await kaynakAl(url);
+  sourceLoading = false;
+  if (!src) {
+    note.textContent = "İngilizce getirilemedi.";
+    note.classList.add("source-empty");
+    return;
+  }
+  note.remove();
+  if (src[idx]) insertSourceLine(p, src[idx], "");
+  else insertSourceLine(p, "Bu bölüm için İngilizce kaynak yok.", "source-empty");
+}
+
+// Bölümün İngilizce paragrafları: elde yoksa bir kez yüklenir (eski bölüm). Hata → null.
+async function kaynakAl(url) {
+  const entry = entryFor(url);
+  if (entry && entry.source && entry.source.length) return entry.source;
   try {
     const res = await fetch(`/api/chapter?url=${encodeURIComponent(url)}&source=1&track=0`);
     if (!res.ok) throw new Error();
     const data = await res.json();
     const src = data.source ? data.source.split(/\n\n+/).map((s) => s.trim()) : [];
-    const entry = entryFor(url);
     if (entry) entry.source = src;
-    note.remove();
-    if (src[idx]) insertSourceLine(p, src[idx], "");
-    else insertSourceLine(p, "Bu bölüm için İngilizce kaynak yok.", "source-empty");
+    return src;
   } catch {
-    note.textContent = "İngilizce getirilemedi.";
-    note.classList.add("source-empty");
-  } finally {
-    sourceLoading = false;
+    return null;
   }
+}
+
+/* ---------- SAYFA MODU (2026-12-12): düzen geçişi, çubuklar, İngilizce kartı ---------- */
+
+// Ayar "sayfa" ve bölüm manga değilse sayfa modu. Geçişte okunan yer bölüm içi oranla korunur.
+export function duzenUygula() {
+  const ac = settings.duzen === "sayfa" && !el("readerBody").classList.contains("manga-mode");
+  if (sayfaModuMu() === ac) return;
+  const e = views.reader.hidden ? null : activeEntry();
+  const oran = e ? currentRatio() : 0;
+  el("readerView").classList.toggle("sayfa-modu", ac);
+  sayfaHudu(true);
+  if (ac) {
+    window.scrollTo(0, 0);
+    if (otoKaydirAkiyor()) otoKaydirKapat();
+  }
+  if (stream.length) ensureBottomSentinel(); // gözlemcinin kökü değişti
+  if (e) scrollToChapterRatio(e, oran);
+}
+
+function sayfaHudu(goster) {
+  const bar = readerBar();
+  if (bar) bar.classList.toggle("hud-gizli", !goster);
+  el("okuyucuAlt").classList.toggle("hud-gizli", !goster && sayfaModuMu());
+  if (!goster) altOlay("asagi-kaydir");
+}
+
+let sonSayfa = -1;
+function sayfaKaydi() {
+  const s = gecerliSayfa();
+  if (s !== sonSayfa) {
+    sonSayfa = s;
+    // Sayfa çevrilince çubuklar çekilir (kaydırma modunda aşağı kaydırmanın karşılığı).
+    if (el("findBar").hidden && !diyalogAcikMi("settingsPanel")) sayfaHudu(false);
+  }
+  sayfaNoGuncelle();
+}
+
+function sayfaNoGuncelle() {
+  const e = activeEntry();
+  const a = e && e.el ? ogeAraligi(e.el) : null;
+  const s = gecerliSayfa();
+  el("sayfaNo").textContent = a && s >= a.ilk ? `${Math.min(s, a.son) - a.ilk + 1} / ${a.son - a.ilk + 1}` : "";
+}
+
+// Ortaya tek dokunuş çubukları açar/kapatır; aynı paragrafa çift dokunuş İngilizce kartını açar
+// (kaydırma modundaki çift dokunuşla aynı hareket, aynı süre).
+let ortaZaman = 0;
+let ortaP = null;
+function sayfaOrtaDokunus(e) {
+  const p = e.target.closest("#readerBody article.chapter p[data-idx]");
+  if (ortaZaman && p && p === ortaP) {
+    clearTimeout(ortaZaman);
+    ortaZaman = 0;
+    ortaP = null;
+    paragrafKartiAc(p);
+    return;
+  }
+  clearTimeout(ortaZaman);
+  ortaP = p;
+  ortaZaman = setTimeout(() => {
+    ortaZaman = 0;
+    ortaP = null;
+    const bar = readerBar();
+    sayfaHudu(!!bar && bar.classList.contains("hud-gizli"));
+  }, 350);
+}
+
+let kartNo = 0;
+async function paragrafKartiAc(p) {
+  const idx = Number(p.dataset.idx);
+  const url = p.closest("article.chapter").dataset.url;
+  const no = ++kartNo;
+  const metin = el("paragrafKartiMetin");
+  metin.textContent = "İngilizce getiriliyor…";
+  el("paragrafKartiOneri").replaceChildren();
+  diyalogAc("paragrafKarti");
+  const src = await kaynakAl(url);
+  if (no !== kartNo) return; // bu arada başka paragraf açıldı
+  metin.textContent = !src ? "İngilizce getirilemedi." : src[idx] || "Bu bölüm için İngilizce kaynak yok.";
+  if (src && src[idx]) el("paragrafKartiOneri").replaceChildren(oneriDugmesi(url, idx, "yeniden"));
 }
 
 export function appendHighlighted(p, text, q) {
@@ -1875,7 +1984,10 @@ function tumObekler() {
 
 function ilkGorunenObek() {
   const cizgi = readerBarBottom();
-  return tumObekler().find((s) => s.getBoundingClientRect().top >= cizgi) || null;
+  const gorunur = sayfaModuMu()
+    ? (r) => r.left >= 0 && r.left < window.innerWidth
+    : (r) => r.top >= cizgi;
+  return tumObekler().find((s) => gorunur(s.getBoundingClientRect())) || null;
 }
 
 function kilavuzAdim() {
@@ -1898,7 +2010,10 @@ function kilavuzAdim() {
   if (!kilavuzSpan) return obekKilavuzDurdur();
   cizgiYerlestir(kilavuzSpan);
   const r = kilavuzSpan.getBoundingClientRect();
-  if (r.bottom > window.innerHeight * 0.62) {
+  if (sayfaModuMu()) {
+    // Sayfanın sonuna gelindi: öbeğin sayfasına geçilir (çizgiyi onReaderScroll taşır).
+    if (r.left >= window.innerWidth || r.right <= 0) ogeyeGit(kilavuzSpan, { behavior: "smooth" });
+  } else if (r.bottom > window.innerHeight * 0.62) {
     window.scrollBy({ top: r.top - window.innerHeight * 0.35, behavior: "smooth" });
     setTimeout(() => cizgiYerlestir(kilavuzSpan), 350);
   }
@@ -2053,7 +2168,7 @@ export function focusMatch() {
   if (findIndex >= 0 && findMatches[findIndex]) {
     const m = findMatches[findIndex];
     m.classList.add("find-active");
-    m.scrollIntoView({ block: "center", behavior: "smooth" });
+    ogeyeGit(m, { block: "center", behavior: "smooth" });
     okumaHiziAtlama(); // aramayla gezilen bölüm ölçülmez
   }
 }
@@ -2183,6 +2298,17 @@ export function kur() {
 
   /* ---------- kaydırma konumu dinleyicileri ---------- */
   window.addEventListener("scroll", onReaderScroll, { passive: true });
+  kutu().addEventListener("scroll", onReaderScroll, { passive: true }); // sayfa modunda kaydıran kutu
+  sayfaDuzeniKur({
+    ortaDokunus: sayfaOrtaDokunus,
+    aktifMi: () => !views.reader.hidden,
+    sayfaDegisti: () => {
+      updateActiveChapter();
+      sayfaNoGuncelle();
+    },
+  });
+  el("paragrafKartiKapat").addEventListener("click", () => diyalogKapat("paragrafKarti"));
+  duzenUygula();
   window.addEventListener("pagehide", persistScroll);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") persistScroll();

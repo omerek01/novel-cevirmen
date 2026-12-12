@@ -295,7 +295,13 @@
     <p id="status" class="status" hidden></p>
     <!-- Sonsuz okuma v2: bölümler <article data-url> olarak buraya akar; gezinme
          kaydırmadır. Sonraki bölüm otomatik eklenir, önceki akış başındaki kartla. -->
-    <main id="readerBody" class="reader-body" hidden></main>
+    <!-- SAYFA MODU: kaydırmayı sarmalayıcı yapar; durak rayı sayfa başlarını verir
+         (sütunlar kutu olmadığı için durak olamaz). Kaydırma modunda sıradan bir kaptır. -->
+    <div id="sayfaKutusu" class="sayfa-kutusu">
+      <main id="readerBody" class="reader-body" hidden></main>
+      <div id="sayfaRayi" class="sayfa-rayi" aria-hidden="true"></div>
+    </div>
+    <div id="sayfaNo" class="sayfa-no" aria-hidden="true"></div>
     <div id="readerError" class="reader-error-card" role="alert" hidden></div>
     <!-- ALT ÇUBUK (Okuma Salonu): kapalı = küçük hap (ilerleme halkası + kalan süre),
          açık = tek sıra ince çubuk. Durum mantığı js/alt-cubuk.js (saf, Node testli). -->
@@ -535,6 +541,19 @@
   <!-- TERİM PANELİ: sözlük ayrıntısı + okurken terim düzenleme + etkilenen
        bölümler tek bileşen (js/terim-paneli.js). Telefonda alttan açılır,
        geniş ekranda sağda durur. -->
+  <!-- SAYFA MODU: paragrafın İngilizcesi ve yeniden çevirme önerisi sayfanın içine değil
+       alttan açılan bu karta gelir; sayfa yerinden oynamaz. -->
+  <dialog id="paragrafKarti" class="modal paragraf-karti" aria-labelledby="paragrafKarti-baslik">
+    <div class="modal-card">
+      <h2 id="paragrafKarti-baslik" class="modal-title">İngilizcesi</h2>
+      <p id="paragrafKartiMetin" class="source-line" lang="en"></p>
+      <div id="paragrafKartiOneri"></div>
+      <div class="modal-actions">
+        <button id="paragrafKartiKapat" type="button" class="pill">Kapat</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="terimPaneli" class="modal terim-paneli" aria-labelledby="terimPaneli-baslik" data-perde-kapatmaz>
     <div class="modal-card terim-kart">
       <div class="terim-ust">
@@ -705,6 +724,13 @@
         <button class="seg" data-mg="dar">Dar</button>
         <button class="seg" data-mg="normal">Normal</button>
         <button class="seg" data-mg="genis">Geniş</button>
+      </div>
+    </div>
+    <div class="setting-row">
+      <span>Düzen</span>
+      <div class="segmented" role="group" aria-label="Okuma düzeni">
+        <button class="seg" data-duzen="kaydir">Kaydırma</button>
+        <button class="seg" data-duzen="sayfa">Sayfa</button>
       </div>
     </div>
     <div class="setting-row">

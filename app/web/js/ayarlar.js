@@ -4,7 +4,8 @@
 import { asamaGovdesi, asamaSureMetni, olcumOzeti } from "./asama-yardimci.js";
 import { diyalogAc, diyalogAcikMi, diyalogKapat } from "./diyalog.js";
 import { awsKrediMetni } from "./kredi-yardimci.js";
-import { obekBoyuDegistir, obekModuDegistir, refreshStreamEnd, setStatus } from "./okuyucu.js";
+import { duzenUygula, obekBoyuDegistir, obekModuDegistir, refreshStreamEnd, setStatus } from "./okuyucu.js";
+import { sayfaYenile } from "./okuma-duzeni.js";
 import { hizIstatistigi, hizTazele } from "./okuma-hizi.js";
 import { kartHtml } from "./hiz-karti-yardimci.js";
 import { fetchWithTimeout } from "./sozluk.js";
@@ -21,6 +22,8 @@ export const DEFAULT_SETTINGS = {
   // akış tek bölümdür ve devam elle ("SONRAKİ BÖLÜM →") olur — manga'nın site'den
   // sonraki bölümü çekmesi de aynı anahtara bağlıdır.
   infinite: true,
+  // Okuma düzeni: "kaydir" (dikey akış) ya da "sayfa" (yana kayan sayfalar, 2026-12-12).
+  duzen: "kaydir",
 };
 export const THEMES = ["light", "sepia", "dark"];
 export const LINE_HEIGHTS = { sik: "1.5", normal: "1.75", seyrek: "2.1" };
@@ -54,6 +57,7 @@ export function applySettings() {
     LINE_HEIGHTS[settings.lineHeight] || LINE_HEIGHTS.normal
   );
   root.style.setProperty("--reading-margin", MARGINS[settings.margin] || MARGINS.normal);
+  sayfaYenile(); // sayfa modunda punto/aralık değişince sayfalar yeniden dizilir, okunan yer kalır
 }
 // Okuma hızı kartı: önce önbellekteki istatistik, sonra tazesi (çevrimdışıyken eskisi kalır).
 async function hizKartiCiz() {
@@ -72,6 +76,7 @@ export function updateSettingsUI() {
   markSegment("lh", settings.lineHeight, "data-lh");
   markSegment("mg", settings.margin, "data-mg");
   markSegment("inf", settings.infinite ? "1" : "0", "data-inf");
+  markSegment("duzen", settings.duzen, "data-duzen");
   markSegment("obek", settings.obekModu ? "1" : "0", "data-obek");
   markSegment("obekboy", String(settings.obekBoyu || 3), "data-obekboy");
 }
@@ -414,6 +419,14 @@ export function kur() {
     b.addEventListener("click", () => {
       obekModuDegistir(b.getAttribute("data-obek") === "1");
       updateSettingsUI();
+    })
+  );
+  document.querySelectorAll("[data-duzen]").forEach((b) =>
+    b.addEventListener("click", () => {
+      settings.duzen = b.getAttribute("data-duzen");
+      saveSettings();
+      updateSettingsUI();
+      duzenUygula();
     })
   );
   document.querySelectorAll("[data-inf]").forEach((b) =>
