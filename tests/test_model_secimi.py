@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server
-from core import kullanim, settings, translate
+from core import settings, translate
 
 
 @pytest.fixture(autouse=True)
@@ -312,46 +312,6 @@ def test_claude_anahtari_yoksa_kapi_gemini_ile_acilir(monkeypatch):
     for ad in translate.CLAUDE_ANAHTAR_ENVLERI:
         monkeypatch.delenv(ad, raising=False)
     assert translate.ceviri_anahtari_var_mi("gemini-anahtari")
-
-
-# ---------- harcama göstergesi ----------
-
-def test_kullanim_TOKEN_saklar_maliyeti_TURETIR():
-    """Fiyat sağlayıcının elinde ve değişir. Doları kaydetseydik, fiyat değiştiği
-    gün geçmiş kayıtlar sessizce yanlışa dönerdi ve "bu ay ne harcadım" sorusunun
-    cevabı iki farklı fiyatın karışımı olurdu."""
-    kullanim.ekle("claude-haiku-4-5", 8284, 4952, gun="2026-09-02")
-    o = kullanim.ozet("2026-09")
-    assert o["istek"] == 1
-    # 8284 * $1/1M + 4952 * $5/1M = 0,008284 + 0,024760
-    assert abs(o["maliyet"] - 0.033044) < 1e-4
-    assert o["modeller"][0]["giris_token"] == 8284
-
-
-def test_kullanim_ayni_gun_ve_modelde_birikir():
-    kullanim.ekle("claude-sonnet-5", 1000, 1000, gun="2026-09-02")
-    kullanim.ekle("claude-sonnet-5", 1000, 1000, gun="2026-09-02")
-    o = kullanim.ozet("2026-09")
-    assert o["istek"] == 2
-    assert o["modeller"][0]["giris_token"] == 2000
-
-
-def test_ucretsiz_model_gostergeye_girmez():
-    """"0,00 $ harcadın" satırları asıl bilgiyi gürültüye boğardı."""
-    kullanim.ekle("gemini-3.6-flash", 8000, 5000, gun="2026-09-02")
-    assert kullanim.ozet("2026-09")["modeller"] == []
-
-
-def test_baska_ay_sizmaz():
-    kullanim.ekle("claude-haiku-4-5", 1000, 1000, gun="2026-08-31")
-    assert kullanim.ozet("2026-09")["istek"] == 0
-
-
-def test_harcama_uctan_gorunur():
-    kullanim.ekle("claude-haiku-4-5", 8284, 4952)
-    data = _client().get("/api/settings/model").json()
-    assert data["harcama"]["istek"] == 1
-    assert data["harcama"]["maliyet"] > 0
 
 
 # ---------- zincir AYARDAN çözülür (tek nokta) ----------

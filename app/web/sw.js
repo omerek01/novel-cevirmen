@@ -1,7 +1,7 @@
 // SHELL_CACHE: statik kabuk, sürümle değişir → activate'te eskisi silinir.
 // DATA_CACHE: /api yanıtları (bölümler dahil), SABİT isim → sürüm artışı
 // çevrimdışı indirilen bölümleri asla silmez.
-const SHELL_CACHE = "novellink-shell-v189"; // Bedrock Gemma 4 model adları
+const SHELL_CACHE = "novellink-shell-v190"; // harcama satırı yerine AWS kredisi
 const DATA_CACHE = "novellink-data";
 const sozlukNesilleri = new Map(); // ret/yazım sonrası eski GET önbelleğe geri yazamaz
 
@@ -250,6 +250,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/settings/api-")) return;
   // Kredi de canlıdır ve eşitleme 4 sn'yi aşabilir: networkFirst bayat rakama düşmesin.
   if (url.pathname === "/api/settings/kredi") return;
+  if (url.pathname === "/api/settings/aws-kredi") return;
   // Sözlük uyarısı da canlıdır: çevrimdışı bayat sayı yanlış bilgidir.
   if (url.pathname.endsWith("/glossary/uyari")) return;
   // İnceleme listesi ve doğrulama durumu da canlı HESAPTIR ve ilk hesap 4 sn'yi aşabiliyor:

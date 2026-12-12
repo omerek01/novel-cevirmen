@@ -1,9 +1,9 @@
 /* Okuma ayarları (tema, punto, satır aralığı, kenar, sonsuz okuma), çeviri modeli
-   seçimi, harcama göstergesi, kabuk sürümü ve sıfırlama. */
+   seçimi, AWS kredisi, kabuk sürümü ve sıfırlama. */
 
 import { asamaGovdesi, asamaSureMetni, olcumOzeti } from "./asama-yardimci.js";
 import { diyalogAc, diyalogAcikMi, diyalogKapat } from "./diyalog.js";
-import { bitisMetni, dokumMetni, hizMetni, kaynakMetni, ozet, zamanOrani } from "./kredi-yardimci.js";
+import { awsKrediMetni, bitisMetni, dokumMetni, hizMetni, kaynakMetni, ozet, zamanOrani } from "./kredi-yardimci.js";
 import { obekBoyuDegistir, obekModuDegistir, refreshStreamEnd, setStatus } from "./okuyucu.js";
 import { hizIstatistigi, hizTazele } from "./okuma-hizi.js";
 import { kartHtml } from "./hiz-karti-yardimci.js";
@@ -138,24 +138,20 @@ export function cizModelSecim(secili) {
   }
 }
 
-/* Harcama GÖSTERGESİ — fren değil (kullanıcı kararı). Sürpriz harcamanın kaynağı
-   zaten yapısal olarak kapalı: ücretli model elle seçiliyor ve ücretsiz zincir asla
-   ücretliye inmiyor. Gösterge "bu gidişle ne olur" sorusunu cevaplamak için var,
-   o yüzden pencere AYLIK (fatura da öyle okunuyor). */
-export function cizHarcama(harcama) {
-  const satir = el("modelHarcama");
+/* AWS kredisi: kalan tutar AWS'nin kendi API'sinden. Ayrı istek: model seçimi beklemesin. */
+export async function loadAwsKredi() {
+  const satir = el("awsKredi");
   if (!satir) return;
-  if (!harcama || !harcama.istek) {
-    satir.hidden = true;
-    return;
+  let metin;
+  try {
+    const res = await fetchWithTimeout("/api/settings/aws-kredi", { cache: "no-store" }, 15000);
+    if (!res.ok) throw new Error(`sunucu ${res.status}`);
+    metin = awsKrediMetni(await res.json());
+  } catch {
+    metin = "AWS kredisi okunamadı: sunucuya ulaşılamadı.";
   }
-  const dokum = harcama.modeller
-    .map((m) => `${m.model.replace(/^claude-/, "")} ${m.istek}`)
-    .join(" · ");
-  satir.hidden = false;
-  satir.textContent =
-    `Bu ay ücretli çeviri: ${harcama.istek} bölüm ≈ ` +
-    `$${harcama.maliyet.toFixed(2)} (${dokum})`;
+  satir.textContent = metin;
+  satir.hidden = !metin;
 }
 
 export async function loadModelSecim() {
@@ -167,7 +163,6 @@ export async function loadModelSecim() {
     const data = await res.json();
     modelSecenekleri = data.secenekler || [];
     cizModelSecim(data.secili);
-    cizHarcama(data.harcama);
   } catch {
     kutu.innerHTML = "";
     const notu = el("modelNotu");
@@ -594,6 +589,7 @@ export function kur() {
     showShellVersion();
     loadModelSecim();
     loadKredi();
+    loadAwsKredi();
     loadAsamalar();
   });
 

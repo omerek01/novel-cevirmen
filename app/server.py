@@ -40,7 +40,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from pydantic import BaseModel, Field, model_validator  # noqa: E402
 
-from core import api_durum, cache, epub_export, glossary, import_book, jobs, karakter_defteri, kullanim, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi, vertex_kredi  # noqa: E402
+from core import api_durum, aws_kredi, cache, epub_export, glossary, import_book, jobs, karakter_defteri, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi, vertex_kredi  # noqa: E402
 from core import ceviri_asamalari, profil_cikarim  # noqa: E402
 from core import translate as translate_mod  # noqa: E402
 from core.synthetic import ImportedChapterMissing, MangaTranslating  # noqa: E402
@@ -1611,11 +1611,6 @@ def get_ceviri_modeli() -> dict:
             "yedekler": list(translate_mod.FALLBACK_TRANSLATION_MODELS),
             "etkin_zincir": list(translate_mod.secili_zincir()),
         },
-        # Harcama GOSTERGESI (fren degil, kullanici karari): ucretli model elle
-        # seciliyor ve ucretli halkaya sessizce dusulmuyor, yani surpriz harcamanin
-        # kaynagi zaten kapali. Ayni istekte donuyor cunku okuyucu ikisini de ayni
-        # panelde gosteriyor - ikinci bir fetch bos yere gecikme olurdu.
-        "harcama": kullanim.ozet(),
     }
 
 
@@ -1658,6 +1653,15 @@ def set_kredi(req: KrediRequest, response: Response) -> dict:
     except ValueError:
         raise HTTPException(status_code=400, detail="Tutar pozitif, tarih YYYY-AA-GG olmalı.")
     return vertex_kredi.durum(esitle_once=False)
+
+
+@app.get("/api/settings/aws-kredi")
+def get_aws_kredi(response: Response) -> dict:
+    """Kalan AWS kredisi (Bedrock çevirileri ve sunucu aynı krediden harcar).
+
+    Ayrı uç, çünkü AWS'ye gider; model seçimi beklemesin."""
+    response.headers["Cache-Control"] = "no-store"
+    return aws_kredi.durum()
 
 
 # ---------- API durum paneli (salt okunur) ----------

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  bitisMetni, dokumMetni, hizMetni, kaynakMetni, ozet, para, tarihMetni, zamanOrani,
+  awsKrediMetni, bitisMetni, dokumMetni, hizMetni, kaynakMetni, ozet, para, tarihMetni, zamanOrani,
 } from "../../app/web/js/kredi-yardimci.js";
 
 const D = {
@@ -63,4 +63,11 @@ test("döküm fiyatı bilinmeyen modeli saklamaz", () => {
 test("kaynak konsol okumasını ya da Google ölçümünü söyler", () => {
   assert.equal(kaynakMetni(D), "Konsol okuması 165 $ (23 Ekim 2026) + sonrasının tahmini 1,00 $.");
   assert.match(kaynakMetni({ ...D, okuma: null, ilk_olcum: "2026-09-11T17:00Z" }), /^Google'ın token ölçümü × fiyat tablosu, 11 Eylül 2026 itibarıyla\./);
+});
+
+test("AWS kredisi satırı: tutar kuruşuyla, anahtar yoksa boş", () => {
+  assert.equal(awsKrediMetni({ kalan: 199.750465, bitis: "2027-06-10", plan: "FREE" }),
+    "AWS kredisi: 199,75 $ kaldı · bitiş 10 Haziran 2027 (AWS günde birkaç kez günceller)");
+  assert.equal(awsKrediMetni({ yok: true }), "");
+  assert.equal(awsKrediMetni({ hata: "AWS HTTP 403" }), "AWS kredisi okunamadı: AWS HTTP 403");
 });

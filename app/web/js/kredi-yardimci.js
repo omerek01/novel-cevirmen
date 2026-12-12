@@ -76,3 +76,12 @@ export function ozet(d) {
     yuzde,
   };
 }
+
+/* AWS kredisi satırı (`/api/settings/aws-kredi`). Anahtar tanımsızsa satır hiç görünmez. */
+export function awsKrediMetni(d) {
+  if (!d || d.yok) return "";
+  if (d.hata) return `AWS kredisi okunamadı: ${d.hata}`;
+  const tutar = Number(d.kalan).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const bitis = d.bitis ? ` · bitiş ${tarihMetni(d.bitis)}` : "";
+  return `AWS kredisi: ${tutar} $ kaldı${bitis} (AWS günde birkaç kez günceller)`;
+}

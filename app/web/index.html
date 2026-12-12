@@ -741,10 +741,9 @@
            okuyucu sunucunun tanımadığı bir ad gönderebilirdi. -->
       <div id="modelSecim" class="model-secim" role="group" aria-label="Çeviri modeli"></div>
       <p id="modelNotu" class="gloss-hint model-notu"></p>
-      <!-- Harcama GOSTERGESI (fren degil): ucretli model elle seciliyor ve
-           ucretsiz zincir asla ucretliye inmiyor, yani surpriz harcamanin
-           kaynagi zaten kapali. Pencere AYLIK, cunku fatura da oyle okunuyor. -->
-      <p id="modelHarcama" class="gloss-hint model-harcama" hidden></p>
+      <!-- AWS kredisi (/api/settings/aws-kredi): Bedrock çevirileri ve sunucu aynı
+           krediden harcar; rakam AWS'nin kendi ölçümü. Anahtar yoksa satır gizli. -->
+      <p id="awsKredi" class="gloss-hint aws-kredi" hidden></p>
       <!-- API durumu AYRI bir görünümde açılır (iç içe modal yok): anahtarların son
            gözlemi ve zincirin neden aşağı indiği. Kota TÜKETMEZ, yalnız kaydı okur. -->
       <button id="apiDurumAc" class="pill api-durum-ac">API durumu</button>

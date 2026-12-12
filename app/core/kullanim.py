@@ -5,9 +5,9 @@ Doları kaydetseydik, fiyat değiştiği gün geçmiş kayıtlar sessizce yanlı
 "bu ay ne harcadım" sorusunun cevabı iki farklı fiyatın karışımı olurdu. Token bir
 OLGUDUR; fiyat bir yorumdur ve `FIYAT` tablosundan bugünkü hâliyle uygulanır.
 
-Bu depo yalnız GÖSTERGE içindir — harcamayı durduran bir fren değil (kullanıcı
-kararı 2026-09-02). Model okuyucudan elle seçiliyor ve ücretli halkaya sessizce
-düşülmüyor, yani sürpriz harcamanın kaynağı zaten kapalı.
+Ayarlardaki aylık harcama satırı 2026-12-12'de kaldırıldı (kullanıcı kararı); yerini
+AWS'nin ölçtüğü kalan kredi aldı (`aws_kredi`). `FIYAT` ve `_maliyet` Vertex kredisi ve
+karakter defteri tahmininde kullanılıyor.
 """
 from __future__ import annotations
 
@@ -97,48 +97,3 @@ def _maliyet(model: str, giris: int, cikis: int) -> float:
     if not f:
         return 0.0  # fiyatı bilinmeyen model (ücretsiz Gemini halkaları) 0 sayılır
     return giris * f["giris"] / 1e6 + cikis * f["cikis"] / 1e6
-
-
-def ozet(ay: str | None = None) -> dict:
-    """Bir AYIN ücretli kullanım özeti: {ay, istek, maliyet, modeller[]}.
-
-    Ay penceresi seçildi çünkü fatura aylık okunuyor; günlük sayı tek başına
-    "bu gidişle ne olur" sorusunu cevaplamıyor.
-    """
-    ay = ay or date.today().isoformat()[:7]
-    try:
-        conn = _connect()
-    except sqlite3.Error:
-        return {"ay": ay, "istek": 0, "maliyet": 0.0, "modeller": []}
-    try:
-        satirlar = conn.execute(
-            "SELECT model, SUM(istek) i, SUM(giris_token) g, SUM(cikis_token) c "
-            "FROM kullanim WHERE day LIKE ? GROUP BY model ORDER BY model",
-            (f"{ay}-%",),
-        ).fetchall()
-    except sqlite3.Error:
-        return {"ay": ay, "istek": 0, "maliyet": 0.0, "modeller": []}
-    finally:
-        conn.close()
-
-    modeller = []
-    for model, istek, giris, cikis in satirlar:
-        # Fiyatı bilinmeyen (ücretsiz) modeller göstergeye girmez: "0,00 $ harcadın"
-        # satırları asıl bilgiyi gürültüye boğardı.
-        if model not in FIYAT:
-            continue
-        modeller.append(
-            {
-                "model": model,
-                "istek": int(istek or 0),
-                "giris_token": int(giris or 0),
-                "cikis_token": int(cikis or 0),
-                "maliyet": round(_maliyet(model, giris or 0, cikis or 0), 4),
-            }
-        )
-    return {
-        "ay": ay,
-        "istek": sum(m["istek"] for m in modeller),
-        "maliyet": round(sum(m["maliyet"] for m in modeller), 4),
-        "modeller": modeller,
-    }
