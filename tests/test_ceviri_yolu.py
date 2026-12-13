@@ -247,7 +247,7 @@ def test_parcalar_farkli_modele_duserse_hepsi_yazilir(monkeypatch):
     monkeypatch.setattr(translate.genai, "Client", lambda api_key=None: object())
     # `_split_paragraphs` sahtelenir: MAX_WORDS_PER_CHUNK çalışma zamanında
     # değiştirilemez (varsayılan argüman modül yüklenirken bağlanır).
-    monkeypatch.setattr(translate, "_split_paragraphs", lambda t: ["p1", "p2", "p3"])
+    monkeypatch.setattr(translate, "_split_paragraphs", lambda t, *_: ["p1", "p2", "p3"])
     sonuc = translate.translate_chapter("uzun metin", api_key="k")
     # Tekrar elenir, sıra korunur.
     assert sonuc["model"] == "gemini-3.6-flash + gemini-3.5-flash"

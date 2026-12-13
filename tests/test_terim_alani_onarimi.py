@@ -44,7 +44,7 @@ def _cevir(monkeypatch, sahte, **env):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(translate, "_translate_chunk", sahte)
-    monkeypatch.setattr(translate, "_split_paragraphs", lambda t: [t])
+    monkeypatch.setattr(translate, "_split_paragraphs", lambda t, *_: [t])
     return translate.translate_chapter(KAYNAK, "anahtar", models=("m",))
 
 

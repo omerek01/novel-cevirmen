@@ -104,7 +104,7 @@ def test_kisalmis_parca_TEK_kez_yeniden_denenir(monkeypatch):
     kaynak = _kaynak()
     sahte = _SahteParca(_ceviri(kaynak, 0.30), _ceviri(kaynak, 0.98))
     monkeypatch.setattr(translate, "_translate_chunk", sahte)
-    monkeypatch.setattr(translate, "_split_paragraphs", lambda t: [t])
+    monkeypatch.setattr(translate, "_split_paragraphs", lambda t, *_: [t])
 
     sonuc = translate.translate_chapter(kaynak, "anahtar", models=("m",))
 
@@ -119,7 +119,7 @@ def test_tam_ceviride_onarim_TETIKLENMEZ(monkeypatch):
     kaynak = _kaynak()
     sahte = _SahteParca(_ceviri(kaynak, 0.97))
     monkeypatch.setattr(translate, "_translate_chunk", sahte)
-    monkeypatch.setattr(translate, "_split_paragraphs", lambda t: [t])
+    monkeypatch.setattr(translate, "_split_paragraphs", lambda t, *_: [t])
 
     sonuc = translate.translate_chapter(kaynak, "anahtar", models=("m",))
 
@@ -133,7 +133,7 @@ def test_onarim_DAHA_KOTU_gelirse_ilki_korunur(monkeypatch):
     kaynak = _kaynak()
     sahte = _SahteParca(_ceviri(kaynak, 0.50), _ceviri(kaynak, 0.10))
     monkeypatch.setattr(translate, "_translate_chunk", sahte)
-    monkeypatch.setattr(translate, "_split_paragraphs", lambda t: [t])
+    monkeypatch.setattr(translate, "_split_paragraphs", lambda t, *_: [t])
 
     sonuc = translate.translate_chapter(kaynak, "anahtar", models=("m",))
 
@@ -149,7 +149,7 @@ def test_onarim_TEK_TURDUR_dongu_kurmaz(monkeypatch):
     kaynak = _kaynak()
     sahte = _SahteParca(*[_ceviri(kaynak, 0.20)] * 6)
     monkeypatch.setattr(translate, "_translate_chunk", sahte)
-    monkeypatch.setattr(translate, "_split_paragraphs", lambda t: [t])
+    monkeypatch.setattr(translate, "_split_paragraphs", lambda t, *_: [t])
 
     sonuc = translate.translate_chapter(kaynak, "anahtar", models=("m",))
 
@@ -165,7 +165,7 @@ def test_olcum_HIZALAMA_KAYBINDA_da_yapilir(monkeypatch):
     # İşaretçisiz çıktı -> `_split_by_markers` None döner -> aligned False.
     sahte = _SahteParca("kisa ozet", "kisa ozet")
     monkeypatch.setattr(translate, "_translate_chunk", sahte)
-    monkeypatch.setattr(translate, "_split_paragraphs", lambda t: [t])
+    monkeypatch.setattr(translate, "_split_paragraphs", lambda t, *_: [t])
 
     sonuc = translate.translate_chapter(kaynak, "anahtar", models=("m",))
 

@@ -147,3 +147,10 @@ def test_strip_markers():
     out = translate._strip_markers("[[1]] Bir. [[2]] İki.")
     assert "[[" not in out
     assert "Bir." in out and "İki." in out
+
+
+def test_split_paragraphs_esit_parcalar():
+    # 1100 sözcük / 750 sınır: açgözlü bölme 750 + 350 verirdi; iki eşite yakın parça beklenir.
+    text = "\n\n".join(" ".join(["kelime"] * 50) for _ in range(22))
+    boylar = [len(c.split()) for c in translate._split_paragraphs(text, max_words=750)]
+    assert boylar == [550, 550]
