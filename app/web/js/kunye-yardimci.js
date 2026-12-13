@@ -9,7 +9,9 @@ export function sureYaz(sn) {
 
 // "vertex/gemini-4-argon" -> "4 Argon (ücretli)", "gemini-3.6-flash" -> "3.6 Flash".
 export function modelAdi(ham) {
-  const ad = String(ham || "").trim();
+  // "...+gemma-onarim": Qwen çevirir, onarımı Gemma yapar (seçenek adı, API modeli değil).
+  const onarimli = /\+gemma-onarim$/.test(String(ham || "").trim());
+  const ad = String(ham || "").trim().replace(/\+gemma-onarim$/, "");
   const ucretli = /^(vertex|claude)\//.test(ad) || ad.startsWith("claude-");
   const kisa = ad
     .replace(/^[a-z0-9]+[:/]/, "")
@@ -25,7 +27,7 @@ export function modelAdi(ham) {
     .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
     .join(" ");
   if (ad.startsWith("openrouter/")) return `${kisa} (OpenRouter)`; // aynı model Gemini'de de var
-  if (ad.startsWith("bedrock/")) return `${kisa} (Bedrock)`; // AWS kredisinden
+  if (ad.startsWith("bedrock/")) return `${kisa} (Bedrock${onarimli ? ", Gemma onarımlı" : ""})`; // AWS kredisinden
   return ucretli ? `${kisa} (ücretli)` : kisa;
 }
 

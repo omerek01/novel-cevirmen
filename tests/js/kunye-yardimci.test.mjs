@@ -24,6 +24,10 @@ test("ham model kimliği okunur ada döner, ücretli olan işaretlenir", () => {
   assert.equal(modelAdi("bedrock/google.gemma-4-e2b"), "Gemma 4 E2B (Bedrock)");
   assert.equal(modelAdi("bedrock/qwen.qwen3-235b-a22b-2507"), "Qwen3 235B 2507 (Bedrock)");
   assert.equal(modelAdi("bedrock/openai.gpt-oss-120b"), "Gpt Oss 120B (Bedrock)");
+  assert.equal(modelAdi("bedrock/qwen.qwen3-235b-a22b-2507+gemma-onarim"),
+    "Qwen3 235B 2507 (Bedrock, Gemma onarımlı)");
+  assert.equal(modelAdlari("bedrock/qwen.qwen3-235b-a22b-2507+gemma-onarim + bedrock/google.gemma-4-31b"),
+    "Qwen3 235B 2507 (Bedrock, Gemma onarımlı) + Gemma 4 31B (Bedrock)");
 });
 
 test("birden çok model birleşik yazılır, tekrar eden ad bir kez geçer", () => {

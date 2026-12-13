@@ -79,3 +79,70 @@ def test_503te_bir_kez_daha_denenir(monkeypatch):
     monkeypatch.setattr(translate.httpx, "stream", lambda *a, **k: next(yanitlar))
     _, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (GEMMA,), "p")
     assert model == GEMMA
+
+
+KARMA = "bedrock/qwen.qwen3-235b-a22b-2507+gemma-onarim"
+
+
+def test_karma_secenek_qwen_olarak_v1_yoluna_gider(monkeypatch):
+    """Seçenek adı API'ye gitmez: istek Qwen'in gerçek adıyla, Qwen'in yoluna atılır."""
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append((url, kw))
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": "x"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    _, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (KARMA,), "p")
+    url, kw = istekler[0]
+    assert model == KARMA and url == translate.BEDROCK_URL_V1
+    assert kw["json"]["model"] == "qwen.qwen3-235b-a22b-2507"
+
+
+def _sahte_ceviri(monkeypatch, yanitlar):
+    """`_generate_with_fallback`'i sırayla `yanitlar`ı dönecek şekilde sahteler; çağrıları kaydeder."""
+    import json
+    cagrilar = []
+
+    def sahte(client_factory, models, user, system=None, max_tokens=None):
+        cagrilar.append((models, user))
+        metin = yanitlar[min(len(cagrilar), len(yanitlar)) - 1]
+
+        class _Y:
+            text = json.dumps({"translation": metin, "detected_names": []})
+        return _Y(), models[0]
+
+    monkeypatch.setattr(translate, "_generate_with_fallback", sahte)
+    monkeypatch.setattr(translate.genai, "Client", lambda api_key=None: object())
+    return cagrilar
+
+
+KAYNAK = "Master Wake of Ruin ground his teeth.\n\nThe sky was empty."
+SOZLUK = {"Wake of Ruin": "Yıkım İzi"}
+ILK = "[[1]] Efendi Wake of Ruin dişlerini gıcırdattı.\n\n[[2]] Gökyüzü boştu."
+
+
+def test_karma_secenekte_sozluk_onarimini_gemma_yapar(monkeypatch):
+    """2167 vakası: Qwen terimi İngilizce bıraktı; onarım turu Gemma zinciriyle koşar."""
+    cagrilar = _sahte_ceviri(monkeypatch, [ILK, "[[1]] Efendi Yıkım İzi dişlerini gıcırdattı."])
+    out = translate.translate_chapter(KAYNAK, api_key="k", glossary=SOZLUK, models=(KARMA,))
+    assert cagrilar[0][0][0] == KARMA
+    assert cagrilar[1][0][0] == GEMMA, "onarım çevirenle aynı modele gitmemeli"
+    assert out["glossary_leaks"] == {}
+    assert out["translation"].startswith("Efendi Yıkım İzi")
+
+
+def test_karma_secenek_terimi_istemin_sonunda_adiyla_anar(monkeypatch):
+    cagrilar = _sahte_ceviri(monkeypatch, ["[[1]] Efendi Yıkım İzi dişlerini gıcırdattı.\n\n[[2]] Gökyüzü boştu."])
+    translate.translate_chapter(KAYNAK, api_key="k", glossary=SOZLUK, models=(KARMA,))
+    assert "İngilizce BIRAKILMAZ" in cagrilar[0][1] and "Wake of Ruin -> Yıkım İzi" in cagrilar[0][1]
+
+
+def test_duz_qwen_secenegi_eskisi_gibi(monkeypatch):
+    """Öteki seçeneklerin istemi ve onarım zinciri değişmez."""
+    qwen = "bedrock/qwen.qwen3-235b-a22b-2507"
+    cagrilar = _sahte_ceviri(monkeypatch, [ILK, "[[1]] Efendi Yıkım İzi dişlerini gıcırdattı."])
+    translate.translate_chapter(KAYNAK, api_key="k", glossary=SOZLUK, models=(qwen,))
+    assert "İngilizce BIRAKILMAZ" not in cagrilar[0][1]
+    assert cagrilar[1][0][0] == qwen

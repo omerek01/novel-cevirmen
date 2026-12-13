@@ -478,6 +478,20 @@ BEDROCK_MODELLER = {
         "url": BEDROCK_URL_V1,
         "tekrar": 2,
     },
+    # Kullanıcı isteği (2026-12-14): Qwen çevirir, onarım turlarını Gemma 31B yapar. Ölçülen
+    # arıza (2167): Qwen `NQSC -> KÇKB` ve `Wake of Ruin -> Yıkım İzi` kayıtlarını İngilizce
+    # bıraktı, onarım da Qwen'e gittiği için aynısını yazdı; öteki modeller hiç kaçırmadı.
+    "bedrock/qwen.qwen3-235b-a22b-2507+gemma-onarim": {
+        "etiket": "Qwen3 235B + Gemma onarım (Bedrock)",
+        "kisa": "Qwen3 235B + Gemma",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,006 $/bölüm. Qwen çevirir; sözlüğe uymayan ya da "
+               "İngilizce kalan paragrafları Gemma 4 31B yeniden çevirir. Bölümde geçen sözlük "
+               "terimleri metnin sonunda Qwen'e ayrıca hatırlatılır.",
+        "api_model": "qwen.qwen3-235b-a22b-2507",
+        "url": BEDROCK_URL_V1,
+        "tekrar": 2,
+        "onarim_modeli": "bedrock/google.gemma-4-31b",
+    },
     # Kullanıcı isteği (2026-12-13): 0,15/0,60 $. Düşünme varsayılan (orta): `low`da JSON bozuldu.
     "bedrock/openai.gpt-oss-120b": {
         "etiket": "gpt-oss-120b (Bedrock)",
@@ -491,6 +505,11 @@ BEDROCK_MODELLER = {
 
 def _bedrock_modeli(model: str | None) -> bool:
     return bool(model) and model in BEDROCK_MODELLER
+
+
+def _onarim_modeli(models) -> str | None:
+    """Zincirin başı onarımı başka modele bırakan bir seçenekse o model."""
+    return BEDROCK_MODELLER.get(models[0], {}).get("onarim_modeli") if models else None
 
 
 # ---------------------------------------------------------------------------
@@ -1873,6 +1892,9 @@ _BELLEK_METNI = ContextVar("bellek_metni", default=None)
 _OZET_METNI = ContextVar("ozet_metni", default=None)
 # Terim kullanım örnekleri (`terim_ornek`, CEVIRI_TERIM_ORNEK=1); blok parça başına kurulur.
 _TERIM_ORNEKLERI = ContextVar("terim_ornekleri", default=None)
+# Onarımı başka modele bırakan seçenekte (Qwen + Gemma) çevrilecek terimler SON HATIRLATMA'da
+# adıyla sayılır. Öteki modellerin istemi bayt bayt aynı kalır.
+_SOZLUK_TERIMLERI_SAY = ContextVar("sozluk_terimleri_say", default=False)
 
 
 def _izli_uret(*args, **kwargs):
@@ -1933,6 +1955,7 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     bellek_token = _BELLEK_METNI.set(None)
     ozet_token = _OZET_METNI.set(None)
     ornek_token = _TERIM_ORNEKLERI.set(terim_ornekleri or None)
+    say_token = _SOZLUK_TERIMLERI_SAY.set(_onarim_modeli(models) is not None)
     if terim_olcutu_acik() and book_slug:
         from . import glossary as _sozluk  # geç içe aktarma: glossary translate'i kullanır
         turler = _sozluk.ceviri_turleri(book_slug)
@@ -1957,6 +1980,7 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     finally:
         _SOZLUK_TURLERI.reset(tur_token)
         _TERIM_ORNEKLERI.reset(ornek_token)
+        _SOZLUK_TERIMLERI_SAY.reset(say_token)
         _OZET_METNI.reset(ozet_token)
         _BELLEK_METNI.reset(bellek_token)
         _ROMAN_URETIM.reset(roman_token)
@@ -2145,6 +2169,10 @@ def _translate_chapter_impl(
     """
     glossary = dict(glossary or {})
     models = models or secili_zincir()
+    # Onarım turları (kalıntı, alfabe, sözlük, karşılık, sayı) çevirenle aynı hatayı
+    # yinelemesin diye seçenek isterse başka zincirle koşar (bkz. `onarim_modeli`).
+    onarim = _onarim_modeli(models)
+    onarim_zinciri = zincir_kur(onarim) if onarim else models
     chunks = _split_paragraphs(text)
 
     client_factory = _gemini_fabrikasi(api_key)
@@ -2383,7 +2411,7 @@ def _translate_chapter_impl(
             # sorusu ancak böyle cevaplanır (onarım da kotadan düşer).
             with api_durum.baglam(asama="kalinti_onarimi"):
                 kalinti = _kalintiyi_onar(
-                    client_factory, models, tr_paras, en_paras, kalinti,
+                    client_factory, onarim_zinciri, tr_paras, en_paras, kalinti,
                     glossary, used_models, new_names, new_terms, kosullar,
                 )
         # YABANCI ALFABEYE kayan sözcükleri onar (bkz. ALFABE DENETİMİ). Kalıntı
@@ -2394,7 +2422,7 @@ def _translate_chapter_impl(
         if alfabe:
             with api_durum.baglam(asama="alfabe_onarimi"):
                 alfabe = _alfabeyi_onar(
-                    client_factory, models, tr_paras, en_paras, alfabe,
+                    client_factory, onarim_zinciri, tr_paras, en_paras, alfabe,
                     glossary, used_models, new_names, new_terms, kosullar,
                 )
         # SÖZLÜK ihlalini de onar. Tespit tek başına yetmiyordu: bayrak künyeye
@@ -2407,7 +2435,7 @@ def _translate_chapter_impl(
         if ihlalli:
             with api_durum.baglam(asama="sozluk_onarimi"):
                 _paragraflari_yeniden_cevir(
-                    client_factory, models, tr_paras, en_paras, sorted(ihlalli),
+                    client_factory, onarim_zinciri, tr_paras, en_paras, sorted(ihlalli),
                     glossary, used_models, new_names, new_terms, kosullar,
                 )
         # KARŞILIK SAPMASI (Faz A2): terim çevrilmiş ama kayıttan FARKLI karşılıkla.
@@ -2419,7 +2447,7 @@ def _translate_chapter_impl(
         sapmali = karsilik_sapmasi_paragraflari(glossary, tr_paras, en_paras, kosullar)
         if sapmali and os.getenv("CEVIRI_KARSILIK_ONARIM", "0") == "1":
             with api_durum.baglam(asama="karsilik_onarimi"):
-                _sapmayi_onar(client_factory, models, tr_paras, en_paras, sapmali,
+                _sapmayi_onar(client_factory, onarim_zinciri, tr_paras, en_paras, sapmali,
                               glossary, used_models, new_names, new_terms, kosullar)
         # SAYI/ÖLÇEK (Faz A3): "two thousand" -> "iki yüz". Onarım VARSAYILAN AÇIK
         # (`CEVIRI_SAYI_ONARIM=0` kapatır): sözlüğe kural yazmaz ve kabul kapısı katı —
@@ -2429,7 +2457,7 @@ def _translate_chapter_impl(
         sayisiz = sayi_denetimi.paragraf_uyumsuzluklari(tr_paras, en_paras)
         if sayisiz and os.getenv("CEVIRI_SAYI_ONARIM", "1") != "0":
             with api_durum.baglam(asama="sayi_onarimi"):
-                _sayiyi_onar(client_factory, models, tr_paras, en_paras, sayisiz,
+                _sayiyi_onar(client_factory, onarim_zinciri, tr_paras, en_paras, sayisiz,
                              glossary, used_models, new_names, new_terms, kosullar)
     # ÇİFT ANLAMLI AD denetimi (Saint gölge/rütbe, Faz 1H). Terminoloji onarımından
     # SONRA: o tur paragrafı zaten yenilemiş olabilir. Hizalama şart (paragraf eşlemesi).
@@ -4518,6 +4546,22 @@ def _build_user_prompt(
                 "eklenebilir), ASLA Türkçeye çevrilmeyecek ve ASLA birleştirilip "
                 "uydurma bir kelime yapılmayacak: " + ", ".join(korunacak) + "."
             )
+        # Qwen kişi adı ya da kısaltma gibi görünen kaydı (NQSC, Wake of Ruin) sistemdeki
+        # öncelik kuralına rağmen İngilizce bırakıyordu; terim metnin yanında adıyla anılır.
+        # Koşullu ve sıradan işaretli kayıt girmez: onları her yerde zorlamak yanlış olur.
+        if _SOZLUK_TERIMLERI_SAY.get():
+            cevrilecek = [
+                f"{s} -> {t}" for s, t in relevant.items()
+                if not _ingilizce_korunan(s, t) and s not in siradan
+                and not _kosul_parcalari(kosullar.get(s))[0]
+                and _terim_metinde(s, t, metin, tekili)
+            ]
+            if cevrilecek:
+                user += (
+                    " Şu terimler bu metinde geçiyor; kişi adı, unvan ya da kısaltma gibi "
+                    "görünseler bile İngilizce BIRAKILMAZ, sözlükteki karşılığıyla yazılır: "
+                    + "; ".join(cevrilecek) + "."
+                )
     return user
 
 
@@ -4819,6 +4863,7 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         "stream": True,
     }
     bilgi = modeller[model]
+    govde["model"] = bilgi.get("api_model", govde["model"])  # seçenek adı ≠ API'deki model adı
     url = bilgi.get("url", url)
     if bilgi.get("dusunme"):
         govde["reasoning_effort"] = bilgi["dusunme"]
