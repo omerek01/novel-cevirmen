@@ -798,18 +798,21 @@ export function renderParagraphs(entry, query) {
 }
 
 /* ---------- bölüm künyesi ----------
-   Bölümün SONUNA, dokununca açılan küçük bir rozet: hangi motor çevirdi ve bu
-   bölümde sözlüğe hangi terimler eklendi. Otomatik sözlük eklemesi sessiz çalışıyor
-   ve hatalı bir karşılığı kalıcı kılabiliyor (gerçek bulgu: "Ore Empire" →
-   "Ork İmparatorluğu"); okurken görülebilmesi gerekiyor.
+   Bölümün BAŞINA (başlığın altına; kullanıcı isteği 2026-12-13), dokununca açılan
+   küçük bir rozet: hangi motor çevirdi ve bu bölümde sözlüğe hangi terimler eklendi.
+   Otomatik sözlük eklemesi sessiz çalışıyor ve hatalı bir karşılığı kalıcı kılabiliyor
+   (gerçek bulgu: "Ore Empire" → "Ork İmparatorluğu"); okurken görülebilmesi gerekiyor.
 
    NOT: kart `renderParagraphs`/`renderHtmlContent` SONUNDA çizilir, `buildChapterEntry`
    içinde DEĞİL — iki render fonksiyonu da article'ı `.chapter-sep` dışında temizleyip
    yeniden kuruyor ve bölüm içi arama `renderParagraphs`'ı tekrar çağırıyor. Yukarıda
-   eklenseydi ilk aramada sessizce kaybolurdu. */
+   eklenseydi ilk aramada sessizce kaybolurdu.
+   Sözlük uyarısı SONDA kalır: geç (ağdan) gelir, başa eklenseydi kaydırma desteği
+   olmayan tarayıcıda okunan metni aşağı iterdi. */
 export function appendKunye(entry, art) {
   const kart = kunyeKarti(entry);
-  if (kart) art.appendChild(kart);
+  const ust = art.querySelector(":scope > .chapter-title") || art.querySelector(":scope > .chapter-sep");
+  if (kart) art.insertBefore(kart, ust ? ust.nextSibling : art.firstChild);
   sozlukUyarisiEkle(art);
 }
 

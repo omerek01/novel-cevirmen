@@ -93,3 +93,19 @@ def test_yeniden_ceviri_kunyeyi_YENI_modelle_gunceller(sayfa):
     kunye = sayfa.locator("#readerBody article.chapter").first.locator(".kunye")
     expect(kunye.locator("summary")).to_contain_text("3.1 Pro Preview (ücretli)")
     expect(kunye.locator("summary")).not_to_contain_text("3.6 Flash")
+
+
+def test_kunye_bolumun_basinda_baslik_altinda(sayfa):
+    """2026-12-13, kullanıcı isteği: künye bölüm sonundan başlığın altına alındı.
+    Büyük ilk harf yine ilk paragrafta kalmalı (araya künye girince `.chapter-title + p`
+    eşleşmiyordu)."""
+    tohum.kitap()
+    _kunye(sayfa).wait_for()
+    sira = sayfa.locator("#readerBody article.chapter").first.evaluate(
+        """a => [...a.children].map(n => n.matches('.kunye') ? 'kunye'
+              : n.matches('.chapter-title') ? 'baslik' : n.dataset.idx === '0' ? 'ilk' : '')
+              .filter(Boolean).join(' ')""")
+    assert sira == "baslik kunye ilk"
+    float_ = sayfa.locator('#readerBody article.chapter p[data-idx="0"]').first.evaluate(
+        "p => getComputedStyle(p, '::first-letter').float")
+    assert float_ == "left"
