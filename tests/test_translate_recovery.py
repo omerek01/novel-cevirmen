@@ -154,3 +154,10 @@ def test_split_paragraphs_esit_parcalar():
     text = "\n\n".join(" ".join(["kelime"] * 50) for _ in range(22))
     boylar = [len(c.split()) for c in translate._split_paragraphs(text, max_words=750)]
     assert boylar == [550, 550]
+
+
+def test_split_paragraphs_kirinti_parca_birakmaz():
+    # Canlı vaka (bölüm 2162, 1451 sözcük / 500): eski kural 472+461+490+28 üretti.
+    text = "\n\n".join(" ".join(["kelime"] * n) for n in (480, 30, 480, 30, 431))
+    boylar = [len(c.split()) for c in translate._split_paragraphs(text, max_words=500)]
+    assert boylar == [480, 510, 461]

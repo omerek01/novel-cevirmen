@@ -2899,25 +2899,26 @@ def _strip_markers(text: str) -> str:
 def _split_paragraphs(text: str, max_words: int = MAX_WORDS_PER_CHUNK) -> list[str]:
     """Paragraf sınırlarında böl; cümle ortasından asla bölme.
 
-    Parçalar eşit boya yakın tutulur: 1100 sözcük / 750 sınır → 750 + 350 değil, ~550 + 550
-    (uzun baş parçası modelin dikkatini, kısa kuyruk parçası bağlamı yitirmesin)."""
+    Parça sayısı ceil(toplam / max_words), parçalar eşit boya yakın: 1100 sözcük / 750 →
+    750 + 350 değil ~550 + 550. Sınır hedefe en yakın paragraf arasına düşer, son parça
+    kalanı alır: hem kırıntı parça çıkmaz (1451 / 500 → 472+461+490+28 vardı) hem bir parça
+    sınırı yarım paragraf kadar aşabilir."""
     paragraphs = [p for p in text.split("\n\n") if p.strip()]
     toplam = sum(len(p.split()) for p in paragraphs)
-    hedef = math.ceil(toplam / math.ceil(toplam / max_words)) if toplam else max_words
+    adet = max(1, math.ceil(toplam / max_words))
+    hedef = toplam / adet
     chunks: list[str] = []
     current: list[str] = []
     current_words = 0
 
     for para in paragraphs:
         words = len(para.split())
-        if current and current_words + words > max_words:
+        # Paragrafın ortası hedefi geçiyorsa önündeki sınır hedefe daha yakın.
+        if current and len(chunks) < adet - 1 and current_words + words / 2 > hedef:
             chunks.append("\n\n".join(current))
             current, current_words = [], 0
         current.append(para)
         current_words += words
-        if current_words >= hedef:
-            chunks.append("\n\n".join(current))
-            current, current_words = [], 0
 
     if current:
         chunks.append("\n\n".join(current))
