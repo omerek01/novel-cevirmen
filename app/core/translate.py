@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import re
 import sqlite3
@@ -441,13 +440,8 @@ def _openrouter_modeli(model: str | None) -> bool:
 # 2026-06). Kimlik: Bedrock API anahtarı (Bearer). Bölge `us-east-1`: hesapta Stockholm'ün
 # model sınırları 0, us-east-1 çalışıyor (2026-12-10). Fiyat (1M token, giriş/çıkış):
 # 31B 0,14/0,40 $, 26B 0,13/0,40 $ — bölüm başına ~0,003 $ (tahmin). Gemini API'den farkı:
-# düşünme düzeyi `low`/`medium`/`high` seçilebiliyor. ÖLÇÜLDÜ (2026-12-13, 31B): alan
-# gönderilmezse, `low` ve `medium`'da düşünme tokenı 0; yalnız `high` düşünüyor. Yani
-# `medium` fiilen düşünmesiz; 31B'de alan gönderilmez (varsayılan, kullanıcı kararı).
-# E2B'de AWS `high` öneriyor (az düşünürse düşüncesi cevaba sızıyor).
-# 31B bölümü tek istekte çevirince bazı paragrafları bozuyordu (olumsuzluk düşmesi, deyim,
-# "Warden" → "Muhafız"); aynı paragraf tek başına doğru çıkıyordu. `parca_kelime` bölümü
-# eşit parçalara böler: ~750-1500 sözcüklük bölüm iki istekte gider (kullanıcı isteği).
+# düşünme düzeyi `low`/`medium`/`high` seçilebiliyor; kullanıcı Gemini'de `minimal`i zayıf
+# buldu, burada `medium`. E2B'de AWS `high` öneriyor (az düşünürse düşüncesi cevaba sızıyor).
 # Dakikalık istek sınırı yok, yoğunlukta 503: kısa aralıklı 2 deneme. Kalite ÖLÇÜLMEDİ.
 BEDROCK_ANAHTAR_ENVLERI = ("BEDROCK_API_KEY", "AWS_BEARER_TOKEN_BEDROCK")
 BEDROCK_URL = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completions"
@@ -456,8 +450,8 @@ BEDROCK_MODELLER = {
     "bedrock/google.gemma-4-31b": {
         "etiket": "Gemma 4 31B (Bedrock)",
         "kisa": "Gemma 4 31B",
-        "not": "ÜCRETLİ, AWS kredisinden ~0,003 $/bölüm, bölüm iki parçada çevrilir. Çeviri kalitesi ölçülmedi.",
-        "parca_kelime": 750,
+        "not": "ÜCRETLİ, AWS kredisinden ~0,003 $/bölüm, düşünme orta. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "medium",
         "tekrar": 2,
     },
     "bedrock/google.gemma-4-26b-a4b": {
@@ -2133,9 +2127,7 @@ def _translate_chapter_impl(
     """
     glossary = dict(glossary or {})
     models = models or secili_zincir()
-    # Seçili modelin kendi parça sınırı (Bedrock Gemma 31B); yoksa genel sınır.
-    chunks = _split_paragraphs(text, (BEDROCK_MODELLER.get(models[0] if models else "") or {})
-                               .get("parca_kelime", MAX_WORDS_PER_CHUNK))
+    chunks = _split_paragraphs(text)
 
     client_factory = _gemini_fabrikasi(api_key)
 
@@ -2897,28 +2889,20 @@ def _strip_markers(text: str) -> str:
 
 
 def _split_paragraphs(text: str, max_words: int = MAX_WORDS_PER_CHUNK) -> list[str]:
-    """Paragraf sınırlarında böl; cümle ortasından asla bölme.
-
-    Parça sayısı ceil(toplam / max_words), parçalar eşit boya yakın: 1100 sözcük / 750 →
-    750 + 350 değil ~550 + 550. Sınır hedefe en yakın paragraf arasına düşer, son parça
-    kalanı alır: hem kırıntı parça çıkmaz (1451 / 500 → 472+461+490+28 vardı) hem bir parça
-    sınırı yarım paragraf kadar aşabilir."""
+    """Paragraf sınırlarında böl; cümle ortasından asla bölme."""
     paragraphs = [p for p in text.split("\n\n") if p.strip()]
-    toplam = sum(len(p.split()) for p in paragraphs)
-    adet = max(1, math.ceil(toplam / max_words))
-    hedef = toplam / adet
     chunks: list[str] = []
     current: list[str] = []
     current_words = 0
 
     for para in paragraphs:
         words = len(para.split())
-        # Paragrafın ortası hedefi geçiyorsa önündeki sınır hedefe daha yakın.
-        if current and len(chunks) < adet - 1 and current_words + words / 2 > hedef:
+        if current and current_words + words > max_words:
             chunks.append("\n\n".join(current))
-            current, current_words = [], 0
-        current.append(para)
-        current_words += words
+            current, current_words = [para], words
+        else:
+            current.append(para)
+            current_words += words
 
     if current:
         chunks.append("\n\n".join(current))

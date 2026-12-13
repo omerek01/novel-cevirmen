@@ -37,7 +37,7 @@ def test_anahtar_kapidan_gecirir(monkeypatch, ad):
     assert ad in translate.anahtar_degiskenleri()
 
 
-def test_istek_mantle_ucuna_oneksiz_model_ve_varsayilan_dusunme_ile_gider(monkeypatch):
+def test_istek_mantle_ucuna_oneksiz_model_ve_orta_dusunme_ile_gider(monkeypatch):
     monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
     istekler = []
 
@@ -52,8 +52,7 @@ def test_istek_mantle_ucuna_oneksiz_model_ve_varsayilan_dusunme_ile_gider(monkey
     assert url == translate.BEDROCK_URL
     assert kw["headers"]["Authorization"] == "Bearer br_test"
     assert kw["json"]["model"] == "google.gemma-4-31b"
-    # Ölçüldü (2026-12-13): `medium` da fiilen düşünmesizdi; 31B'de alan gönderilmez.
-    assert "reasoning_effort" not in kw["json"]
+    assert kw["json"]["reasoning_effort"] == "medium"  # Gemini'deki `minimal` zayıf bulundu
 
 
 def test_503te_bir_kez_daha_denenir(monkeypatch):
@@ -62,18 +61,3 @@ def test_503te_bir_kez_daha_denenir(monkeypatch):
     monkeypatch.setattr(translate.httpx, "stream", lambda *a, **k: next(yanitlar))
     _, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (GEMMA,), "p")
     assert model == GEMMA
-
-
-def test_31b_bolumu_kendi_parca_sinirinla_boler(monkeypatch):
-    """Tek istekte çevrilen bölüm paragraf bozuyordu (2026-12-13): 31B kendi sınırıyla bölünür."""
-    class Dur(Exception):
-        pass
-
-    def yakala(metin, sinir):
-        yakala.sinir = sinir
-        raise Dur
-
-    monkeypatch.setattr(translate, "_split_paragraphs", yakala)
-    with pytest.raises(Dur):
-        translate.translate_chapter("metin", "k", models=(GEMMA,))
-    assert yakala.sinir == translate.BEDROCK_MODELLER[GEMMA]["parca_kelime"]
