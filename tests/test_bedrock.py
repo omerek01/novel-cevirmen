@@ -100,17 +100,23 @@ def test_karma_secenek_qwen_olarak_v1_yoluna_gider(monkeypatch):
     assert kw["json"]["model"] == "qwen.qwen3-235b-a22b-2507"
 
 
-def _sahte_ceviri(monkeypatch, yanitlar):
-    """`_generate_with_fallback`'i sırayla `yanitlar`ı dönecek şekilde sahteler; çağrıları kaydeder."""
+def _sahte_ceviri(monkeypatch, yanitlar, cikarilan=None):
+    """`_generate_with_fallback`'i sahteler: çeviri istekleri sırayla `yanitlar`ı, ayrı terim
+    çıkarma isteği `cikarilan`ı döner. Çağrılar (zincir, istem, sistem) olarak kaydedilir."""
     import json
     cagrilar = []
 
     def sahte(client_factory, models, user, system=None, max_tokens=None):
-        cagrilar.append((models, user))
-        metin = yanitlar[min(len(cagrilar), len(yanitlar)) - 1]
+        cagrilar.append((models, user, system))
+        if system == translate.TERIM_CIKARMA_INSTRUCTION:
+            govde = cikarilan or {}
+        else:
+            ceviri = [c for c in cagrilar if c[2] != translate.TERIM_CIKARMA_INSTRUCTION]
+            govde = {"translation": yanitlar[min(len(ceviri), len(yanitlar)) - 1],
+                     "detected_names": ["Knights"], "detected_terms": {"Throne room": "Taht odası"}}
 
         class _Y:
-            text = json.dumps({"translation": metin, "detected_names": []})
+            text = json.dumps(govde)
         return _Y(), models[0]
 
     monkeypatch.setattr(translate, "_generate_with_fallback", sahte)
@@ -133,16 +139,47 @@ def test_karma_secenekte_sozluk_onarimini_gemma_yapar(monkeypatch):
     assert out["translation"].startswith("Efendi Yıkım İzi")
 
 
-def test_karma_secenek_terimi_istemin_sonunda_adiyla_anar(monkeypatch):
+@pytest.mark.parametrize("model", [GEMMA, KARMA])
+def test_cevrilecek_terim_her_modelde_istemin_sonunda_adiyla_anilir(monkeypatch, model):
+    """Kullanıcı kararı (2026-12-14): sözlük öncelik listesi bütün modellerde."""
     cagrilar = _sahte_ceviri(monkeypatch, ["[[1]] Efendi Yıkım İzi dişlerini gıcırdattı.\n\n[[2]] Gökyüzü boştu."])
-    translate.translate_chapter(KAYNAK, api_key="k", glossary=SOZLUK, models=(KARMA,))
-    assert "İngilizce BIRAKILMAZ" in cagrilar[0][1] and "Wake of Ruin -> Yıkım İzi" in cagrilar[0][1]
+    translate.translate_chapter(KAYNAK, api_key="k", glossary=SOZLUK, models=(model,))
+    sonu = cagrilar[0][1].rsplit("SON HATIRLATMA", 1)[1]
+    assert "İngilizce BIRAKILMAZ" in sonu and "Wake of Ruin -> Yıkım İzi" in sonu
 
 
-def test_duz_qwen_secenegi_eskisi_gibi(monkeypatch):
-    """Öteki seçeneklerin istemi ve onarım zinciri değişmez."""
+def test_kosullu_kayit_listeye_girmez(monkeypatch):
+    cagrilar = _sahte_ceviri(monkeypatch, ["[[1]] Efendi Yıkım İzi dişlerini gıcırdattı.\n\n[[2]] Gökyüzü boştu."])
+    translate.translate_chapter(KAYNAK, api_key="k", glossary=SOZLUK, models=(GEMMA,),
+                                kosullar={"Wake of Ruin": "yalnız unvan anlamında"})
+    assert "İngilizce BIRAKILMAZ" not in cagrilar[0][1]
+
+
+def test_duz_qwen_onarimi_ve_terimleri_kendisi_yapar(monkeypatch):
+    """Düz Qwen seçeneğinde zincir değişmez, ayrı terim çıkarma isteği atılmaz."""
     qwen = "bedrock/qwen.qwen3-235b-a22b-2507"
     cagrilar = _sahte_ceviri(monkeypatch, [ILK, "[[1]] Efendi Yıkım İzi dişlerini gıcırdattı."])
     translate.translate_chapter(KAYNAK, api_key="k", glossary=SOZLUK, models=(qwen,))
-    assert "İngilizce BIRAKILMAZ" not in cagrilar[0][1]
     assert cagrilar[1][0][0] == qwen
+    assert all(c[2] != translate.TERIM_CIKARMA_INSTRUCTION for c in cagrilar)
+
+
+def test_karma_secenekte_terimleri_gemma_cikarir(monkeypatch):
+    """2166 vakası: Qwen'in önerdiği sıradan sözcükler değil, Gemma'nın listesi kullanılır."""
+    kaynak = "Gwyn entered the throne room.\n\nThe Knights bowed."
+    ceviri = "[[1]] Gwyn taht odasına girdi.\n\n[[2]] Şövalyeler eğildi."
+    cagrilar = _sahte_ceviri(monkeypatch, [ceviri], {"detected_names": ["Gwyn"], "detected_terms": {}})
+    out = translate.translate_chapter(kaynak, api_key="k", glossary={}, models=(KARMA,))
+    cikarma = [c for c in cagrilar if c[2] == translate.TERIM_CIKARMA_INSTRUCTION]
+    assert len(cikarma) == 1 and cikarma[0][0][0] == GEMMA
+    assert "Gwyn taht odasına girdi." in cikarma[0][1], "Gemma çeviriyi de görmeli"
+    assert out["detected_names"] == ["Gwyn"] and out["detected_terms"] == {}
+
+
+def test_karma_secenekte_terim_cikarma_bozuksa_cevirmenin_listesi_kalir(monkeypatch):
+    kaynak = "Gwyn entered the throne room.\n\nThe Knights bowed."
+    ceviri = "[[1]] Gwyn taht odasına girdi.\n\n[[2]] Şövalyeler eğildi."
+    _sahte_ceviri(monkeypatch, [ceviri], {"baska": 1})
+    out = translate.translate_chapter(kaynak, api_key="k", glossary={}, models=(KARMA,))
+    assert out["detected_terms"] == {"Throne room": "Taht odası"}
+    assert out["terim_alani_eksik"] == 1

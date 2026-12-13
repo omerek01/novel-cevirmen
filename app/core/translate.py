@@ -484,9 +484,9 @@ BEDROCK_MODELLER = {
     "bedrock/qwen.qwen3-235b-a22b-2507+gemma-onarim": {
         "etiket": "Qwen3 235B + Gemma onarım (Bedrock)",
         "kisa": "Qwen3 235B + Gemma",
-        "not": "ÜCRETLİ, AWS kredisinden ~0,006 $/bölüm. Qwen çevirir; sözlüğe uymayan ya da "
-               "İngilizce kalan paragrafları Gemma 4 31B yeniden çevirir. Bölümde geçen sözlük "
-               "terimleri metnin sonunda Qwen'e ayrıca hatırlatılır.",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,008 $/bölüm. Qwen çevirir; sözlüğe uymayan ya da "
+               "İngilizce kalan paragrafları Gemma 4 31B yeniden çevirir, yeni ad ve terimleri de "
+               "Gemma çıkarır.",
         "api_model": "qwen.qwen3-235b-a22b-2507",
         "url": BEDROCK_URL_V1,
         "tekrar": 2,
@@ -1892,9 +1892,6 @@ _BELLEK_METNI = ContextVar("bellek_metni", default=None)
 _OZET_METNI = ContextVar("ozet_metni", default=None)
 # Terim kullanım örnekleri (`terim_ornek`, CEVIRI_TERIM_ORNEK=1); blok parça başına kurulur.
 _TERIM_ORNEKLERI = ContextVar("terim_ornekleri", default=None)
-# Onarımı başka modele bırakan seçenekte (Qwen + Gemma) çevrilecek terimler SON HATIRLATMA'da
-# adıyla sayılır. Öteki modellerin istemi bayt bayt aynı kalır.
-_SOZLUK_TERIMLERI_SAY = ContextVar("sozluk_terimleri_say", default=False)
 
 
 def _izli_uret(*args, **kwargs):
@@ -1955,7 +1952,6 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     bellek_token = _BELLEK_METNI.set(None)
     ozet_token = _OZET_METNI.set(None)
     ornek_token = _TERIM_ORNEKLERI.set(terim_ornekleri or None)
-    say_token = _SOZLUK_TERIMLERI_SAY.set(_onarim_modeli(models) is not None)
     if terim_olcutu_acik() and book_slug:
         from . import glossary as _sozluk  # geç içe aktarma: glossary translate'i kullanır
         turler = _sozluk.ceviri_turleri(book_slug)
@@ -1980,7 +1976,6 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     finally:
         _SOZLUK_TURLERI.reset(tur_token)
         _TERIM_ORNEKLERI.reset(ornek_token)
-        _SOZLUK_TERIMLERI_SAY.reset(say_token)
         _OZET_METNI.reset(ozet_token)
         _BELLEK_METNI.reset(bellek_token)
         _ROMAN_URETIM.reset(roman_token)
@@ -2316,7 +2311,7 @@ def _translate_chapter_impl(
         # aynı yanıttan gelmeli, yoksa önerilen karşılık metindekiyle ayrışırdı.
         # BOZUK liste de aynı sınıftır (2026-10-18, #1001 ters, #1026 iki taraf Türkçe):
         # alan var ama anahtarlar kaynakta geçmediği için hepsi uydurma diye elenir.
-        if (_terim_alani_sorunlu(result, chunk) and not hafif
+        if (_terim_alani_sorunlu(result, chunk) and not hafif and not onarim
                 and ceviri_asamalari.acik("terim_alani")):
             try:
                 with api_durum.baglam(asama="terim_alani_onarimi"):
@@ -2335,7 +2330,7 @@ def _translate_chapter_impl(
                          is not None
                          or _split_by_markers(result["translation"], len(chunk_en)) is None)):
                 result = yeniden
-        if _terim_alani_sorunlu(result, chunk) and not hafif:
+        if _terim_alani_sorunlu(result, chunk) and not hafif and not onarim:
             terim_alani_eksik += 1
             logging.getLogger(__name__).warning(
                 "çeviri yanıtında ad/terim alanları yok ya da bozuk; bu parçadaki yeni adlar önerilmedi"
@@ -2577,6 +2572,16 @@ def _translate_chapter_impl(
                     (kalite_metrik.get("supheli") or []) + tekrar, key=lambda x: x["paragraf"])
                 kalite_metrik["durum"] = "supheli"
 
+    if onarim and not hafif and tr_paras:
+        # Karma seçenekte yeni adları çevirmen değil onarım modeli çıkarır (bkz. `_terimleri_ayri_cikar`).
+        cikan = _terimleri_ayri_cikar(client_factory, onarim_zinciri, text, "\n\n".join(tr_paras), glossary)
+        if cikan is None:
+            terim_alani_eksik += 1
+            logging.getLogger(__name__).warning(
+                "ayrı terim çıkarma başarısız; çevirmenin ad/terim listesi kullanıldı (bölüm %s)", bolum_no)
+        else:
+            new_names.clear(); new_terms.clear()
+            new_names.update(cikan[0]); new_terms.update(cikan[1])
     new_terms = ayikla_terim_anahtarlari(new_terms, text)
     translation = "\n\n".join(tr_paras)
     if analiz is not None:
@@ -2853,6 +2858,49 @@ CLASSIFY_INSTRUCTION = (
     "- source alanını sana verilen yazımla AYNEN geri ver ve listedeki HER ad için "
     "bir kayıt döndür; hiçbirini atlama."
 )
+
+
+# Karma seçenekte (Qwen + Gemma onarım) ad/terim çıkarıcısı. Kurallar çeviri talimatındaki
+# detected_names/detected_terms kurallarının AYNISI: iki yol ayrışırsa sözlük ikiye bölünür.
+TERIM_CIKARMA_INSTRUCTION = (
+    "Sen İngilizce→Türkçe web roman çevirisinde özel ad çıkarıcısısın. Sana İngilizce KAYNAK ve "
+    "başka bir çevirmenin TÜRKÇE ÇEVİRİSİ verilecek. Çeviriyi DEĞİŞTİRME; kaynakta geçen ve "
+    "SÖZLÜKTE OLMAYAN özel adları aşağıdaki kurallarla listele. Kurallarda 'çeviride kullandığın' "
+    "denen karşılık, verilen TÜRKÇE ÇEVİRİDE o ad için geçen karşılıktır.\n"
+    + LAKAP_KURALI + GERCEK_AD_KURALI + LAKAP_AILE_KURALI
+    + '- Yanıtı SADECE şu JSON ile ver: {"detected_names": ["..."], '
+    '"detected_terms": {"İngilizce özel ad": "Türkçe karşılığı"}}\n'
+    + SYSTEM_INSTRUCTION[SYSTEM_INSTRUCTION.index("- detected_names: "):].removesuffix(ROMAN_DILI)
+)
+
+
+def _terimleri_ayri_cikar(client_factory, models, kaynak: str, ceviri: str,
+                          glossary: dict[str, str]) -> tuple[set[str], dict[str, str]] | None:
+    """Yeni adları ayrı bir istekle çıkarır; başarısızlıkta None (çağıran kendi listesini korur).
+
+    Kullanıcı isteği (2026-12-14): karma seçenekte terimleri Gemma çıkarsın. Ölçülen vaka 2166:
+    Qwen sıradan sözcükleri (Knights, Squires, Throne room) özel ad sanıp sözlüğe önerdi, Gemma
+    aynı bölümde yalnız gerçek adı (Gwyn) buldu. Çeviri metni Qwen'in, karşılık ondan okunur.
+    """
+    bilinen = sorted(_relevant_glossary(glossary, kaynak))
+    user = ((f"SÖZLÜKTE OLANLAR (bunları yazma): {', '.join(bilinen)}\n\n" if bilinen else "")
+            + f"İNGİLİZCE KAYNAK:\n{kaynak}\n\nTÜRKÇE ÇEVİRİ:\n{ceviri}")
+    sistem = (TERIM_CIKARMA_INSTRUCTION.replace(_ESKI_OLCUT, _YENI_OLCUT)
+              if terim_olcutu_acik() else TERIM_CIKARMA_INSTRUCTION)
+    try:
+        with api_durum.baglam(asama="terim_cikarma"):
+            response, _model = _izli_uret(client_factory, models, user, system=sistem,
+                                          max_tokens=MAX_OUTPUT_TOKENS)
+        veri = json.loads((response.text or "").strip().strip("`").removeprefix("json"))
+    except (TranslateError, ValueError, TypeError, AttributeError):
+        return None
+    adlar = veri.get("detected_names") if isinstance(veri, dict) else None
+    terimler = veri.get("detected_terms") if isinstance(veri, dict) else None
+    if not isinstance(adlar, list) or not isinstance(terimler, dict):
+        return None
+    adlar = {str(a).strip() for a in adlar} - {""} - set(glossary)
+    terimler = {str(k).strip(): str(v).strip() for k, v in terimler.items()}
+    return adlar, {k: v for k, v in terimler.items() if k and v and k not in glossary}
 
 
 def classify_terms(
@@ -4546,22 +4594,22 @@ def _build_user_prompt(
                 "eklenebilir), ASLA Türkçeye çevrilmeyecek ve ASLA birleştirilip "
                 "uydurma bir kelime yapılmayacak: " + ", ".join(korunacak) + "."
             )
-        # Qwen kişi adı ya da kısaltma gibi görünen kaydı (NQSC, Wake of Ruin) sistemdeki
+        # Qwen kişi adı ya da kısaltma gibi görünen kaydı (2167: NQSC, Wake of Ruin) sistemdeki
         # öncelik kuralına rağmen İngilizce bırakıyordu; terim metnin yanında adıyla anılır.
-        # Koşullu ve sıradan işaretli kayıt girmez: onları her yerde zorlamak yanlış olur.
-        if _SOZLUK_TERIMLERI_SAY.get():
-            cevrilecek = [
-                f"{s} -> {t}" for s, t in relevant.items()
-                if not _ingilizce_korunan(s, t) and s not in siradan
-                and not _kosul_parcalari(kosullar.get(s))[0]
-                and _terim_metinde(s, t, metin, tekili)
-            ]
-            if cevrilecek:
-                user += (
-                    " Şu terimler bu metinde geçiyor; kişi adı, unvan ya da kısaltma gibi "
-                    "görünseler bile İngilizce BIRAKILMAZ, sözlükteki karşılığıyla yazılır: "
-                    + "; ".join(cevrilecek) + "."
-                )
+        # Kullanıcı kararı (2026-12-14): bütün modellerde. Koşullu ve sıradan işaretli kayıt
+        # girmez: onları her yerde zorlamak yanlış olur.
+        cevrilecek = [
+            f"{s} -> {t}" for s, t in relevant.items()
+            if not _ingilizce_korunan(s, t) and s not in siradan
+            and not _kosul_parcalari(kosullar.get(s))[0]
+            and _terim_metinde(s, t, metin, tekili)
+        ]
+        if cevrilecek:
+            user += (
+                " Şu terimler bu metinde geçiyor; kişi adı, unvan ya da kısaltma gibi "
+                "görünseler bile İngilizce BIRAKILMAZ, sözlükteki karşılığıyla yazılır: "
+                + "; ".join(cevrilecek) + "."
+            )
     return user
 
 
