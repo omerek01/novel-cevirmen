@@ -97,6 +97,8 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta
         "bedrock/google.gemma-4-26b-a4b",
         "bedrock/google.gemma-4-e2b",
+        "bedrock/qwen.qwen3-235b-a22b-2507",
+        "bedrock/openai.gpt-oss-120b",
         "vertex/gemini-4-neon",  # 2026-11-27: ÜCRETLİ, çıkış tarihine göre yeniden eskiye
         "vertex/gemini-4-hydrogen",
         "vertex/gemini-4-carbon",

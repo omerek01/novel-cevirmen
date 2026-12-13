@@ -15,12 +15,12 @@ export function modelAdi(ham) {
     .replace(/^[a-z0-9]+[:/]/, "")
     .replace(/:free$/, "")
     .replace(/^.*\//, "") // "google/gemma-4-31b-it" (OpenRouter) -> "gemma-4-31b-it"
-    .replace(/^google\./, "") // "google.gemma-4-31b" (Bedrock) -> "gemma-4-31b"
+    .replace(/^[a-z]+\./, "") // "google.gemma-4-31b" (Bedrock) -> "gemma-4-31b"
     .replace(/-e(\d+)b$/, "-E$1B") // "gemma-4-e2b" -> "Gemma 4 E2B"
     .replace(/^gemini-/, "")
     .replace(/-it$/, "")
     .replace(/-(\d+)b(?=-|$)/, "-$1B")
-    .replace(/-a(\d+)b$/, "") // "gemma-4-26b-a4b" -> "Gemma 4 26B" (adım başına 4B: MoE ayrıntısı)
+    .replace(/-a(\d+)b(?=-|$)/, "") // "gemma-4-26b-a4b" -> "Gemma 4 26B" (adım başına 4B: MoE ayrıntısı)
     .split("-")
     .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
     .join(" ");

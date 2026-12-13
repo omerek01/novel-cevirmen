@@ -445,6 +445,8 @@ def _openrouter_modeli(model: str | None) -> bool:
 # Dakikalık istek sınırı yok, yoğunlukta 503: kısa aralıklı 2 deneme. Kalite ÖLÇÜLMEDİ.
 BEDROCK_ANAHTAR_ENVLERI = ("BEDROCK_API_KEY", "AWS_BEARER_TOKEN_BEDROCK")
 BEDROCK_URL = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completions"
+# Qwen ve gpt-oss yalnız bu yolda; Gemma yalnız üstteki yolda ("isn't supported on this route", 2026-12-13).
+BEDROCK_URL_V1 = "https://bedrock-mantle.us-east-1.api.aws/v1/chat/completions"
 BEDROCK_ONEKI = "bedrock/"
 BEDROCK_MODELLER = {
     "bedrock/google.gemma-4-31b": {
@@ -466,6 +468,22 @@ BEDROCK_MODELLER = {
         "kisa": "Gemma 4 E2B",
         "not": "ÜCRETLİ, AWS kredisinden, ailenin en küçüğü (2B); çeviri için zayıf olabilir. Kalite ölçülmedi.",
         "dusunme": "high",
+        "tekrar": 2,
+    },
+    # Kullanıcı isteği (2026-12-13): Gemma'ya alternatif, 0,22/0,88 $ (1M token). Düşünmesiz sürüm.
+    "bedrock/qwen.qwen3-235b-a22b-2507": {
+        "etiket": "Qwen3 235B (Bedrock)",
+        "kisa": "Qwen3 235B",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,006 $/bölüm, düşünmesiz. Çeviri kalitesi ölçülmedi.",
+        "url": BEDROCK_URL_V1,
+        "tekrar": 2,
+    },
+    # Kullanıcı isteği (2026-12-13): 0,15/0,60 $. Düşünme varsayılan (orta): `low`da JSON bozuldu.
+    "bedrock/openai.gpt-oss-120b": {
+        "etiket": "gpt-oss-120b (Bedrock)",
+        "kisa": "gpt-oss-120b",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,005 $/bölüm, düşünme orta. Çeviri kalitesi ölçülmedi.",
+        "url": BEDROCK_URL_V1,
         "tekrar": 2,
     },
 }
@@ -4801,6 +4819,7 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         "stream": True,
     }
     bilgi = modeller[model]
+    url = bilgi.get("url", url)
     if bilgi.get("dusunme"):
         govde["reasoning_effort"] = bilgi["dusunme"]
     govde.update(bilgi.get("ek_govde", {}))

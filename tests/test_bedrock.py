@@ -55,6 +55,24 @@ def test_istek_mantle_ucuna_oneksiz_model_ve_orta_dusunme_ile_gider(monkeypatch)
     assert kw["json"]["reasoning_effort"] == "medium"  # Gemini'deki `minimal` zayıf bulundu
 
 
+@pytest.mark.parametrize("ad", ["bedrock/qwen.qwen3-235b-a22b-2507", "bedrock/openai.gpt-oss-120b"])
+def test_qwen_ve_gpt_oss_v1_yoluna_dusunme_alanisiz_gider(monkeypatch, ad):
+    """Bu iki model eski yolda 400 veriyor; Gemma da yeni yolda. Yol modele göre seçilir."""
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append((url, kw))
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": "x"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    _, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (ad,), "p")
+    url, kw = istekler[0]
+    assert model == ad and url == translate.BEDROCK_URL_V1
+    assert kw["json"]["model"] == ad.removeprefix("bedrock/")
+    assert "reasoning_effort" not in kw["json"]
+
+
 def test_503te_bir_kez_daha_denenir(monkeypatch):
     monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
     yanitlar = iter([_SahteAkis(kod=503), _SahteAkis(satirlar=_akis_satirlari('{"translation": "x"}'))])
