@@ -2545,7 +2545,13 @@ def _translate_chapter_impl(
             # Kabul edilen her onarım, kendi paragrafındaki bütün eski
             # kontrollerden geçmeli; başka paragraftaki ihlal onu maskelemez.
             degisen = {i for i, t in enumerate(yeni) if t != tr_paras[i]}
-            ihlal = sozluk_ihlali_paragraflari(glossary, yeni, en_paras, kosullar)
+            # Sözlük ve sapma denetimi paragraf başına bağımsız: yalnız değişenler denetlenir.
+            # 2167'de 1664 kayıtlık sözlükle bütün bölüm aday başına 2,3 sn, onarım başına ~30 sn tutuyordu.
+            d = sorted(degisen)
+            def yalniz_degisen(f, paras):
+                return {d[j]: v for j, v in f(glossary, [paras[i] for i in d],
+                                               [en_paras[i] for i in d], kosullar).items()}
+            ihlal = yalniz_degisen(sozluk_ihlali_paragraflari, yeni)
             kalan = ingilizce_kalinti(yeni, en_paras, glossary)
             # Onarım, değiştirdiği paragrafa yabancı ALFABE de getiremez.
             yabanci = alfabe_kalintisi(yeni, en_paras)
@@ -2553,8 +2559,8 @@ def _translate_chapter_impl(
                     or degisen.intersection(yabanci)):
                 return False
             # Onarım, değiştirdiği paragrafa YENİ karşılık sapması getiremez.
-            simdi = karsilik_sapmasi_paragraflari(glossary, tr_paras, en_paras, kosullar)
-            sonra = karsilik_sapmasi_paragraflari(glossary, yeni, en_paras, kosullar)
+            simdi = yalniz_degisen(karsilik_sapmasi_paragraflari, tr_paras)
+            sonra = yalniz_degisen(karsilik_sapmasi_paragraflari, yeni)
             if any(len(sonra.get(i, {})) > len(simdi.get(i, {})) for i in degisen):
                 return False
             if anlam_denetimi:
