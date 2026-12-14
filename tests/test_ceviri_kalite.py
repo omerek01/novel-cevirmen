@@ -657,3 +657,11 @@ def test_karsilastirmada_eski_secilen_onarim_reddedilir_yeni_secilen_kabul_edili
     kars = [v for a, v in uret.cagrilar if a == "kalite_karsilastirma"][0]["adaylar"]
     assert [(x["paragraf"], x["eski"], x["yeni"]) for x in kars] == [(0, ilk[0], a0), (1, ilk[1], a1)]
     assert kars[0]["hedef_sorunlar"] == ["Anlam kayması."]
+
+
+def test_kisa_paragrafta_dogru_duzeltme_asiri_degisim_sayilmaz():
+    q = kalite()
+    assert q._onay_gecerli("Gülümsemesini yuttu.", "Gülmesini bastırdı.", "She swallowed a laugh.")
+    uzun = "Kararlarımı sana karşı haklı çıkarmam gerektiği ne zamandan beri böyle oldu, söyle bana Yükselmiş Jest?"
+    assert len(uzun) < q.KISA_PARAGRAF
+    assert not q._onay_gecerli(uzun * 2, "Tamamen başka bir metin yazıldı ve hiçbir benzerlik kalmadı. " * 3, "x")

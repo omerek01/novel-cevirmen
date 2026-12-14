@@ -257,10 +257,16 @@ def _veri(en, tr, sozluk, kosullar, onceki_tr=None):
     return {"hedefler": hedefler, "sozluk": sozluk, "kosullar": kosullar}
 
 
+# Kısa paragrafta tek sözcüklük doğru düzeltme bile benzerliği .65'in altına indiriyor
+# (2026-12-14: "Gülümsemesini yuttu." -> "Gülmesini bastırdı." .62 ile reddedildi).
+KISA_PARAGRAF = 120
+
+
 def _onay_gecerli(once: str, sonra, kaynak: str) -> bool:
     return (isinstance(sonra, str) and bool(sonra.strip()) and "\n\n" not in sonra
             and not re.search(r"\[\[\d+\]\]", sonra) and len(sonra) >= len(kaynak) * .70
-            and difflib.SequenceMatcher(None, once, sonra, autojunk=False).ratio() >= .65)
+            and difflib.SequenceMatcher(None, once, sonra, autojunk=False).ratio()
+            >= (.65 if len(once) >= KISA_PARAGRAF else .45))
 
 
 def _sozcukler(metin: str) -> str:
