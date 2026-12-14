@@ -1455,6 +1455,7 @@ MAX_WORDS_PER_CHUNK = 2800
 # JSON bozulur ve kurtarma ayrıştırıcısına düşeriz (hizalama kaybı). Türkçe çeviri
 # İngilizce kaynaktan ~1.4x token tutar; 2800 kelimelik parça için bolca pay bırakır.
 MAX_OUTPUT_TOKENS = 32768
+KALITE_DENETIM_TOKEN = 6144  # paragraf paketi denetim yanıtı için yeterli; bkz. kalite_uret
 # DÜŞÜNME (thinking) MODELİN VARSAYILANINDA (2026-09-23, sunucu verisiyle ölçüldü).
 # `None` = `thinking_config` HİÇ gönderilmez. 2026-09-22'de 0 yapılmıştı: ölçüm
 # (yalnız gemini-2.5-flash, iki bölüm) hizalama, sözlük ihlali ve kalıntıyı
@@ -2513,9 +2514,11 @@ def _translate_chapter_impl(
         def kalite_uret(user, system, asama):
             from contextlib import nullcontext
             sema_baglami = yanit_semasi(None) if "_YANIT_SEMASI" in globals() else nullcontext()
+            # Paket denetimi/doğrulama/karşılaştırma yanıtı kısa bir JSON'dur; Gemma döngüye girince
+            # 32K token yazıp tek çağrıda 5 dk harcıyordu (2026-12-14 ölçümü, 304 sn). Onarım tam sınırda kalır.
+            sinir = KALITE_DENETIM_TOKEN if asama != "kalite_onarimi" else MAX_OUTPUT_TOKENS
             with api_durum.baglam(asama=asama), sema_baglami:
-                return _izli_uret(client_factory, models, user, system=system,
-                                               max_tokens=MAX_OUTPUT_TOKENS)
+                return _izli_uret(client_factory, models, user, system=system, max_tokens=sinir)
         def kabul_kontrolu(yeni):
             # Kabul edilen her onarım, kendi paragrafındaki bütün eski
             # kontrollerden geçmeli; başka paragraftaki ihlal onu maskelemez.
