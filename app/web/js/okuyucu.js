@@ -635,7 +635,7 @@ export function kunyeAlanlari(data) {
     // null = damgasız eski bölüm: bilinmiyor, hiçbir şey söylenmez.
     sozlukDegisen: Array.isArray(data.sozluk_degisen) ? data.sozluk_degisen : null,
     // Bu bölümde geçen KOŞULLU / ek anlamlı kayıtlar: deterministik denetim dışı.
-    // Künye "sözlüğe uyuldu" DİYEMEZ; "bağlam nedeniyle denetlenmedi" der (belge).
+    // Künyede gösterilmez: "bağlam nedeniyle denetlenmedi" satırı 2026-11-01'de kaldırıldı (kullanıcı kararı).
     kosulluDenetlenmeyen: data.kosullu_denetlenmeyen || [],
     // Süre dökümü: toplam, aşama ve model başına süre (eski bölümlerde null).
     sureDokumu: data.sure_dokumu || null,

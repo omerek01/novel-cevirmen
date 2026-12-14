@@ -164,18 +164,6 @@ def test_ayri_kayit_dugmesi_bagli_yazimi_ana_kayda_yazdirmaz(sayfa):
     expect(sayfa.locator("#terimEkDurum")).to_contain_text("Ayır")
     expect(sayfa.locator("#terimKaynak")).to_have_value("Nightingale")
 
-
-def test_kunyede_kosullu_kayit_denetlenmedi_notu(sayfa):
-    tohum.kitap(bolum_sayisi=1)
-    tohum.sozluk(SLUG, {"Silver Tower": "Gümüş Kule"}, {"Silver Tower": "yalnız yapı adı"})
-    sayfa.goto(sayfa.taban + "/")
-    sayfa.locator("#shelves .spine[data-slug]").first.click()
-    sayfa.locator("#chapterList .chapter-row").last.click()
-    kunye = sayfa.locator("#readerBody .kunye").first
-    kunye.locator("summary").click()
-    expect(kunye.locator(".kunye-denetlenmedi")).to_contain_text("Silver Tower")
-
-
 def test_inceleme_listesi_guncellenirken_kendiliginden_tazelenir(sayfa):
     # Sunucu ağır kısmı arka planda tazelerken saklı listeyle `guncelleniyor` döner;
     # arayüz bunu gösterip listeyi yeniden istemeli (2026-10-13).

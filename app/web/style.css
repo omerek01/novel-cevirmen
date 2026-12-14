@@ -2182,7 +2182,6 @@ html { scroll-padding-top: 5rem; }
 .terim-satir-ekle .pill,
 .terim-anlam .pill { min-height: var(--tap); }
 .terim-anlam { display: flex; flex-wrap: wrap; gap: var(--s-sm); margin-bottom: var(--s-sm); }
-.kunye-denetlenmedi { color: var(--ink-soft); font-style: italic; }
 .terim-eylem-sag { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-sm); margin-left: auto; align-items: center; min-width: 0; }
 /* Katlanır başlıkların İŞARETİ: `display:flex` tarayıcının üçgenini siler; açık/kapalı
    olduğu başka hiçbir yerden anlaşılmıyordu (görsel doğrulamada fark edildi). */
