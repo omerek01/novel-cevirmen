@@ -63,6 +63,25 @@ def test_kunyeden_onarim_onerisi_kabul_edilince_paragraf_degisir(sayfa):
     assert sayfa.evaluate("document.documentElement.scrollWidth") <= 390
 
 
+
+def test_kunyedeki_suphe_paragrafi_gosterir_ve_metne_goturur(sayfa):
+    # 2026-12-14: okur önerinin hangi paragrafta olduğunu görmeden doğruluğunu anlayamıyordu.
+    url, tr = _hazirla(sayfa)
+    with sqlite3.connect(db.db_path()) as c:
+        en = c.execute("SELECT source_text FROM chapters WHERE url=?", (url,)).fetchone()[0]
+    _bolumu_ac(sayfa)
+    expect(sayfa.locator("#readerBody p[data-idx='0']")).to_have_class("supheli-paragraf")
+    expect(sayfa.locator("#readerBody p[data-idx='1']")).not_to_have_class("supheli-paragraf")
+    kart = sayfa.locator("#readerBody .kunye").first
+    kart.locator("summary").click()
+    kutu = kart.locator(".suphe-paragraf")
+    expect(kutu.locator(".suphe-tr")).to_have_text(tr[0])
+    kutu.get_by_role("button", name="İngilizcesi").click()
+    expect(kutu.locator(".suphe-en")).to_have_text(en.split("\n\n")[0].strip())
+    kutu.get_by_role("button", name="Metinde göster").click()
+    expect(sayfa.locator("#readerBody p[data-idx='0']")).to_have_class("supheli-paragraf suphe-flas")
+    assert sayfa.evaluate("document.documentElement.scrollWidth") <= 390
+
 def test_onay_bekleyen_terim_soylenir_ve_onaylaninca_yeniden_istenir(sayfa):
     # Tutulan kayıt prompt'a girmez (canlı vaka 1978: Pièce de Résistance → "Başyapıt");
     # öneri bunu söyler, düğme kaydı GERÇEK uçla onaylar ve öneriyi yeniden ister.
@@ -199,3 +218,18 @@ def test_ceviri_kurallari_ekrani_listeler_ve_iki_dokunusla_siler(sayfa):
     expect(alarm.locator(".kurallar-sayi")).to_have_text("(0)")
     assert kalip_kurali.geri_bildirim(slug)["yanlis_alarmlar"] == []
     sayfa.screenshot(path=r"C:\Users\OMEREK\AppData\Local\Temp\claude\s\274263934749\scratchpad\kurallar_ekrani.png")
+
+
+def test_ingilizce_eslesmesi_yoksa_sessizce_yeniden_cevrilmez_sorulur(sayfa):
+    # 2167: kaynak istemek bölümü 3,5 dk yeniden çevirip okunan metni değiştiriyordu.
+    url, tr = _hazirla(sayfa)
+    with sqlite3.connect(db.db_path()) as c:
+        c.execute("UPDATE chapters SET source_text=NULL WHERE url=?", (url,))
+    yenileme = []
+    sayfa.on("request", lambda r: yenileme.append(r.url) if "refresh=1" in r.url else None)
+    _bolumu_ac(sayfa)
+    sayfa.locator("#readerBody p[data-idx='1']").dblclick()
+    expect(sayfa.locator("#readerBody .source-empty")).to_contain_text("İngilizce eşleşmesi yok")
+    expect(sayfa.get_by_role("button", name="Bölümü yeniden çevir")).to_be_visible()
+    expect(sayfa.locator("#readerBody p[data-idx='1']")).to_have_text(tr[1])
+    assert yenileme == []

@@ -787,9 +787,12 @@ export function renderParagraphs(entry, query) {
   // öbekler soluklaşır (geri bakmak yine mümkün). İkisi de öbek kumandasından açılır.
   art.classList.toggle("blok", boy > 0 && !!settings.obekBlok);
   art.classList.toggle("golge", boy > 0 && !!settings.obekGolge);
+  // Künyede şüphe bildirilen paragraflar metinde de işaretlenir: okur neyin konuşulduğunu görsün.
+  const supheli = new Set((entry.ceviriKalitesi?.supheli || []).map((b) => b.paragraf));
   entry.paras.forEach((para, i) => {
     const p = document.createElement("p");
     p.dataset.idx = i;
+    if (supheli.has(i)) p.classList.add("supheli-paragraf");
     if (q || boy) paragrafCiz(p, para, boy ? sabitObekler(para, boy) : null, q);
     else p.textContent = para;
     art.appendChild(p);
@@ -984,6 +987,61 @@ export function sureBolumu(entry) {
   return bolum;
 }
 
+// Şüphe satırının altındaki paragraf kutusu: Türkçe metin, istenirse İngilizcesi, metne git.
+function suphePargrafi(entry, i) {
+  const kutu = document.createElement("div");
+  kutu.className = "suphe-paragraf";
+  const tr = document.createElement("blockquote");
+  tr.className = "suphe-tr";
+  tr.lang = "tr";
+  tr.textContent = entry.paras?.[i] || "";
+  kutu.appendChild(tr);
+  const en = document.createElement("blockquote");
+  en.className = "suphe-en";
+  en.lang = "en";
+  en.hidden = true;
+  kutu.appendChild(en);
+  const eylem = document.createElement("div");
+  eylem.className = "suphe-eylem";
+  const enDugme = document.createElement("button");
+  enDugme.type = "button";
+  enDugme.className = "pill suphe-dugme";
+  enDugme.textContent = "İngilizcesi";
+  enDugme.addEventListener("click", async () => {
+    if (!en.hidden) { en.hidden = true; return; }
+    if (!entry.source?.[i]) {
+      enDugme.disabled = true;
+      en.textContent = "İngilizce getiriliyor…";
+      en.hidden = false;
+      try {
+        const res = await fetch(`/api/chapter?url=${encodeURIComponent(entry.url)}&source=1&track=0`);
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        const src = data.source ? data.source.split(/\n\n+/).map((x) => x.trim()) : [];
+        if (src.length) entry.source = src;
+      } catch { /* aşağıda "yok" yazılır */ }
+      enDugme.disabled = false;
+    }
+    en.textContent = entry.source?.[i] || "Bu paragrafın İngilizcesi yok.";
+    en.hidden = false;
+  });
+  const git = document.createElement("button");
+  git.type = "button";
+  git.className = "pill suphe-dugme";
+  git.textContent = "Metinde göster";
+  git.addEventListener("click", () => {
+    const p = entry.el?.querySelector(`p[data-idx="${i}"]`);
+    if (!p) return;
+    p.scrollIntoView({ behavior: "smooth", block: "center" });
+    p.classList.remove("suphe-flas");
+    void p.offsetWidth; // animasyonu yeniden başlat
+    p.classList.add("suphe-flas");
+  });
+  eylem.append(enDugme, git);
+  kutu.appendChild(eylem);
+  return kutu;
+}
+
 export function kunyeKarti(entry) {
   const motor = entry.engine;
   const terimler = entry.addedTerms || {};
@@ -1101,6 +1159,8 @@ export function kunyeKarti(entry) {
     satir.className = "gloss-hint kunye-satir";
     satir.textContent = `Paragraf ${bulgu.paragraf + 1}: ${bulgu.aciklama} (otomatik değiştirilmedi)`;
     govde.appendChild(satir);
+    // Okur bulgunun doğru olup olmadığını paragrafı görmeden anlayamaz (2026-12-14).
+    if (Number.isInteger(bulgu.paragraf)) govde.appendChild(suphePargrafi(entry, bulgu.paragraf));
     // Ö4: şüpheli paragraf için hedefli onarım önerisi; okur kabul etmeden yazılmaz.
     if (entry.url && Number.isInteger(bulgu.paragraf)) {
       const oneri = oneriDugmesi(entry.url, bulgu.paragraf, "onar", { mevcutGoster: true });
@@ -1751,6 +1811,26 @@ export function insertSourceLine(p, text, extraClass) {
   return div;
 }
 
+// Hizalı İngilizce yok (paragraf eşleşmesi kurulamamış ya da eski bölüm). Sunucu artık
+// sessizce yeniden çevirmiyor (2026-12-14, 2167): okur isterse yeniden çeviriyi kendisi başlatır.
+function kaynakYokSatiri(p, entry) {
+  const satir = insertSourceLine(
+    p, "Bu bölümde paragrafların İngilizce eşleşmesi yok. Yeniden çevrilirse kurulur (2–3 dk sürebilir).",
+    "source-empty");
+  if (!entry) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "pill kaynak-yeniden-cevir";
+  b.textContent = "Bölümü yeniden çevir";
+  b.addEventListener("click", () => {
+    satir.remove();
+    b.remove();
+    bildir("Bölüm yeniden çevriliyor; bitince metin yenilenir.");
+    retranslateChapter(entry);
+  });
+  satir.after(b);
+}
+
 export async function loadSourceForChapter(p, idx, url) {
   if (!url || sourceLoading) return;
   sourceLoading = true;
@@ -1764,7 +1844,7 @@ export async function loadSourceForChapter(p, idx, url) {
     if (entry) entry.source = src;
     note.remove();
     if (src[idx]) insertSourceLine(p, src[idx], "");
-    else insertSourceLine(p, "Bu bölüm için İngilizce kaynak yok.", "source-empty");
+    else kaynakYokSatiri(p, entry);
   } catch {
     note.textContent = "İngilizce getirilemedi.";
     note.classList.add("source-empty");
