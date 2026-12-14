@@ -2350,6 +2350,33 @@ def _translate_chapter_impl(
             if kaynak and hedef and kaynak not in glossary:
                 new_terms.setdefault(kaynak, hedef)
         chunk_tr = _split_by_markers(result["translation"], len(chunk_en))
+        kismi = (_kismi_isaretler(result.get("translation") or "", len(chunk_en))
+                 if chunk_tr is None and os.getenv("CEVIRI_HIZALAMA_ONARIM", "1") != "0" else None)
+        if kismi:
+            # KISMİ EŞLEŞME ONARIMI (2026-12-14): yalnız işareti bozuk paragraflar yeniden çevrilir.
+            sagl, sira = kismi
+            try:
+                with api_durum.baglam(asama="hizalama_onarimi"):
+                    yeniden = _translate_chunk(
+                        client_factory, models, [chunk_en[k - 1] for k in sira], glossary,
+                        prev_tail, kosullar, ipucu)
+            except Exception:  # noqa: BLE001 — best-effort: aşağıdaki bütün-parça onarımı dener
+                yeniden = None
+            parcalar = _split_by_markers((yeniden or {}).get("translation") or "", len(sira))
+            if parcalar is not None:
+                aday = [sagl.get(k) for k in range(1, len(chunk_en) + 1)]
+                for k, t in zip(sira, parcalar):
+                    aday[k - 1] = t
+                if not kisalmis_mi(uzunluk_orani("\n\n".join(aday), chunk)):
+                    chunk_tr = aday
+                    if yeniden.get("model"):
+                        used_models[yeniden["model"]] = None
+                    for name in yeniden.get("detected_names") or []:
+                        if name and name not in glossary:
+                            new_names.add(name)
+                    for kaynak, hedef in (yeniden.get("detected_terms") or {}).items():
+                        if kaynak and hedef and kaynak not in glossary:
+                            new_terms.setdefault(kaynak, hedef)
         if chunk_tr is None and os.getenv("CEVIRI_HIZALAMA_ONARIM", "1") != "0":
             # HİZALAMA ONARIMI (2026-10-16, Faz A5; kör nokta K7): hizalama tutmayan
             # parça bütün paragraf denetimlerinden (sözlük, kalıntı, karşılık, sayı,
@@ -2985,6 +3012,45 @@ def _split_by_markers(translation: str, n: int) -> list[str] | None:
         return None
     out = [parts[k] for k in range(1, n + 1)]
     return None if any(not s for s in out) else out
+
+
+KISMI_HIZALAMA_SINIRI = 1 / 3  # bozuk paragraf oranı bunu aşarsa bütün parça yeniden çevrilir
+
+
+def _kismi_isaretler(translation: str, n: int) -> tuple[dict[int, str], list[int]] | None:
+    """İşaretleri bozuk çeviride SAĞLAM paragraflar ve yeniden çevrilecek sıra numaraları (1..n).
+
+    2026-12-14 (2167): tek bir eksik/birleşik işaret 68 paragrafın tamamını eşleşmesiz bırakıyor,
+    kalite denetimi hiç koşmuyordu. Eksik işaretin metni çoğunlukla bir önceki paragrafa yapışır,
+    o yüzden ondan önceki paragraf da onarılır; tekrar eden, sırası bozuk ya da aralık dışı işaret
+    çevresiyle birlikte onarılır. İşaret hiç yoksa ya da bozukluk çok yaygınsa None.
+    """
+    matches = list(MARKER_RE.finditer(translation or ""))
+    if not matches or n <= 0:
+        return None
+    parcalar: dict[int, list[str]] = {}
+    bozuk: set[int] = set()
+    onceki = 0
+    for i, m in enumerate(matches):
+        k = int(m.group(1))
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(translation)
+        seg = translation[m.end():end].strip()
+        if not 1 <= k <= n or k <= onceki:
+            bozuk.update(x for x in (onceki, k) if 1 <= x <= n)
+            continue
+        parcalar.setdefault(k, []).append(seg)
+        onceki = k
+    for k in range(1, n + 1):
+        segs = parcalar.get(k)
+        if not segs or len(segs) > 1 or not segs[0]:
+            bozuk.add(k)
+            if not segs:
+                j = max((x for x in parcalar if x < k), default=0)
+                if j:
+                    bozuk.add(j)
+    if not bozuk or len(bozuk) > max(3, int(n * KISMI_HIZALAMA_SINIRI)):
+        return None
+    return {k: parcalar[k][0] for k in range(1, n + 1) if k not in bozuk}, sorted(bozuk)
 
 
 def _strip_markers(text: str) -> str:
