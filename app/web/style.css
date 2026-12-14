@@ -1218,8 +1218,12 @@ dialog.modal .modal-card { max-height: calc(100dvh - 2.4rem); overflow-y: auto; 
   letter-spacing: 0.06em;
   cursor: pointer;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  /* %200 büyütmede (195 px) "İNCELENECEKLER (n)" tek sözcük sığmıyor, belgeyi 5 px taşırıyordu. */
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .style-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .style-badge {
