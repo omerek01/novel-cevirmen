@@ -44,6 +44,11 @@ def temizle() -> None:
                 conn.execute(f"DELETE FROM {tablo}")
             except sqlite3.OperationalError:
                 pass
+        try:
+            # Genel tohum kuralları (book_slug NULL) tablo kurulurken bir kez yazılır, kalır.
+            conn.execute("DELETE FROM kalip_kurali WHERE book_slug IS NOT NULL")
+        except sqlite3.OperationalError:
+            pass
         conn.commit()
     finally:
         conn.close()

@@ -170,3 +170,32 @@ def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kural_penceresi(sayfa)
     expect(pencere.get_by_role("button", name="Kuralı kaydet")).to_be_visible()
     pencere.get_by_role("button", name="Vazgeç").click()
     expect(pencere).to_be_hidden()
+
+
+def test_ceviri_kurallari_ekrani_listeler_ve_iki_dokunusla_siler(sayfa):
+    from core import kalip_kurali
+    tohum.kitap(bolum_sayisi=1)
+    slug = "gumus-kule"
+    kalip_kurali.geri_bildirim_ekle(slug, "yanlis_alarm", "Anvil of Valor", "Valor'lu Anvil", "özel ad")
+    kalip_kurali.geri_bildirim_ekle(slug, "yanlis_oneri", "He nodded.", "Başını salladı.", "anlam kaydı")
+    sayfa.goto(sayfa.taban + "/")
+    sayfa.locator("#shelves .spine[data-slug]").first.click()
+    sayfa.locator("#bookMore > summary").click()
+    sayfa.locator("#kurallarBtn").click()
+    modal = sayfa.locator("#kurallarModal")
+    expect(modal).to_be_visible()
+    expect(modal.locator(".kurallar-bolum")).to_have_count(3)
+    expect(modal.locator(".kurallar-bolum").nth(0).locator(".kurallar-kalem")).to_have_count(3)
+    expect(modal.locator(".kurallar-etiket").first).to_have_text("Bütün kitaplarda geçerli")
+    alarm = modal.locator(".kurallar-bolum").nth(1)
+    expect(alarm.locator(".kurallar-kaynak")).to_have_text("Anvil of Valor")
+    sil = alarm.locator(".kurallar-sil")
+    sil.click()
+    expect(sil).to_have_text("Emin misin? Sil")
+    assert kalip_kurali.geri_bildirim(slug)["yanlis_alarmlar"]
+    sil.click()
+    expect(alarm.locator(".kurallar-kalem")).to_have_count(0)
+    expect(alarm.locator(".kurallar-bos")).to_be_visible()
+    expect(alarm.locator(".kurallar-sayi")).to_have_text("(0)")
+    assert kalip_kurali.geri_bildirim(slug)["yanlis_alarmlar"] == []
+    sayfa.screenshot(path=r"C:\Users\OMEREK\AppData\Local\Temp\claude\s\274263934749\scratchpad\kurallar_ekrani.png")

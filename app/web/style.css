@@ -3120,3 +3120,29 @@ body.obek-ayarliyor .yoklama-serit { bottom: calc(132px + env(safe-area-inset-bo
 
 /* Çeviri beklerken "İptal" (canli-durum.js): bekleme yazısının yanında küçük düğme. */
 .iptal-dugme { margin-left: 0.4em; padding: 0.15em 0.7em; font-size: 0.85em; vertical-align: middle; }
+
+/* ÇEVİRİ KURALLARI penceresi (kitap sayfası → Diğer işlemler) */
+.kurallar-kart { max-width: 34rem; }
+.kurallar-bolum { margin: 0 0 1.1rem; }
+.kurallar-baslik { margin: 0 0 0.15rem; font: 800 0.8rem var(--sans); letter-spacing: 0.08em;
+  text-transform: uppercase; }
+.kurallar-sayi { color: var(--ink-soft); font-weight: 600; }
+.kurallar-not { margin: 0 0 0.5rem; font-size: 0.82rem; }
+.kurallar-bos { margin: 0; font-style: italic; }
+.kurallar-liste { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border, var(--line)); }
+.kurallar-kalem { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.7rem 0;
+  border-bottom: 1px solid var(--border, var(--line)); }
+.kurallar-govde { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.kurallar-govde p { margin: 0 0 0.3rem; }
+.kurallar-govde .kural-ayrinti { margin: 0.2rem 0 0.3rem; font-size: 0.85rem; }
+.kurallar-aciklama { font-family: var(--book); }
+.kurallar-kaynak { font: italic 0.92rem/1.4 var(--book); color: var(--ink-soft); }
+.kurallar-ceviri { font: 0.95rem/1.4 var(--book); }
+.kurallar-etiket { font: 700 0.72rem var(--sans); letter-spacing: 0.05em; color: var(--accent); }
+.kurallar-sil { flex: 0 0 auto; min-height: 44px; }
+.kurallar-sil[data-emin] { color: var(--on-accent, #fff); background: var(--stamp); border-color: var(--stamp); }
+.kurallar-neden { font: 0.82rem/1.4 var(--sans); color: var(--ink-soft); }
+.kurallar-teknik { margin: 0 0 0.3rem; font: 0.78rem var(--sans); color: var(--ink-soft); }
+.kurallar-teknik summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.kurallar-teknik code { display: block; font: 0.78rem/1.4 ui-monospace, "Cascadia Mono", monospace;
+  overflow-wrap: anywhere; }

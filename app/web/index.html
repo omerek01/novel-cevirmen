@@ -100,7 +100,7 @@
         <button id="offlinePersistBtn" class="pill" hidden>Kalıcı depolama iste</button>
       </div>
       <details id="bookMore" class="book-more">
-        <summary class="book-more-ozet">Diğer işlemler: durum, bölüm ekle, ePub, birleştir, sil</summary>
+        <summary class="book-more-ozet">Diğer işlemler: durum, bölüm ekle, ePub, kurallar, birleştir, sil</summary>
         <!-- D-B12: durum düzenleme yalnız burada; rafta sadece filtre çipleri. -->
         <div class="book-status-row">
           <span class="book-status-label">DURUM</span>
@@ -112,6 +112,7 @@
         </div>
         <button id="addChapterBtn" class="ghost-line-btn">BÖLÜM EKLE (METİN / URL) →</button>
         <button id="epubBtn" class="ghost-line-btn">ePub İNDİR →</button>
+        <button id="kurallarBtn" class="ghost-line-btn">ÇEVİRİ KURALLARI →</button>
         <button id="mergeBtn" class="ghost-line-btn">BAŞKA KİTAPLA BİRLEŞTİR →</button>
         <button id="deleteBookBtn" class="ghost-line-btn danger-line">KİTABI SİL →</button>
       </details>
@@ -481,6 +482,18 @@
       <div class="modal-actions">
         <button id="kuralVazgec" class="pill" type="button">Vazgeç</button>
         <button id="kuralKaydet" class="next-btn" type="button" hidden>Kuralı kaydet</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ÇEVİRİ KURALLARI: kayıtlı kalıp kuralları ve okur geri bildirimleri, silinebilir -->
+  <dialog id="kurallarModal" class="modal" aria-labelledby="kurallarModal-baslik">
+    <div class="modal-card kurallar-kart">
+      <h3 id="kurallarModal-baslik" class="modal-title">ÇEVİRİ KURALLARI</h3>
+      <p id="kurallarDurum" class="modal-hint" aria-live="polite"></p>
+      <div id="kurallarIcerik"></div>
+      <div class="modal-actions">
+        <button id="kurallarKapat" class="pill" type="button">Kapat</button>
       </div>
     </div>
   </dialog>
