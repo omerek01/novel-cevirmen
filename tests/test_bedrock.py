@@ -53,29 +53,6 @@ def test_istek_mantle_ucuna_oneksiz_model_ve_orta_dusunme_ile_gider(monkeypatch)
     assert kw["headers"]["Authorization"] == "Bearer br_test"
     assert kw["json"]["model"] == "google.gemma-4-31b"
     assert kw["json"]["reasoning_effort"] == "medium"  # Gemini'deki `minimal` zayıf bulundu
-    # Kullanıcı isteği (2026-12-14): Gemma 4 model kartının örneklemesi, JSON'suz çeviri.
-    assert kw["json"]["temperature"] == 1.0 and kw["json"]["top_p"] == 0.95
-    assert "response_format" not in kw["json"]
-    sistem = kw["json"]["messages"][0]["content"]
-    assert translate.DUZ_METIN_TALIMATI in sistem and "detected_" not in sistem
-    assert sistem.endswith(translate.ROMAN_DILI)
-
-
-def test_gemmada_ceviri_disi_json_gorevi_json_kalir(monkeypatch):
-    """Ayrı terim çıkarma gibi görevler aynı modelde JSON kipinde, talimatı değişmeden gider."""
-    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
-    istekler = []
-
-    def stream(method, url, **kw):
-        istekler.append(kw)
-        return _SahteAkis(satirlar=_akis_satirlari('{"detected_names": []}'))
-
-    monkeypatch.setattr(translate.httpx, "stream", stream)
-    translate._generate_with_fallback(_fabrika_kullanilmamali, (GEMMA,), "p",
-                                      system=translate.TERIM_CIKARMA_INSTRUCTION)
-    govde = istekler[0]["json"]
-    assert govde["response_format"] == {"type": "json_object"}
-    assert govde["messages"][0]["content"] == translate.TERIM_CIKARMA_INSTRUCTION
 
 
 @pytest.mark.parametrize("ad", ["bedrock/qwen.qwen3-235b-a22b-2507", "bedrock/openai.gpt-oss-120b"])
@@ -94,9 +71,6 @@ def test_qwen_ve_gpt_oss_v1_yoluna_dusunme_alanisiz_gider(monkeypatch, ad):
     assert model == ad and url == translate.BEDROCK_URL_V1
     assert kw["json"]["model"] == ad.removeprefix("bedrock/")
     assert "reasoning_effort" not in kw["json"]
-    # Gemma'nın düz metin ve sıcaklık ayarı ötekilere sızmaz.
-    assert kw["json"]["response_format"] == {"type": "json_object"} and kw["json"]["temperature"] == 0.3
-    assert kw["json"]["messages"][0]["content"] == translate.SYSTEM_INSTRUCTION
 
 
 def test_503te_bir_kez_daha_denenir(monkeypatch):
@@ -126,10 +100,9 @@ def test_karma_secenek_qwen_olarak_v1_yoluna_gider(monkeypatch):
     assert kw["json"]["model"] == "qwen.qwen3-235b-a22b-2507"
 
 
-def _sahte_ceviri(monkeypatch, yanitlar, cikarilan=None, duz=False):
-    """`_generate_with_fallback`'i sahteler: çeviri istekleri sırayla `yanitlar`ı (`duz` ise
-    JSON'suz), ayrı terim çıkarma isteği `cikarilan`ı döner. Çağrılar (zincir, istem, sistem)
-    olarak kaydedilir."""
+def _sahte_ceviri(monkeypatch, yanitlar, cikarilan=None):
+    """`_generate_with_fallback`'i sahteler: çeviri istekleri sırayla `yanitlar`ı, ayrı terim
+    çıkarma isteği `cikarilan`ı döner. Çağrılar (zincir, istem, sistem) olarak kaydedilir."""
     import json
     cagrilar = []
 
@@ -143,7 +116,7 @@ def _sahte_ceviri(monkeypatch, yanitlar, cikarilan=None, duz=False):
                      "detected_names": ["Knights"], "detected_terms": {"Throne room": "Taht odası"}}
 
         class _Y:
-            text = govde["translation"] if duz and "translation" in govde else json.dumps(govde)
+            text = json.dumps(govde)
         return _Y(), models[0]
 
     monkeypatch.setattr(translate, "_generate_with_fallback", sahte)
@@ -210,25 +183,3 @@ def test_karma_secenekte_terim_cikarma_bozuksa_cevirmenin_listesi_kalir(monkeypa
     out = translate.translate_chapter(kaynak, api_key="k", glossary={}, models=(KARMA,))
     assert out["detected_terms"] == {"Throne room": "Taht odası"}
     assert out["terim_alani_eksik"] == 1
-
-
-def test_gemma_duz_metin_cevirir_terimleri_ayri_cagri_cikarir(monkeypatch, caplog):
-    """Gemma düz metin döner: çeviri alınır, ad/terimleri Gemma'nın ayrı çağrısı verir, eksik alan uyarısı çıkmaz."""
-    kaynak = "Gwyn entered the throne room.\n\nThe Knights bowed."
-    ceviri = "[[1]] Gwyn taht odasına girdi.\n\n[[2]] Şövalyeler eğildi."
-    cagrilar = _sahte_ceviri(monkeypatch, [ceviri], {"detected_names": ["Gwyn"], "detected_terms": {}},
-                             duz=True)
-    out = translate.translate_chapter(kaynak, api_key="k", glossary={}, models=(GEMMA,))
-    assert out["translation"] == "Gwyn taht odasına girdi.\n\nŞövalyeler eğildi."
-    cikarma = [c for c in cagrilar if c[2] == translate.TERIM_CIKARMA_INSTRUCTION]
-    assert len(cikarma) == 1 and cikarma[0][0][0] == GEMMA
-    assert out["detected_names"] == ["Gwyn"] and out["detected_terms"] == {}
-    assert not out.get("terim_alani_eksik")
-    assert "ad/terim alanları yok" not in caplog.text
-
-
-def test_duz_metin_talimati_yalniz_ceviri_sozlesmesini_degistirir():
-    duz = translate._duz_metin_sistemi(translate.SYSTEM_INSTRUCTION)
-    assert duz.startswith(translate.SYSTEM_INSTRUCTION.split(translate._JSON_CAPASI, 1)[0][:200])
-    assert translate._CEVIRI_JSON_CAPASI not in duz and "detected_" not in duz
-    assert translate._duz_metin_sistemi(translate.TERIM_CIKARMA_INSTRUCTION) is None
