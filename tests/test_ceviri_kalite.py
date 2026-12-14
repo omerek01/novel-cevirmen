@@ -685,3 +685,15 @@ def test_paragraf_denetiminde_iki_kez_bozuk_paket_duser_digerleri_denetlenir():
         return SimpleNamespace(text="{bozuk", candidates=[SimpleNamespace(finish_reason="STOP")]), "m"
     with pytest.raises(q.KaliteHatasi):
         q.denetle_ve_onar(list(tr), en, {}, {}, hep_bozuk, paragraf_denetimi=True)
+
+
+def test_sozlugun_kosulsuz_karsiligina_itiraz_eden_bulgu_duser():
+    # 2167 #51: sözlüğe uygun "Efendi Yıkım İzi" hata sayılmıştı.
+    from core.ceviri_kalite import sozluge_itiraz_mi
+    x = {"kaynak": "Master Wake of Ruin", "ceviri": "Efendi Yıkım İzi",
+         "aciklama": "'Wake of Ruin' kişinin ismi olduğu için 'Efendi Wake of Ruin' bırakılmalıydı."}
+    assert sozluge_itiraz_mi(x, {"Wake of Ruin": "Yıkım İzi"})
+    # Koşullu kayıtta denetçi haklı olabilir; terimden söz etmeyen bulgu da kalır.
+    assert not sozluge_itiraz_mi(x, {"Wake of Ruin": "Yıkım İzi"}, {"Wake of Ruin": "yalnız unvan"})
+    assert not sozluge_itiraz_mi(dict(x, aciklama="'ground his teeth' vurgusu düşmüş."),
+                                 {"Wake of Ruin": "Yıkım İzi"})

@@ -240,6 +240,27 @@ def denetim_ayir(veri: dict, en: list[str], tr: list[str]) -> dict:
     return sonuc
 
 
+def sozluge_itiraz_mi(x: dict, sozluk: dict, kosullar: dict | None = None) -> bool:
+    """Bulgu, sözlüğün KOŞULSUZ karşılığının kullanılmasını mı hata sayıyor?
+
+    Kullanıcı kararı (2026-12-14, 2167 #51): "Master Wake of Ruin" → "Efendi Yıkım İzi" sözlüğe
+    uygundu; denetçi sözlüğün kendisini sorguladı, onarım sözlüğü bozamadığı için öneri olarak
+    kaldı. Kaynak alıntısında sözlük terimi, çeviri alıntısında onun karşılığı geçiyor ve açıklama
+    o terimden ya da karşılıktan söz ediyorsa bulgu düşer. Koşullu kayıtta denetçi haklı olabilir.
+    """
+    kaynak = (x.get("kaynak") or "").lower()
+    ceviri = (x.get("ceviri") or "").lower()
+    aciklama = (x.get("aciklama") or "").lower()
+    for src, hedef in (sozluk or {}).items():
+        if not src or not hedef or src == hedef or src in (kosullar or {}):
+            continue
+        s, h = src.lower(), hedef.lower()
+        kok = h[:-1] if len(h) > 4 else h
+        if s in kaynak and kok in ceviri and (s in aciklama or kok in aciklama):
+            return True
+    return False
+
+
 def denetim_coz(veri: dict, en: list[str], tr: list[str]) -> list[dict]:
     """Katı doğrulayıcı: herhangi bir bozuk ya da kanıtsız bulguda KaliteHatasi."""
     sonuc = denetim_ayir(veri, en, tr)
@@ -453,6 +474,8 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
             if alarmlar:
                 ayrim = {k: ([x for x in v if not kalip_kurali.alarm_mi(x, alarmlar)] if isinstance(v, list) else v)
                          for k, v in ayrim.items()}
+            ayrim = {k: ([x for x in v if not sozluge_itiraz_mi(x, sozluk, kosullar)] if isinstance(v, list) else v)
+                     for k, v in ayrim.items()}
             gecersiz += ayrim["gecersiz"]
             gercek = lambda x: dict(x, paragraf=esleme[x["paragraf"] + bas] if esleme else x["paragraf"] + bas)
             ek = {} if tur is None else {"onarim_turu": tur}
