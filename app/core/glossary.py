@@ -2643,6 +2643,13 @@ def inceleme_ornekleri(satir: dict, ceviriler: dict[int, list[str]] | None = Non
     if satir.get("kaynak_cumle"):
         return [{"bolum": satir.get("first_chapter"), "metin": satir["kaynak_cumle"], "vurgu": hedef,
                  "dil": "tr"}]
+    if not en_out and satir.get("first_chapter") in (ceviriler or {}):
+        # Doğrulanmamış ve köken cümlesi kaydedilmemiş otomatik kayıt: ilk görüldüğü bölümün
+        # çevirisinde aranır (2026-12-14: bu kayıtların kartı alıntısız kalıyordu).
+        for paragraf in ceviriler[satir["first_chapter"]]:
+            bulunan = _cumle_bul(paragraf, hedef)
+            if bulunan:
+                return [{"bolum": satir["first_chapter"], "metin": bulunan[0], "vurgu": bulunan[1], "dil": "tr"}]
     return en_out
 
 
@@ -2651,7 +2658,8 @@ _CUMLE_SINIRI = re.compile(r"(?<=[.!?…])[\"'”’»]?\s+")
 
 def _cumle_bul(paragraf: str, terim: str) -> tuple[str, str] | None:
     """Paragraftaki, terimi (Türkçe ekli/yumuşamış biçimleri dahil) taşıyan ilk cümle ve eşleşen kısım."""
-    sozcukler = [w for w in re.split(r"\s+", (terim or "").strip()) if w]
+    # Kesme işaretli ek kökten ayrılır: "Klanı'nın" kayıtlıyken metinde "Klanı kompleksine" geçebilir.
+    sozcukler = [w for w in (re.split(r"['’]", x)[0] for x in re.split(r"\s+", (terim or "").strip())) if w]
     if not sozcukler:
         return None
     # Kök: son harf düşer (Kurdu/Kurt yumuşaması, ünlü düşmesi), ardından ek gelebilir.
@@ -2661,6 +2669,15 @@ def _cumle_bul(paragraf: str, terim: str) -> tuple[str, str] | None:
         m = desen.search(cumle)
         if m:
             return cumle.strip(), m.group(0)
+    return None
+
+
+def ornek_cumlesi(metin: str, terim: str) -> str | None:
+    """Metinde terimi (Türkçe ekli/yumuşamış biçimleriyle) taşıyan ilk cümle."""
+    for paragraf in (metin or "").split("\n\n"):
+        bulunan = _cumle_bul(paragraf, terim)
+        if bulunan:
+            return bulunan[0][:_METIN_SINIRI["kaynak_cumle"]]
     return None
 
 
@@ -2776,7 +2793,10 @@ def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict
         "ihlal_suphesi": 2, "karsilik_suphesi": 2, "sayi_uyumsuzlugu": 2, "politika": 2, "yakin_yazim": 3,
         "kalip_tutarsizligi": 4, "kardes_tutarsizligi": 4, "yeni_otomatik": 5,
     }
-    ceviriler = _ornek_cevirileri(book_slug, [satirlar[k] for k in nedenler])
+    ceviriler = _ornek_cevirileri(
+        book_slug, [satirlar[k] for k in nedenler],
+        ek_bolumler=[satirlar[k].get("first_chapter") for k in nedenler
+                     if not satirlar[k].get("kaynak_cumle") and isinstance(satirlar[k].get("first_chapter"), int)])
     liste = [{**satirlar[k], "nedenler": n, "ornekler": inceleme_ornekleri(satirlar[k], ceviriler)}
              for k, n in nedenler.items()]
     liste.sort(key=lambda x: (min(oncelik.get(n["tur"], 3) for n in x["nedenler"]), -(x.get("created_at") or 0)))

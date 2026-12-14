@@ -276,6 +276,12 @@ def _sozluge_isle(
     cumleler: dict[str, str] = {}
     for kaynak, karsilik in terimler.items():
         c = _translate_mod.cumle_bul(metin, karsilik or kaynak)
+        if not c and karsilik:
+            # Karşılık metinde başka bir ekle geçebilir ("Valor Klanı'nın kompleksi" kayıtlı,
+            # metinde "Valor Klanı kompleksine"): kök toleranslı arama, sonra İngilizce cümle.
+            # Bulunmayınca inceleme kartı alıntısız kalıyordu (2026-12-14, kullanıcı bildirimi).
+            c = (glossary.ornek_cumlesi(metin, karsilik)
+                 or _translate_mod.cumle_bul(kaynak_metin or "", kaynak))
         if c:
             cumleler[kaynak] = c
     for ad in adlar:

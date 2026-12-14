@@ -74,3 +74,23 @@ def test_set_kaynak_cumle_YALNIZ_bosa_yazar():
     r = {x["source"]: x for x in glossary.get_glossary_rows("kitap")}
     assert r["Sunny"]["kaynak_cumle"] == "İlk cümle."
     assert r["Nephis"]["kaynak_cumle"] == "Sonradan bulunan."
+
+
+def test_ekli_karsilik_ve_ingilizce_yedek_koken_cumlesi_olur():
+    # 2026-12-14: karşılık metinde başka ekle geçince köken cümlesi boş kalıyor,
+    # inceleme kartı alıntısız görünüyordu.
+    from core import pipeline
+    veri = {"translation": "Kapıdan geçtiler. Sonunda Valor Klanı kompleksine vardılar.",
+            "detected_terms": {"Clan Valor's compound": "Valor Klanı'nın kompleksi",
+                               "enchanted alloy": "büyülü alaşım"}}
+    pipeline._sozluge_isle("koken", veri, 7,
+                           "They passed the gate. The wall was made of enchanted alloy.")
+    r = {x["source"]: x["kaynak_cumle"] for x in glossary.get_glossary_rows("koken")}
+    assert r["Clan Valor's compound"] == "Sonunda Valor Klanı kompleksine vardılar."
+    assert r["enchanted alloy"] == "The wall was made of enchanted alloy."
+
+
+def test_inceleme_karti_koken_cumlesi_yoksa_ilk_bolum_cevirisinden_bulur():
+    satir = {"source": "anomaly", "target": "anomali", "first_chapter": 3, "kaynak_cumle": None}
+    o = glossary.inceleme_ornekleri(satir, {3: ["Hiçbir şey yoktu.", "Bu bir anomaliydi, dedi."]})
+    assert o == [{"bolum": 3, "metin": "Bu bir anomaliydi, dedi.", "vurgu": "anomaliydi", "dil": "tr"}]
