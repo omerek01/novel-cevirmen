@@ -2607,7 +2607,8 @@ ORNEK_EN_COK = 2
 ORNEK_UZUNLUK = 600
 
 
-def inceleme_ornekleri(satir: dict, ceviriler: dict[int, list[str]] | None = None) -> list[dict]:
+def inceleme_ornekleri(satir: dict, ceviriler: dict[int, list[str]] | None = None,
+                       kaynaklar: dict[int, list[str]] | None = None) -> list[dict]:
     """İnceleme kartında gösterilecek örnek CÜMLELER: [{"bolum", "metin", "vurgu", "dil"}].
 
     Kullanıcı kararı (2026-11-24): kart terimin nasıl kullanıldığını Türkçe ve yalnız geçtiği cümleyle
@@ -2650,6 +2651,11 @@ def inceleme_ornekleri(satir: dict, ceviriler: dict[int, list[str]] | None = Non
             bulunan = _cumle_bul(paragraf, hedef)
             if bulunan:
                 return [{"bolum": satir["first_chapter"], "metin": bulunan[0], "vurgu": bulunan[1], "dil": "tr"}]
+        # Karşılık çeviride hiç geçmiyorsa (başka yazılmış): ilk bölümün İngilizce kaynağındaki cümle.
+        for paragraf in (kaynaklar or {}).get(satir["first_chapter"]) or []:
+            bulunan = _cumle_bul(paragraf, satir["source"])
+            if bulunan:
+                return [{"bolum": satir["first_chapter"], "metin": bulunan[0], "vurgu": bulunan[1], "dil": "en"}]
     return en_out
 
 
@@ -2681,8 +2687,9 @@ def ornek_cumlesi(metin: str, terim: str) -> str | None:
     return None
 
 
-def _ornek_cevirileri(book_slug: str, satirlar: list[dict], ek_bolumler=()) -> dict[int, list[str]]:
-    """Örnek cümleler için gereken bölümlerin çeviri paragrafları, TEK sorguyla."""
+def _ornek_cevirileri(book_slug: str, satirlar: list[dict], ek_bolumler=(),
+                     sutun: str = "translation") -> dict[int, list[str]]:
+    """Örnek cümleler için gereken bölümlerin çeviri (ya da `source_text`) paragrafları, TEK sorguyla."""
     gerekli = {int(n) for n in ek_bolumler if n}
     for r in satirlar:
         for kimlik in re.findall(r'"id": "(\d+):', r.get("dogrulama_notu") or ""):
@@ -2691,7 +2698,8 @@ def _ornek_cevirileri(book_slug: str, satirlar: list[dict], ek_bolumler=()) -> d
         return {}
     conn = _connect()
     try:
-        sorgu = ("SELECT chapter_no, translation FROM chapters WHERE book_slug = ? AND translation IS NOT NULL "
+        assert sutun in ("translation", "source_text")
+        sorgu = (f"SELECT chapter_no, {sutun} FROM chapters WHERE book_slug = ? AND {sutun} IS NOT NULL "
                  f"AND chapter_no IN ({','.join('?' * len(gerekli))})")
         return {no: [p for p in ceviri.split("\n\n") if p.strip()]
                 for no, ceviri in conn.execute(sorgu, (book_slug, *sorted(gerekli)))}
@@ -2793,11 +2801,11 @@ def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict
         "ihlal_suphesi": 2, "karsilik_suphesi": 2, "sayi_uyumsuzlugu": 2, "politika": 2, "yakin_yazim": 3,
         "kalip_tutarsizligi": 4, "kardes_tutarsizligi": 4, "yeni_otomatik": 5,
     }
-    ceviriler = _ornek_cevirileri(
-        book_slug, [satirlar[k] for k in nedenler],
-        ek_bolumler=[satirlar[k].get("first_chapter") for k in nedenler
-                     if not satirlar[k].get("kaynak_cumle") and isinstance(satirlar[k].get("first_chapter"), int)])
-    liste = [{**satirlar[k], "nedenler": n, "ornekler": inceleme_ornekleri(satirlar[k], ceviriler)}
+    alintisiz = [satirlar[k].get("first_chapter") for k in nedenler
+                 if not satirlar[k].get("kaynak_cumle") and isinstance(satirlar[k].get("first_chapter"), int)]
+    ceviriler = _ornek_cevirileri(book_slug, [satirlar[k] for k in nedenler], ek_bolumler=alintisiz)
+    kaynaklar = _ornek_cevirileri(book_slug, [], ek_bolumler=alintisiz, sutun="source_text")
+    liste = [{**satirlar[k], "nedenler": n, "ornekler": inceleme_ornekleri(satirlar[k], ceviriler, kaynaklar)}
              for k, n in nedenler.items()]
     liste.sort(key=lambda x: (min(oncelik.get(n["tur"], 3) for n in x["nedenler"]), -(x.get("created_at") or 0)))
     return liste, not taze

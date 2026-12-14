@@ -94,3 +94,7 @@ def test_inceleme_karti_koken_cumlesi_yoksa_ilk_bolum_cevirisinden_bulur():
     satir = {"source": "anomaly", "target": "anomali", "first_chapter": 3, "kaynak_cumle": None}
     o = glossary.inceleme_ornekleri(satir, {3: ["Hiçbir şey yoktu.", "Bu bir anomaliydi, dedi."]})
     assert o == [{"bolum": 3, "metin": "Bu bir anomaliydi, dedi.", "vurgu": "anomaliydi", "dil": "tr"}]
+    # Karşılık çeviride başka yazılmışsa İngilizce kaynak cümlesi gösterilir.
+    satir = {"source": "honorary disciple", "target": "onursal mürit", "first_chapter": 3, "kaynak_cumle": None}
+    o = glossary.inceleme_ornekleri(satir, {3: ["Ona şeref unvanı verildi."]}, {3: ["He became an honorary disciple."]})
+    assert o == [{"bolum": 3, "metin": "He became an honorary disciple.", "vurgu": "honorary disciple", "dil": "en"}]
