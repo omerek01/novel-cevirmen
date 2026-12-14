@@ -76,25 +76,34 @@ def test_set_kaynak_cumle_YALNIZ_bosa_yazar():
     assert r["Nephis"]["kaynak_cumle"] == "Sonradan bulunan."
 
 
-def test_ekli_karsilik_ve_ingilizce_yedek_koken_cumlesi_olur():
-    # 2026-12-14: karşılık metinde başka ekle geçince köken cümlesi boş kalıyor,
-    # inceleme kartı alıntısız görünüyordu.
+def test_koken_alintisi_bos_kalmaz_hep_turkce_ve_o_bolumden():
+    # 2026-12-14: kayıt bir paragraftan çıkar; alıntı boş kalamaz, İngilizce olamaz.
     from core import pipeline
-    veri = {"translation": "Kapıdan geçtiler. Sonunda Valor Klanı kompleksine vardılar.",
-            "detected_terms": {"Clan Valor's compound": "Valor Klanı'nın kompleksi",
+    veri = {"translation": "Kapıdan geçtiler.\n\nSonunda Valor kompleksine vardılar.\n\nDuvar ışıl ışıldı.",
+            "source": "They passed the gate.\n\nAt last they reached the Valor compound.\n\n"
+                      "The wall was made of enchanted alloy.",
+            "detected_terms": {"Clan Valor’s compound": "Valor Klanı'nın kompleksi",
+                               "Valor compound": "Valor kompleksi",
                                "enchanted alloy": "büyülü alaşım"}}
-    pipeline._sozluge_isle("koken", veri, 7,
-                           "They passed the gate. The wall was made of enchanted alloy.")
+    pipeline._sozluge_isle("koken", veri, 7, None)
     r = {x["source"]: x["kaynak_cumle"] for x in glossary.get_glossary_rows("koken")}
-    assert r["Clan Valor's compound"] == "Sonunda Valor Klanı kompleksine vardılar."
-    assert r["enchanted alloy"] == "The wall was made of enchanted alloy."
+    assert r["Valor compound"] == "Sonunda Valor kompleksine vardılar."
+    # Karşılık çeviride başka yazılmış: İngilizce paragrafın hizalı Türkçesi.
+    assert r["enchanted alloy"] == "Duvar ışıl ışıldı."
 
 
-def test_inceleme_karti_koken_cumlesi_yoksa_ilk_bolum_cevirisinden_bulur():
-    satir = {"source": "anomaly", "target": "anomali", "first_chapter": 3, "kaynak_cumle": None}
-    o = glossary.inceleme_ornekleri(satir, {3: ["Hiçbir şey yoktu.", "Bu bir anomaliydi, dedi."]})
-    assert o == [{"bolum": 3, "metin": "Bu bir anomaliydi, dedi.", "vurgu": "anomaliydi", "dil": "tr"}]
-    # Karşılık çeviride başka yazılmışsa İngilizce kaynak cümlesi gösterilir.
+def test_inceleme_karti_eski_kayitta_hizali_turkce_paragrafi_bulur():
     satir = {"source": "honorary disciple", "target": "onursal mürit", "first_chapter": 3, "kaynak_cumle": None}
-    o = glossary.inceleme_ornekleri(satir, {3: ["Ona şeref unvanı verildi."]}, {3: ["He became an honorary disciple."]})
-    assert o == [{"bolum": 3, "metin": "He became an honorary disciple.", "vurgu": "honorary disciple", "dil": "en"}]
+    o = glossary.inceleme_ornekleri(satir, {3: ["Hiçbir şey.", "Onursal bir mürit olmak zordu."]},
+                                    {3: ["Nothing.", "Being an honorary disciple was hard."]})
+    assert o == [{"bolum": 3, "metin": "Onursal bir mürit olmak zordu.", "vurgu": "", "dil": "tr"}]
+    # Yalnız eklendiği bölüm: başka bölümde geçse de alıntı olmaz.
+    assert glossary.inceleme_ornekleri(satir, {4: ["Onursal mürit geldi."]}) == []
+
+
+def test_bolumde_gecmeyen_aday_sozluge_girmez():
+    from core import pipeline
+    veri = {"translation": "Sunny kapıyı açtı.", "source": "Sunny opened the door.",
+            "detected_terms": {"Silver Gate": "Gümüş Kapı"}, "detected_names": ["Sunny", "Tessai"]}
+    pipeline._sozluge_isle("disari", veri, 142, None)
+    assert {x["source"] for x in glossary.get_glossary_rows("disari")} == {"Sunny"}

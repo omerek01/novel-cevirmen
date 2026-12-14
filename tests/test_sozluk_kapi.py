@@ -486,6 +486,7 @@ def test_inceleme_ornekleri_turkce_tek_cumle():
     ornek = glossary.inceleme_ornekleri(satir, ceviriler)
     assert ornek == [{"bolum": 379, "metin": "Bir Dehşet Kurdu'nun uluması duyuldu.",
                       "vurgu": "Dehşet Kurdu'nun", "dil": "tr"}]
-    # Türkçede bulunamazsa yalnız İngilizce cümle
-    yedek = glossary.inceleme_ornekleri(satir, {379: ["x", "Sürü koştu."]})
-    assert yedek == [{"bolum": 379, "metin": "A Dread Wolf howled.", "vurgu": "Dread Wolf", "dil": "en"}]
+    # 2026-12-14: Türkçede bulunamazsa İngilizce cümle GÖSTERİLMEZ, kart alıntısız kalır.
+    assert glossary.inceleme_ornekleri(satir, {379: ["x", "Sürü koştu."]}) == []
+    # Başka bölümdeki geçiş alıntı olmaz: kayıt 379'da eklendi.
+    assert glossary.inceleme_ornekleri(satir, {380: ["Bir Dehşet Kurdu geldi."]}) == []

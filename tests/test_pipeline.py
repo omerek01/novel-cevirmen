@@ -32,7 +32,7 @@ def _chapter():
 def _translation():
     return {
         "translation": "Yeni çeviri",
-        "source": "Source text",
+        "source": "Alice met Bob.",
         "detected_names": ["Alice", "Bob"],
         "chunk_count": 1,
     }
@@ -70,8 +70,8 @@ def test_want_source_retranslates_old_cached_chapter(monkeypatch):
     result = pipeline.get_or_translate("u1", "anahtar", want_source=True)
 
     assert result["cached"] is False
-    assert result["source"] == "Source text"
-    assert cache.get_chapter("u1")["source"] == "Source text"
+    assert result["source"] == "Alice met Bob."
+    assert cache.get_chapter("u1")["source"] == "Alice met Bob."
 
 
 def test_fresh_translate_updates_cache_library_and_glossary(monkeypatch):

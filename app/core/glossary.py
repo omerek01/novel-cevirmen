@@ -2609,21 +2609,28 @@ ORNEK_UZUNLUK = 600
 
 def inceleme_ornekleri(satir: dict, ceviriler: dict[int, list[str]] | None = None,
                        kaynaklar: dict[int, list[str]] | None = None) -> list[dict]:
-    """İnceleme kartında gösterilecek örnek CÜMLELER: [{"bolum", "metin", "vurgu", "dil"}].
+    """İnceleme kartında gösterilecek Türkçe örnek CÜMLE: [{"bolum", "metin", "vurgu", "dil"}].
 
-    Kullanıcı kararı (2026-11-24): kart terimin nasıl kullanıldığını Türkçe ve yalnız geçtiği cümleyle
-    gösterir. Doğrulama bağlamının kimliği (`bölüm:paragraf:özet`) çevirideki aynı paragrafı bulur;
-    içinden karşılığın geçtiği cümle alınır. Türkçede bulunamazsa İngilizce cümle (yalnız o cümle),
-    hiç bağlam yoksa kaydın ilk görüldüğü cümle.
+    Kullanıcı kararı (2026-12-14): kayıt bir bölümde eklendiği için sözlüğe girdi; alıntı YALNIZ o
+    bölümden (`first_chapter`) ve Türkçe olur, İngilizce cümle ya da başka bölüm gösterilmez. Önce
+    saklanan köken cümlesi, yoksa o bölümün çevirisinde karşılığı taşıyan cümle. Bölümü bilinmeyen
+    (elle eklenmiş) kayıtta doğrulama bağlamının çevirideki paragrafı aranır (2026-11-24).
     """
+    hedef = satir.get("target") or satir["source"]
+    ilk = satir.get("first_chapter")
+    if isinstance(ilk, int):
+        if satir.get("kaynak_cumle"):
+            return [{"bolum": ilk, "metin": satir["kaynak_cumle"], "vurgu": hedef, "dil": "tr"}]
+        bulunan = ornek_cumlesi("\n\n".join((ceviriler or {}).get(ilk) or []),
+                                "\n\n".join((kaynaklar or {}).get(ilk) or []), satir["source"], hedef)
+        return [{"bolum": ilk, "metin": bulunan[0], "vurgu": bulunan[1], "dil": "tr"}] if bulunan else []
     try:
         not_ = json.loads(satir.get("dogrulama_notu") or "{}")
     except (TypeError, ValueError):
         not_ = {}
     baglamlar = [b for b in ((not_.get("baglamlar") or []) if isinstance(not_, dict) else [])
                  if isinstance(b, dict) and b.get("metin")]
-    hedef = satir.get("target") or satir["source"]
-    tr_out, en_out = [], []
+    tr_out = []
     for b in baglamlar:
         parca = str(b.get("id") or "").split(":")
         bolum = int(parca[0]) if parca and parca[0].isdigit() else None
@@ -2633,30 +2640,11 @@ def inceleme_ornekleri(satir: dict, ceviriler: dict[int, list[str]] | None = Non
             bulunan = _cumle_bul(paragraflar[par], hedef)
             if bulunan:
                 tr_out.append({"bolum": bolum, "metin": bulunan[0], "vurgu": bulunan[1], "dil": "tr"})
-        if not en_out:
-            bulunan = _cumle_bul(b["metin"], satir["source"])
-            if bulunan:
-                en_out.append({"bolum": bolum, "metin": bulunan[0], "vurgu": bulunan[1], "dil": "en"})
         if len(tr_out) >= ORNEK_EN_COK:
             break
-    if tr_out:
-        return tr_out
-    if satir.get("kaynak_cumle"):
-        return [{"bolum": satir.get("first_chapter"), "metin": satir["kaynak_cumle"], "vurgu": hedef,
-                 "dil": "tr"}]
-    if not en_out and satir.get("first_chapter") in (ceviriler or {}):
-        # Doğrulanmamış ve köken cümlesi kaydedilmemiş otomatik kayıt: ilk görüldüğü bölümün
-        # çevirisinde aranır (2026-12-14: bu kayıtların kartı alıntısız kalıyordu).
-        for paragraf in ceviriler[satir["first_chapter"]]:
-            bulunan = _cumle_bul(paragraf, hedef)
-            if bulunan:
-                return [{"bolum": satir["first_chapter"], "metin": bulunan[0], "vurgu": bulunan[1], "dil": "tr"}]
-        # Karşılık çeviride hiç geçmiyorsa (başka yazılmış): ilk bölümün İngilizce kaynağındaki cümle.
-        for paragraf in (kaynaklar or {}).get(satir["first_chapter"]) or []:
-            bulunan = _cumle_bul(paragraf, satir["source"])
-            if bulunan:
-                return [{"bolum": satir["first_chapter"], "metin": bulunan[0], "vurgu": bulunan[1], "dil": "en"}]
-    return en_out
+    if not tr_out and satir.get("kaynak_cumle"):
+        return [{"bolum": None, "metin": satir["kaynak_cumle"], "vurgu": hedef, "dil": "tr"}]
+    return tr_out
 
 
 _CUMLE_SINIRI = re.compile(r"(?<=[.!?…])[\"'”’»]?\s+")
@@ -2678,18 +2666,34 @@ def _cumle_bul(paragraf: str, terim: str) -> tuple[str, str] | None:
     return None
 
 
-def ornek_cumlesi(metin: str, terim: str) -> str | None:
-    """Metinde terimi (Türkçe ekli/yumuşamış biçimleriyle) taşıyan ilk cümle."""
-    for paragraf in (metin or "").split("\n\n"):
-        bulunan = _cumle_bul(paragraf, terim)
+def kaynakta_gecer(kaynak: str, source: str) -> bool:
+    """Terim (çoğul/ekli biçimleriyle) bölümün İngilizce metninde geçiyor mu."""
+    return any(_cumle_bul(p, source) for p in (kaynak or "").split("\n\n") if p.strip())
+
+
+def ornek_cumlesi(ceviri: str, kaynak: str | None, source: str, target: str) -> tuple[str, str] | None:
+    """Kaydın çıktığı yerin TÜRKÇE alıntısı ve vurgusu: (metin, vurgu) ya da None.
+
+    Kayıt bir paragraftan çıkar (kullanıcı, 2026-12-14: alıntı boş kalamaz). Önce çeviride karşılığı
+    taşıyan cümle; karşılık başka yazılmışsa İngilizce kaynakta terimin geçtiği paragraf bulunur ve
+    çevirideki AYNI sıradaki paragraf alınır (kaynak ile çeviri paragraf-hizalı)."""
+    tr = [x for x in (ceviri or "").split("\n\n") if x.strip()]
+    for paragraf in tr:
+        bulunan = _cumle_bul(paragraf, target or source)
         if bulunan:
-            return bulunan[0][:_METIN_SINIRI["kaynak_cumle"]]
+            return bulunan[0][:_METIN_SINIRI["kaynak_cumle"]], bulunan[1]
+    en = [x for x in (kaynak or "").split("\n\n") if x.strip()]
+    if len(en) != len(tr):
+        return None
+    for i, paragraf in enumerate(en):
+        if _cumle_bul(paragraf, source):
+            return " ".join(tr[i].split())[:ORNEK_UZUNLUK], ""
     return None
 
 
 def _ornek_cevirileri(book_slug: str, satirlar: list[dict], ek_bolumler=(),
                      sutun: str = "translation") -> dict[int, list[str]]:
-    """Örnek cümleler için gereken bölümlerin çeviri (ya da `source_text`) paragrafları, TEK sorguyla."""
+    """Örnek cümleler için gereken bölümlerin çeviri (ya da hizalı `source_text`) paragrafları, TEK sorguyla."""
     gerekli = {int(n) for n in ek_bolumler if n}
     for r in satirlar:
         for kimlik in re.findall(r'"id": "(\d+):', r.get("dogrulama_notu") or ""):

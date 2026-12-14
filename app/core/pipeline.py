@@ -276,18 +276,30 @@ def _sozluge_isle(
     cumleler: dict[str, str] = {}
     for kaynak, karsilik in terimler.items():
         c = _translate_mod.cumle_bul(metin, karsilik or kaynak)
-        if not c and karsilik:
-            # Karşılık metinde başka bir ekle geçebilir ("Valor Klanı'nın kompleksi" kayıtlı,
-            # metinde "Valor Klanı kompleksine"): kök toleranslı arama, sonra İngilizce cümle.
-            # Bulunmayınca inceleme kartı alıntısız kalıyordu (2026-12-14, kullanıcı bildirimi).
-            c = (glossary.ornek_cumlesi(metin, karsilik)
-                 or _translate_mod.cumle_bul(kaynak_metin or "", kaynak))
+        if not c:
+            # Karşılık metinde başka ekle ya da başka biçimde geçebilir: kök toleranslı arama, o da
+            # olmazsa terimin İngilizce paragrafının hizalı Türkçesi. Alıntı boş kalmaz, hep Türkçe
+            # ve bu bölümden (kullanıcı kararı, 2026-12-14).
+            bulunan = glossary.ornek_cumlesi(metin, veri.get("source"), kaynak, karsilik or kaynak)
+            c = bulunan[0] if bulunan else None
         if c:
             cumleler[kaynak] = c
     for ad in adlar:
         c = _translate_mod.cumle_bul(metin, ad)
         if c:
             cumleler.setdefault(ad, c)
+
+    # KAYIT PARAGRAFTAN ÇIKAR (kullanıcı kararı, 2026-12-14): bölümün İngilizce metninde hiç geçmeyen
+    # aday sözlüğe yazılmaz. Model adı bağlamdan (önceki bölümün özeti, sözlük) da sızdırabiliyor;
+    # gerçek bulgu: "Tessai" 142. bölüme yazılmıştı, ad yalnız 141 ve 143'te geçiyor.
+    kaynak_en = veri.get("source") or ""
+    if kaynak_en.strip():
+        disari = [k for k in [*terimler, *adlar] if k not in cumleler and not glossary.kaynakta_gecer(kaynak_en, k)]
+        if disari:
+            logging.getLogger(__name__).info("bölümde geçmeyen sözlük adayları atlandı (%s): %s", chapter_no, disari)
+            veri = {**veri,
+                    "detected_terms": {k: v for k, v in terimler.items() if k not in disari},
+                    "detected_names": [a for a in adlar if a not in disari]}
 
     eklenen: dict[str, str] = {}
     eklenen.update(
