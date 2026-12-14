@@ -360,6 +360,11 @@ def _connect() -> sqlite3.Connection:
         # Ret sayacı sonradan eklendi (2026-09-29): var olan tabloya bildirim
         # sütun EKLEMEZ, `ensure_column` şart.
         db.ensure_column(conn, "api_gunluk", "ret", "ret INTEGER NOT NULL DEFAULT 0")
+        # İstek başına token ve bitiş nedeni (2026-12-14): uzayan tek çağrının sınıra mı
+        # dayandığı yoksa sağlayıcının mı yavaşladığı sonradan anlaşılsın.
+        db.ensure_column(conn, "api_olay", "giris_token", "giris_token INTEGER")
+        db.ensure_column(conn, "api_olay", "cikis_token", "cikis_token INTEGER")
+        db.ensure_column(conn, "api_olay", "bitis", "bitis TEXT")
         with _yazim(conn):
             conn.execute(
                 "INSERT OR IGNORE INTO api_meta (ad, deger) VALUES ('baslangic', ?)",
@@ -409,8 +414,8 @@ def _olay_yaz(conn, tur: str, **alanlar) -> int:
     ctx = _BAGLAM.get() or {}
     imlec = conn.execute(
         "INSERT INTO api_olay (zaman, islem, cagri, amac, asama, url, tur, anahtar, sira,"
-        " model, hedef, sonuc, http_kodu, sure_ms, ayrinti)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " model, hedef, sonuc, http_kodu, sure_ms, ayrinti, giris_token, cikis_token, bitis)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             alanlar.get("zaman", time.time()),
             ctx.get("islem"),
@@ -427,6 +432,9 @@ def _olay_yaz(conn, tur: str, **alanlar) -> int:
             alanlar.get("kod"),
             alanlar.get("sure_ms"),
             alanlar.get("ayrinti"),
+            alanlar.get("giris") or None,
+            alanlar.get("cikis") or None,
+            alanlar.get("bitis"),
         ),
     )
     return imlec.lastrowid
@@ -461,6 +469,7 @@ def istek_kaydet(
     cikis: int = 0,
     kota: dict | None = None,
     soguma_sn: float | None = None,
+    bitis: str | None = None,
 ) -> None:
     """GERÇEK bir sağlayıcı çağrısının sonucunu kaydet (sayaç + son durum + olay).
 
@@ -534,6 +543,7 @@ def istek_kaydet(
             olay_id = _olay_yaz(
                 conn, "istek", zaman=simdi, cagri=cagri_kimligi, anahtar=anahtar,
                 sira=sira, model=model, sonuc=sonuc, kod=kod, sure_ms=sure_ms,
+                giris=giris, cikis=cikis, bitis=bitis,
             )
             _SON_BASARI.set(
                 {"anahtar": anahtar, "sira": sira, "model": model, "gun": pasifik_gunu(simdi),

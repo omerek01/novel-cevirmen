@@ -10,6 +10,7 @@ sıradaki modele düşülür.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 import logging
 import os
 import re
@@ -4709,11 +4710,16 @@ class _MetinYanit:
     `_parse_response` sağlayıcıyı bilmez ve bilmemeli.
     """
 
-    __slots__ = ("text", "finish_reason")
+    __slots__ = ("text", "finish_reason", "usage_metadata")
 
-    def __init__(self, text: str, finish_reason: str | None = None) -> None:
+    def __init__(self, text: str, finish_reason: str | None = None, usage: dict | None = None) -> None:
         self.text = text
         self.finish_reason = finish_reason
+        # OpenAI biçimli `usage`, `_token_sayilari`'nın okuduğu Gemini adlarıyla.
+        self.usage_metadata = SimpleNamespace(
+            prompt_token_count=usage.get("prompt_tokens") or 0,
+            candidates_token_count=usage.get("completion_tokens") or 0,
+        ) if usage else None
 
 
 def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
@@ -4994,8 +5000,13 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         govde["reasoning_effort"] = bilgi["dusunme"]
     govde.update(bilgi.get("ek_govde", {}))
 
+    if saglayici == "bedrock":
+        # Akışlı yanıt token sayısını yalnız istenince son parçada verir (2026-12-14 yoklandı).
+        # Öteki sağlayıcılarda denenmedi; bilinmeyen alanı reddedebilirler.
+        govde["stream_options"] = {"include_usage": True}
     parcalar: list[str] = []
     bitis = None
+    kullanim_verisi = None
     son_tarih = time.monotonic() + NVIDIA_TOPLAM_SURE_SN
     try:
         with httpx.stream(
@@ -5030,6 +5041,8 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
                     parca = json.loads(veri)
                 except ValueError:
                     continue
+                if isinstance(parca.get("usage"), dict):
+                    kullanim_verisi = parca["usage"]
                 secim = (parca.get("choices") or [{}])[0]
                 if secim.get("finish_reason"):
                     bitis = secim["finish_reason"]
@@ -5038,7 +5051,7 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
                     parcalar.append(delta["content"])
     except httpx.HTTPError as exc:
         raise _KodluHata(503, f"{saglayici} ağ: {type(exc).__name__}") from exc
-    return _MetinYanit("".join(parcalar), "STOP" if bitis == "stop" else bitis)
+    return _MetinYanit("".join(parcalar), "STOP" if bitis == "stop" else bitis, kullanim_verisi)
 
 
 def _generate_with_fallback(
@@ -5379,7 +5392,8 @@ def _tek_anahtarla_uret(
                     raise atla
                 if kayit_acik:
                     giris, cikis = _token_sayilari(response)
-                    _kayit(api_durum.BASARI, bas, 200, giris=giris, cikis=cikis)
+                    _kayit(api_durum.BASARI, bas, 200, giris=giris, cikis=cikis,
+                           bitis=_bitis_nedeni(response))
                 return response
             try:
                 client = client_factory(indeks)
@@ -5504,12 +5518,22 @@ def _tek_anahtarla_uret(
             txt = ""
         if txt.strip():
             giris, cikis = _token_sayilari(response)
-            _kayit(api_durum.BASARI, bas, 200, giris=giris, cikis=cikis)
+            _kayit(api_durum.BASARI, bas, 200, giris=giris, cikis=cikis,
+                   bitis=_bitis_nedeni(response))
             return response
         _kayit(api_durum.BOS, bas, 200)
         exc = _Retryable()
         exc.blocked = True
         raise exc
+
+
+def _bitis_nedeni(response) -> str | None:
+    """Yanıtın bitiş nedeni (STOP, length, MAX_TOKENS...): sınıra dayanan yanıt sonradan görülsün."""
+    neden = getattr(response, "finish_reason", None)
+    if neden is None:
+        aday = (getattr(response, "candidates", None) or [None])[0]
+        neden = getattr(aday, "finish_reason", None)
+    return None if neden is None else str(getattr(neden, "name", neden))
 
 
 def _token_sayilari(response) -> tuple[int, int]:

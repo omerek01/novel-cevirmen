@@ -196,3 +196,28 @@ def test_bedrock_istegi_kunye_icin_kaydedilir(monkeypatch):
     translate._tek_anahtarla_uret(lambda i: None, 0, "bedrock/google.gemma-4-31b", "u", "s", 100)
     (a, k), = kayitlar
     assert a[:4] == (api_durum.BEDROCK_KIMLIGI, 0, "bedrock/google.gemma-4-31b", api_durum.BASARI)
+
+
+def test_token_sayisi_ve_bitis_nedeni_istek_kaydina_yazilir(monkeypatch, temp_db):
+    # 2167'deki 107 sn'lik doğrulama çağrısında token sayısı yoktu; sınıra mı dayandı,
+    # Bedrock mu yavaşladı anlaşılamadı. Sayı yalnız `include_usage` istenince gelir.
+    import json, sqlite3
+    from core import db
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    istekler = []
+    satirlar = _akis_satirlari('{"translation": "x"}')
+    satirlar.insert(-1, "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}))
+    satirlar.insert(-1, "data: " + json.dumps({"choices": [], "usage": {"prompt_tokens": 41, "completion_tokens": 6144}}))
+
+    def stream(method, url, **kw):
+        istekler.append(kw)
+        return _SahteAkis(satirlar=satirlar)
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    yanit, _ = translate._generate_with_fallback(_fabrika_kullanilmamali, (GEMMA,), "p")
+    assert istekler[0]["json"]["stream_options"] == {"include_usage": True}
+    assert translate._token_sayilari(yanit) == (41, 6144)
+    with sqlite3.connect(db.db_path()) as c:
+        satir = c.execute("SELECT giris_token, cikis_token, bitis FROM api_olay WHERE tur='istek'"
+                          " ORDER BY id DESC LIMIT 1").fetchone()
+    assert satir == (41, 6144, "length")
