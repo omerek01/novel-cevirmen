@@ -2,8 +2,6 @@
 // Öneri kaydedilmez; kabul edilirse sunucu okurun gördüğü metinle karşılaştırıp yazar.
 import { bildir } from "./bildirim.js";
 import { canliDurumIzle, iptalDugmesi } from "./canli-durum.js";
-import { diyalogAc, diyalogKapat } from "./diyalog.js";
-import { el } from "./temel.js";
 import { modelAdlari } from "./kunye-yardimci.js";
 import { bolumuTazele } from "./terim-paneli.js";
 import {
@@ -161,11 +159,9 @@ function oneriPaneli(url, sira, oneri, mevcutGoster, kapandi) {
       bildir(hataMetni(r.durum, r.veri?.detail));
       return;
     }
-    // Okur düzeltmeyi bir kurala çevirebilir: aynı hata öteki bölümlerde baştan önlenir.
-    bildir("Paragraf güncellendi (eski hâli arşivde).", {
-      eylem: { etiket: "Kural yap", fn: () => kuralAkisi(url, sira, oneri.mevcut, oneri.aday) },
-    });
+    bildir("Paragraf güncellendi (eski hâli arşivde).");
     await bolumuTazele(url);
+    kuralOtomatik(url, sira, oneri.mevcut, oneri.aday);
   });
   return panel;
 }
@@ -249,60 +245,31 @@ export function yanlisAlarmDugmesi(url, bulgu) {
   return dugme;
 }
 
-/* "Kural yap": model kabul edilen düzeltmeden bir kalıp kuralı önerir, sunucu bu örnekte
-   sınar; okur görüp onaylamadan kaydedilmez. Pencere kapanırsa bekleyen istek bırakılır. */
-let kuralIstegi = null;
-
-export async function kuralAkisi(url, sira, eski, yeni) {
-  const durum = el("kuralDurum");
-  const kart = el("kuralKart");
-  const kaydet = el("kuralKaydet");
-  if (!durum || !kart || !kaydet) return;
-  kuralIstegi?.abort();
-  const ac = new AbortController();
-  kuralIstegi = ac;
-  kart.hidden = true;
-  kaydet.hidden = true;
-  kaydet.disabled = false;
-  kaydet.textContent = "Kuralı kaydet";
-  durum.textContent = "Model düzeltmeden bir kural çıkarıyor…";
-  diyalogAc("kuralModal");
-  const r = await postJson("/api/kalip/oneri", { url, sira, eski, yeni }, ac.signal);
-  if (ac.signal.aborted) return;
-  if (!r.ok) {
-    durum.textContent = r.iptal ? "Vazgeçildi." : hataMetni(r.durum, r.veri?.detail?.message || r.veri?.detail);
+/* Kabul edilen düzeltme kendiliğinden kurala döner (2026-12-14, kullanıcı kararı; eski "Kural yap"
+   düğmesi kısa bildirimde kalıp görülmüyordu). Sunucu kuralı çıkarır, kitapta sınar, kaydeder ve
+   aynı hatanın eski yerlerini arka planda düzeltir. Kural çıkmazsa sessiz (tek seferlik düzeltme).
+   GERİ AL kuralı siler; eski yerlere uygulama da durur. */
+async function kuralOtomatik(url, sira, eski, yeni) {
+  const r = await postJson("/api/kalip/otomatik", { url, sira, eski, yeni });
+  const v = r.ok ? r.veri : null;
+  if (!v?.kural) return;
+  if (!v.kaydedildi) {
+    bildir(`Kural kaydedilmedi: ${v.neden}.`);
     return;
   }
-  const kural = r.veri?.kural;
-  if (!kural) {
-    durum.textContent = `Kural çıkmadı: ${r.veri?.neden || "bu düzeltme genelleşmiyor"}. `
-      + "Bu tek seferlik bir düzeltme olabilir.";
-    return;
-  }
-  durum.textContent = "Kural bu düzeltmede sınandı: eski çeviriyi yakalıyor, yenisine uyuyor.";
-  el("kuralAciklama").textContent = kural.aciklama;
-  el("kuralDesen").textContent = kural.desen;
-  const liste = (x) => (x && x.length ? x.join(" · ") : "—");
-  el("kuralGerekli").textContent = liste(kural.gerekli);
-  el("kuralYasak").textContent = liste(kural.yasak);
-  kart.hidden = false;
-  kaydet.hidden = false;
-  kaydet.onclick = async () => {
-    kaydet.disabled = true;
-    kaydet.textContent = "Kaydediliyor…";
-    const k = await postJson("/api/kalip/kaydet", { url, sira, eski, yeni, kural });
-    if (!k.ok) {
-      kaydet.disabled = false;
-      kaydet.textContent = "Kuralı kaydet";
-      durum.textContent = hataMetni(k.durum, k.veri?.detail);
-      return;
-    }
-    diyalogKapat("kuralModal");
-    bildir("Kural kaydedildi; bu kitabın sonraki çevirilerinde uygulanır.");
-  };
-}
-
-export function kuralPenceresiniKur() {
-  el("kuralVazgec")?.addEventListener("click", () => diyalogKapat("kuralModal"));
-  el("kuralModal")?.addEventListener("close", () => kuralIstegi?.abort());
+  const ek = v.duzeltilecek ? ` · ${v.duzeltilecek} eski yer düzeltiliyor` : "";
+  bildir(`Kural eklendi: ${v.kural.aciklama}${ek}`, {
+    sure: 12000,
+    eylem: {
+      etiket: "GERİ AL",
+      fn: async () => {
+        let ok = false;
+        try {
+          const res = await fetch(`/api/book/${encodeURIComponent(v.slug)}/kurallar/${v.id}`, { method: "DELETE" });
+          ok = res.ok;
+        } catch { /* ağ yok */ }
+        bildir(ok ? "Kural kaldırıldı." : "Kural kaldırılamadı — Çeviri kuralları ekranından silebilirsin.");
+      },
+    },
+  });
 }

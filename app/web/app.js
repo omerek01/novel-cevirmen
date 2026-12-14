@@ -7,7 +7,6 @@
    hiç başlamaz (tests/test_modul_kabugu.py bunu tutar). */
 
 import { kur as diyalogKur } from "./js/diyalog.js";
-import { kuralPenceresiniKur } from "./js/paragraf-oneri.js";
 import { kurallarEkraniniKur } from "./js/kurallar.js";
 import { showView, kur as gezinmeKur } from "./js/gezinme.js";
 import { renderLibrary, kur as kutuphaneKur } from "./js/kutuphane.js";
@@ -24,7 +23,6 @@ import { kur as kitapProfiliKur } from "./js/kitap-profili.js";
 import { kur as kisiFisiKur } from "./js/kisi-fisi.js";
 
 diyalogKur();
-kuralPenceresiniKur();
 kurallarEkraniniKur();
 // `gezinme`den ÖNCE: panelin popstate dinleyicisi görünüm DEĞİŞMEDEN önce koşmalı
 // (Chromium pencere dinleyicilerini kayıt sırasıyla çağırıyor — ölçüldü).

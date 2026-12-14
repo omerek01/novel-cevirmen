@@ -158,7 +158,7 @@ def test_yanlis_alarm_supheyi_kunyeden_dusurur(sayfa):
     assert kalip_kurali.geri_bildirim(slug)["yanlis_alarmlar"][0]["aciklama"] == "deneme şüphesi"
 
 
-def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kural_penceresi(sayfa):
+def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kendiliginden_kural(sayfa):
     from core import kalip_kurali
     url, tr = _hazirla(sayfa)
     _oneri_taklidi(sayfa, tr, "Hatalı öneri metni burada.")
@@ -176,19 +176,20 @@ def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kural_penceresi(sayfa)
         slug = c.execute("SELECT book_slug FROM chapters WHERE url=?", (url,)).fetchone()[0]
     assert kalip_kurali.geri_bildirim(slug)["dersler"] == ["anlam ters dönmüş"]
 
-    sayfa.route("**/api/kalip/oneri", lambda route: route.fulfill(
+    sayfa.route("**/api/kalip/otomatik", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps({
-            "kural": {"desen": "x", "gerekli": ["y"], "yasak": [], "aciklama": "Deneme kuralı."},
-            "neden": None, "model": "deneme"})))
+            "kaydedildi": True, "id": 77, "slug": slug, "duzeltilecek": 2,
+            "kural": {"desen": "x", "gerekli": ["y"], "yasak": [], "aciklama": "Deneme kuralı."}})))
+    silinen = []
+    sayfa.route("**/kurallar/77", lambda route: (silinen.append(route.request.method),
+                                                route.fulfill(status=200, body="{}")))
     kart.get_by_role("button", name="Onarım önerisi al").click()
     kart.locator(".paragraf-oneri-panel").get_by_role("button", name="Kabul et").click()
-    sayfa.locator("#bildirim").get_by_role("button", name="Kural yap").click()
-    pencere = sayfa.locator("#kuralModal")
-    expect(pencere).to_be_visible()
-    expect(pencere.locator("#kuralAciklama")).to_have_text("Deneme kuralı.")
-    expect(pencere.get_by_role("button", name="Kuralı kaydet")).to_be_visible()
-    pencere.get_by_role("button", name="Vazgeç").click()
-    expect(pencere).to_be_hidden()
+    bildirim = sayfa.locator("#bildirim")
+    expect(bildirim).to_contain_text("Kural eklendi: Deneme kuralı. · 2 eski yer düzeltiliyor")
+    bildirim.get_by_role("button", name="GERİ AL").click()
+    expect(bildirim).to_contain_text("Kural kaldırıldı.")
+    assert silinen == ["DELETE"]
 
 
 def test_ceviri_kurallari_ekrani_listeler_ve_iki_dokunusla_siler(sayfa):
