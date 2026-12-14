@@ -576,31 +576,43 @@ def test_denetim_tamamlanamazsa_ceviri_denetlenemedi_olarak_kaydedilir(monkeypat
     assert sonuc["ceviri_kalitesi"]["neden"]
 
 
-def test_paragraf_denetimi_her_paragrafi_ayri_baglamla_sorar():
-    # 2026-12-14 kullanıcı kararı: bölüm tek pakette denetlenince Gemma kapsamı eksik
-    # bırakıyor ve ince anlam kaymalarını kaçırıyordu; ilk denetim paragraf paragraf.
+def test_kelime_paketleri_yuz_kelime_civari_ve_bitisik():
+    q = kalite()
+    assert q.kelime_paketleri(["a " * 60, "b " * 30, "c " * 20, "d " * 200, "e " * 10]) == [(0, 3), (3, 4), (4, 5)]
+    # Doğrulamada komşu olmayan gerçek paragraflar aynı pakete girmez.
+    assert q.kelime_paketleri(["a", "b", "c"], [3, 4, 9]) == [(0, 2), (2, 3)]
+
+
+def test_paragraf_denetimi_kelime_paketli_ve_komsu_baglamli():
+    # 2026-12-14 kullanıcı kararları: bölüm tek pakette denetlenince Gemma kapsamı eksik
+    # bırakıyor ve ince anlam kaymalarını kaçırıyordu; denetim ve doğrulama ~100
+    # kelimelik paketlerle, paketin öncesi/sonrası bağlam olarak verilerek yapılır.
     q = kalite(); cagrilar = []
-    en = ["He shifted beneath the abomination.", "Sunny reached shore.", "Anvil shook his head."]
-    tr = ["Ucubin altında kıpırdandı.", "Sunny kıyıya çıktı.", "Anvil başını salladı."]
+    dolgu = " and then he waited" * 13          # ~52 kelime
+    en = ["He shifted beneath the abomination" + dolgu, "Sunny reached shore" + dolgu,
+          "Anvil shook his head" + dolgu, "Jest frowned" + dolgu, "Rain sighed" + dolgu]
+    tdolgu = " ve sonra uzun uzun bekledi" * 13
+    tr = [t + tdolgu for t in ("Ucubin altında kıpırdandı", "Sunny kıyıya çıktı",
+                               "Anvil başını iki yana salladı", "Jest kaşlarını çattı", "Rain iç çekti")]
     ilk = list(tr)
     def uret(user, system, asama):
         veri = json.loads(user); cagrilar.append((asama, system, veri))
-        if asama == "kalite_denetimi":
-            hedef = veri["hedefler"][0]
-            hatalar = [hata()] if hedef["ceviri"] == ilk[0] else []
-            return cevap({"denetlenen": [0], "hatalar": hatalar}), "model"
-        if asama == "kalite_onarimi":
-            return cevap({"duzeltmeler": [{"paragraf": 0, "ceviri": "Ucubenin altında kıpırdandı."}]}), "model"
-        return cevap(temiz()), "model"
+        if asama in ("kalite_denetimi", "kalite_dogrulama"):
+            hedefler = veri["hedefler"]
+            hatalar = [hata(i=k) for k, h in enumerate(hedefler) if h["ceviri"] == ilk[0]]
+            return cevap({"denetlenen": list(range(len(hedefler))), "hatalar": hatalar}), "model"
+        return cevap({"duzeltmeler": [{"paragraf": 0, "ceviri": ilk[0].replace("Ucubin", "Ucubenin")}]}), "model"
     rapor = q.denetle_ve_onar(tr, en, {}, {}, uret, paragraf_denetimi=True)
-    denetim = [v for a, s, v in cagrilar if a == "kalite_denetimi"]
-    assert len(denetim) == 3 and all(len(v["hedefler"]) == 1 for v in denetim)
-    assert all(s == q.PARAGRAF_DENETIM_TALIMATI for a, s, _ in cagrilar if a == "kalite_denetimi")
-    ikinci = next(v for v in denetim if v["hedefler"][0]["kaynak"] == en[1])
-    assert ikinci["baglam"] == {"onceki_kaynak": en[0], "onceki_ceviri": ilk[0], "sonraki_kaynak": en[2]}
-    # Bulgu gerçek paragraf numarasına döner; doğrulama eski paketli talimatla yapılır.
-    assert rapor["onarilan"] == [0] and tr[0] == "Ucubenin altında kıpırdandı."
-    assert [s for a, s, _ in cagrilar if a == "kalite_dogrulama"] == [q.DENETIM_TALIMATI]
+    denetim = [v for a, _, v in cagrilar if a == "kalite_denetimi"]
+    assert sorted(len(v["hedefler"]) for v in denetim) == [1, 2, 2]
+    assert all(s == q.PARAGRAF_DENETIM_TALIMATI for a, s, _ in cagrilar if a != "kalite_onarimi")
+    orta = next(v for v in denetim if v["hedefler"][0]["kaynak"] == en[2])
+    assert orta["baglam"] == {"onceki": [{"kaynak": en[0], "ceviri": ilk[0]}, {"kaynak": en[1], "ceviri": ilk[1]}],
+                              "sonraki": [en[4]]}
+    # Bulgu gerçek paragrafa döner; doğrulama da paketli istemle ve gerçek komşu bağlamıyla.
+    assert rapor["onarilan"] == [0] and tr[0].startswith("Ucubenin altında")
+    dogrulama = [v for a, _, v in cagrilar if a == "kalite_dogrulama"]
+    assert len(dogrulama) == 1 and dogrulama[0]["baglam"] == {"onceki": [], "sonraki": [en[1], en[2]]}
 
 
 def test_paragraf_denetiminde_tek_bozuk_yanit_bir_kez_yeniden_sorulur():
