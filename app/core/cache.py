@@ -553,6 +553,23 @@ def kitapta_ara(book_slug: str, sorgu: str, sinir: int = 200) -> dict:
     return {"sonuclar": sonuclar, "kesildi": kesildi}
 
 
+def hizali_bolumler(book_slug: str):
+    """Kaynağı çevirisiyle paragraf paragraf hizalı bölümler: (url, en, tr), satır satır okunur
+    (bütün kitap belleğe alınmaz). Hizasız ve görsel bölüm atlanır."""
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "SELECT url, source_text, translation FROM chapters"
+            " WHERE book_slug = ? AND translation IS NOT NULL AND source_text IS NOT NULL"
+            "   AND COALESCE(content_type, 'text') <> 'html' ORDER BY chapter_no", (book_slug,))
+        for url, kaynak, ceviri in cur:
+            en, tr = kaynak.split("\n\n"), ceviri.split("\n\n")
+            if len(en) == len(tr):
+                yield url, en, tr
+    finally:
+        conn.close()
+
+
 def onceki_kaynak(book_slug: str, prev_url: str | None, chapter_no: int | None) -> dict | None:
     """Özet için yalnız aynı kitabın gerçek N-1 kaynağı; boşluk atlamaz."""
     if not book_slug or type(chapter_no) is not int or chapter_no <= 1:

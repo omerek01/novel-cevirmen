@@ -84,13 +84,19 @@ def kurallar(book_slug: str | None) -> list[dict]:
     sonuc = []
     for i, desen, gerekli, yasak, aciklama in satirlar:
         try:
-            sonuc.append({"id": i, "desen": re.compile(desen, re.IGNORECASE),
-                          "gerekli": [re.compile(g, re.IGNORECASE) for g in json.loads(gerekli)],
-                          "yasak": [re.compile(y, re.IGNORECASE) for y in json.loads(yasak)],
-                          "aciklama": aciklama})
+            sonuc.append({"id": i, **derle({"desen": desen, "gerekli": json.loads(gerekli),
+                                            "yasak": json.loads(yasak), "aciklama": aciklama})})
         except (re.error, ValueError):
             continue  # bozuk kural tek başına düşer, ötekiler çalışır
     return sonuc
+
+
+def derle(kural: dict) -> dict:
+    """Kayıt biçimindeki kuralı (desen metinleri) eşleşebilir biçime çevirir; bozuksa re.error."""
+    return {"desen": re.compile(kural["desen"], re.IGNORECASE),
+            "gerekli": [re.compile(g, re.IGNORECASE) for g in kural.get("gerekli") or []],
+            "yasak": [re.compile(y, re.IGNORECASE) for y in kural.get("yasak") or []],
+            "aciklama": kural.get("aciklama") or ""}
 
 
 def ihlaller(en: str, tr: str, kurallar_: list[dict]) -> list[str]:
@@ -182,7 +188,7 @@ def reddedilenler(gb: dict | None, kaynak_paragraf: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# "BUNU KURAL YAP": kabul edilen paragraf düzeltmesinden kitap kuralı
+# OTOMATİK KURAL: kabul edilen paragraf düzeltmesinden kitap kuralı (sunucu `/api/kalip/otomatik`)
 # ---------------------------------------------------------------------------
 KURAL_ONERI_TALIMATI = """Bir roman çevirisinde okurun kabul ettiği bir paragraf düzeltmesinden, aynı hatanın
 başka bölümlerde tekrarlanmasını önleyecek GENEL bir kalıp kuralı çıkaracaksın.
@@ -206,17 +212,14 @@ def kural_dogrula(kural: dict, kaynak: str, eski: str, yeni: str) -> str | None:
     if not all(isinstance(x, list) and all(isinstance(y, str) and y for y in x) for x in listeler):
         return "kural deseni geçersiz"
     try:
-        desen = re.compile(kural["desen"], re.IGNORECASE)
-        gerekli = [re.compile(g, re.IGNORECASE) for g in kural.get("gerekli") or []]
-        yasak = [re.compile(y, re.IGNORECASE) for y in kural.get("yasak") or []]
+        k = derle(kural)
     except (KeyError, TypeError, re.error):
         return "kural deseni geçersiz"
-    if not (kural.get("aciklama") or "").strip():
+    if not k["aciklama"].strip():
         return "kuralın açıklaması yok"
-    if not gerekli and not yasak:
+    if not k["gerekli"] and not k["yasak"]:
         return "kural neyin doğru ya da yanlış olduğunu söylemiyor"
-    k = {"desen": desen, "gerekli": gerekli, "yasak": yasak, "aciklama": kural["aciklama"]}
-    if not desen.search(kaynak):
+    if not k["desen"].search(kaynak):
         return "kalıp bu paragrafın kaynağında bulunmadı"
     if ihlaller(kaynak, yeni, [k]):
         return "onayladığın çeviri bu kurala uymuyor"

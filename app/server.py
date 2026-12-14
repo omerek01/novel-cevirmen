@@ -1603,39 +1603,69 @@ class KuralOneriRequest(BaseModel):
     yeni: str
 
 
-@app.post("/api/kalip/oneri")
-def kalip_kural_onerisi(req: KuralOneriRequest) -> dict:
-    """Kabul edilen düzeltmeden kitap kuralı öner; KAYDETMEZ (okur onaylarsa `/kaydet`)."""
+# Kitapta bundan çok eski paragrafa dokunan kural kendiliğinden kaydedilmez: bu kadar geniş
+# bir kural büyük olasılıkla yanlış genelleme, eski bölümleri toptan değiştirirdi.
+OTOMATIK_KURAL_SINIRI = 30
+
+
+@app.post("/api/kalip/otomatik")
+def kalip_otomatik(req: KuralOneriRequest) -> dict:
+    """Kabul edilen düzeltmeden kural çıkar, kitapta sına, kaydet; eski yerleri arka planda onar.
+
+    2026-12-14, kullanıcı kararı: okurun onayladığı düzeltme kalıcı ilerleme olmalı; "Kural yap"
+    düğmesi kısa bir bildirimde kalıyor, görülmüyordu. Geri almak: Çeviri kuralları ekranı ya da
+    yanıttaki `id` ile DELETE (arka plandaki uygulama kural silinince durur)."""
     bolum, en, _ = _hizali_bolum(req.url)
     if not (0 <= req.sira < len(en)):
         raise HTTPException(status_code=400, detail="Paragraf sırası geçersiz.")
+    slug = library.resolve_slug(bolum["book_slug"])
+    if kalip_kurali.ihlaller(en[req.sira], req.eski, kalip_kurali.kurallar(slug)):
+        return {"kaydedildi": False, "neden": "bu hata için kural zaten var"}
     try:
         with api_durum.islem("kural_onerisi", req.url):
-            sonuc = translate_mod.kural_oner(en[req.sira], req.eski, req.yeni, API_KEY)
+            sonuc = translate_mod.kural_oner(
+                en[req.sira], req.eski, req.yeni, API_KEY,
+                models=(translate_mod.ONARIM_YEDEK_MODELI, *translate_mod.secili_zincir()))
     except (TranslateError, api_durum.Iptal) as exc:
         raise _pipeline_http_error(exc)
-    return {**sonuc, "slug": library.resolve_slug(bolum["book_slug"]), "kaynak": en[req.sira]}
+    kural = sonuc.get("kural")
+    if not kural:
+        return {"kaydedildi": False, "neden": sonuc.get("neden") or "bu düzeltme genelleşmiyor"}
+    derli = kalip_kurali.derle(kural)
+    yerler = [(u, i) for u, en_p, tr_p in cache.hizali_bolumler(bolum["book_slug"])
+              for i in range(len(en_p)) if kalip_kurali.ihlaller(en_p[i], tr_p[i], [derli])]
+    if len(yerler) > OTOMATIK_KURAL_SINIRI:
+        return {"kaydedildi": False, "kural": kural,
+                "neden": f"kural kitapta {len(yerler)} paragrafa dokunuyor, fazla geniş"}
+    kimlik = kalip_kurali.kural_kaydet(slug, kural)
+    threading.Thread(target=_kurali_geriye_uygula, args=(slug, kimlik, yerler),
+                     name="kural-uygulama", daemon=True).start()
+    return {"kaydedildi": True, "id": kimlik, "slug": slug, "kural": kural, "duzeltilecek": len(yerler)}
 
 
-class KuralKaydetRequest(BaseModel):
-    url: str
-    sira: int
-    eski: str
-    yeni: str
-    kural: dict
-
-
-@app.post("/api/kalip/kaydet")
-def kalip_kural_kaydet(req: KuralKaydetRequest) -> dict:
-    """Okurun onayladığı kuralı kitaba yaz; aynı örnekte yeniden sınanır (istemci verisi)."""
-    bolum, en, _ = _hizali_bolum(req.url)
-    if not (0 <= req.sira < len(en)):
-        raise HTTPException(status_code=400, detail="Paragraf sırası geçersiz.")
-    sorun = kalip_kurali.kural_dogrula(req.kural, en[req.sira], req.eski, req.yeni)
-    if sorun:
-        raise HTTPException(status_code=400, detail=f"Kural kaydedilmedi: {sorun}.")
-    kimlik = kalip_kurali.kural_kaydet(library.resolve_slug(bolum["book_slug"]), req.kural)
-    return {"ok": True, "id": kimlik}
+def _kurali_geriye_uygula(slug: str, kimlik: int, yerler: list[tuple[str, int]]) -> int:
+    """Yeni kuralı kitabın eski paragraflarına uygula; eski metin arşive düşer. Kural silinirse durur."""
+    sozluk, kosullar = glossary.ceviri_sozlugu(slug), glossary.ceviri_kosullari(slug)
+    duzelen = 0
+    for url, sira in yerler:
+        kural = [k for k in kalip_kurali.kurallar(slug) if k["id"] == kimlik]
+        if not kural:
+            break
+        bolum = cache.get_chapter(url) or {}
+        en = (bolum.get("source") or "").split("\n\n")
+        tr = (bolum.get("translation") or "").split("\n\n")
+        if len(en) != len(tr) or sira >= len(tr) or not kalip_kurali.ihlaller(en[sira], tr[sira], kural):
+            continue
+        try:
+            with api_durum.islem("kural_uygulama", url):
+                aday = translate_mod.paragraf_onar(en, tr, sira, sozluk, kosullar, API_KEY,
+                                                   book_slug=slug, kurallar_=kural)["aday"]
+            if aday and "\n\n" not in aday and not kalip_kurali.ihlaller(en[sira], aday, kural):
+                cache.paragraf_degistir(url, sira, tr[sira], aday)
+                duzelen += 1
+        except Exception:
+            continue  # en iyi çaba: tek paragrafın arızası ötekileri durdurmaz
+    return duzelen
 
 
 @app.get("/api/book/{slug}/kurallar")
