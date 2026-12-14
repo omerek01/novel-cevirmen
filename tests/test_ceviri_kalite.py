@@ -605,7 +605,7 @@ def test_paragraf_denetimi_kelime_paketli_ve_komsu_baglamli():
     rapor = q.denetle_ve_onar(tr, en, {}, {}, uret, paragraf_denetimi=True)
     denetim = [v for a, _, v in cagrilar if a == "kalite_denetimi"]
     assert sorted(len(v["hedefler"]) for v in denetim) == [1, 2, 2]
-    assert all(s == q.PARAGRAF_DENETIM_TALIMATI for a, s, _ in cagrilar if a != "kalite_onarimi")
+    assert all(s == q.PARAGRAF_DENETIM_TALIMATI for a, s, _ in cagrilar if a in ("kalite_denetimi", "kalite_dogrulama"))
     orta = next(v for v in denetim if v["hedefler"][0]["kaynak"] == en[2])
     assert orta["baglam"] == {"onceki": [{"kaynak": en[0], "ceviri": ilk[0]}, {"kaynak": en[1], "ceviri": ilk[1]}],
                               "sonraki": [en[4]]}
@@ -625,3 +625,35 @@ def test_paragraf_denetiminde_tek_bozuk_yanit_bir_kez_yeniden_sorulur():
     rapor = q.denetle_ve_onar(["Sunny kıyıya çıktı."], ["Sunny reached shore."], {}, {}, uret,
                               paragraf_denetimi=True)
     assert rapor["durum"] == "denetlendi" and rapor["cagri_sayisi"] == 2
+
+
+def test_karsilastirmada_eski_secilen_onarim_reddedilir_yeni_secilen_kabul_edilir():
+    # 2165'te doğrulamadan geçen "güç abideleri" (uydurma sözcük) gibi onarımlar için
+    # paragraf denetiminde eski/yeni sürüm kaynakla yan yana tartılır.
+    q = kalite()
+    en = ["They were monuments of power, standing tall above the ruined city.",
+          "He swallowed and looked away from the burning gates of the fortress."]
+    tr = ["Onlar gücün anıtlarıydı, yıkık şehrin üstünde yükseliyorlardı uzun uzun.",
+          "Yutkundu ve kalenin yanan kapılarından gözlerini başka yöne çevirdi hemen."]
+    ilk = list(tr)
+    h0 = {"paragraf": 0, "tur": "anlam", "kaynak": "monuments of power", "ceviri": "gücün anıtları",
+          "aciklama": "Anlam kayması.", "guven": 0.95}
+    h1 = {"paragraf": 1, "tur": "dilbilgisi", "kaynak": "looked away", "ceviri": "gözlerini başka yöne çevirdi",
+          "aciklama": "Akıcı değil.", "guven": 0.95}
+    a0 = "Onlar güç abideleriydi, yıkık şehrin üstünde yükseliyorlardı uzun uzun."
+    a1 = "Yutkundu ve kalenin yanan kapılarından bakışlarını kaçırdı hemen oracıkta."
+    uret = asamali(kalite_denetimi=[{"denetlenen": [0, 1], "hatalar": [h0, h1]}],
+                   kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": a0},
+                                                    {"paragraf": 1, "ceviri": a1}]}] + [{"duzeltmeler": []}] * 2,
+                   kalite_dogrulama=[temiz(2)],
+                   kalite_karsilastirma=[{"kararlar": [
+                       {"paragraf": 0, "tercih": "eski", "neden": "'abideleri' Türkçede yok."},
+                       {"paragraf": 1, "tercih": "yeni"}]}])
+    iz = {}
+    r = q.denetle_ve_onar(tr, en, {}, {}, uret, iz=iz, paragraf_denetimi=True)
+    assert tr == [ilk[0], a1] and r["onarilan"] == [1] and r["onarilamayan"] == [0]
+    kanit0 = [k for k in iz["onarim_kaniti"] if k["paragraf"] == 0][0]
+    assert kanit0["neden"] == "karşılaştırmada eski sürüm daha doğru bulundu"
+    kars = [v for a, v in uret.cagrilar if a == "kalite_karsilastirma"][0]["adaylar"]
+    assert [(x["paragraf"], x["eski"], x["yeni"]) for x in kars] == [(0, ilk[0], a0), (1, ilk[1], a1)]
+    assert kars[0]["hedef_sorunlar"] == ["Anlam kayması."]
