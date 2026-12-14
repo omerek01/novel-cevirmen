@@ -32,7 +32,7 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from . import api_durum, ceviri_asamalari, kalip_kurali, kullanim
+from . import api_durum, ceviri_asamalari, kalip_kurali, kullanim, yazim_denetimi
 from . import settings as _ayarlar
 from .glossary import fold_term
 from .ceviri_dili import ROMAN_DILI
@@ -2549,6 +2549,7 @@ def _translate_chapter_impl(
                     iz=iz.setdefault("kalite_deneyi", {}) if iz is not None else None,
                     onceki_tr=cilalama_oncesi, paragraf_denetimi=True,
                     kural_denetimi=lambda i, metin: kalip_kurali.ihlaller(en_paras[i], metin, kurallar),
+                    yazim=lambda p, k: yazim_denetimi.supheler(p, k, ilgili),
                 )
             except ceviri_kalite.KaliteHatasi as exc:
                 kalite_metrik = denetlenemedi(str(exc))

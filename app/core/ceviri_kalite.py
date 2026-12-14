@@ -34,6 +34,8 @@ PAKET_KELIME_TAVAN = 140
 # Bağlam kaçmasın: paketin öncesinden (kaynak + çeviri) ve sonrasından (kaynak) bu kadar paragraf.
 BAGLAM_PARAGRAF = 2
 
+_SAPKA_DUZ = str.maketrans("âîûÂÎÛ", "aiuAIU")  # yazım ipucundaki sözcükler şapkasız döner
+
 ONCEKI_CEVIRI_KURALI = """Bir hedefte onceki_ceviri varsa düzenleme öncesi metindir, doğru olduğu varsayılmaz.
 Kaynak, önceki çeviri ve mevcut çeviriyi birlikte karşılaştır: değişirken kaybolan
 niteleme, anlam ayrıntısı, sayı ölçeği veya ağırlaşan dil var mı? Önceki metnin
@@ -58,6 +60,8 @@ olduğuna karar ver:
   bilgi, bozuk ek/cümle kuruluşu, değişen ad/terim. Yeni sürümde böyle bir hata varsa
   hedef sorun düzelmiş olsa bile "eski" seç ve hatayı neden alanında alıntıla.
 - Yeni sürüm eskisinden kötü değil ama hedef sorunu da gidermiyorsa "eski" seç.
+- "yeni_yazim_suphesi" yeni sürümde çıkan ve yazım sözlüğünde bulunamayan sözcüklerdir:
+  Türkçede olmayan ya da uydurma sözcükse "eski" seç; sözlüğün tanımadığı doğru sözcükse yok say.
 JSON döndür: {"kararlar":[{"paragraf":0,"tercih":"yeni","neden":"..."}]}
 """ + ROMAN_DILI
 
@@ -117,7 +121,9 @@ Kaynağı CÜMLE CÜMLE çevirideki karşılığıyla eşle ve her cümlede şun
 5. Sözcük ya da deyim yanlış anlamla mı çevrilmiş? Örnek: "swallowed a laugh" -> "gülümsemesini yuttu" YANLIŞ (laugh gülmektir).
 6. Jest ve beden dili Türkçede doğru anlamı mı veriyor? Türk okur onu kaynaktaki gibi mi anlar?
 7. Çevrilmeden kalmış ya da harfleri Türkçeleştirilmiş İngilizce sözcük var mı?
-8. Türkçe ek, yazım ve cümle kuruluşu bozuk mu?
+8. Türkçe ek, yazım ve cümle kuruluşu bozuk mu? Hedefte yazim_suphesi varsa o sözcükler
+   Türkçe yazım sözlüğünde bulunamadı: Türkçede olmayan, uydurma ya da eki bozuk sözcükse
+   dilbilgisi hatası yaz; sözlüğün tanımadığı doğru bir sözcükse yok say.
 Doğru ve doğal başka bir anlatım hata DEĞİLDİR; zevk tercihi yazma. Kişi adlarını,
 sözlük karşılıklarını, koşullarını ve dünya terimlerini doğru say.
 tur: anlam (kaynak sadakati: 1-7) ya da dilbilgisi (8). Kaynak ve çeviriden BİREBİR kısa
@@ -298,7 +304,7 @@ def _yeni_kayip(bulgu: dict, once: str, sonra: str) -> bool:
 
 def denetle_ve_onar(tr: list[str], en: list[str], sozluk: dict, kosullar: dict, uret,
                    ek_kontrol=None, *, iz=None, onceki_tr: list[str] | None = None,
-                   paragraf_denetimi: bool = False, kural_denetimi=None) -> dict:
+                   paragraf_denetimi: bool = False, kural_denetimi=None, yazim=None) -> dict:
     """Tüm kapsam denetlenir; hatalı paragraflar en çok MAX_ONARIM_TURU tur onarılıp doğrulanır.
 
 onceki_tr, varsa cilalama öncesi hizalı metindir; yalnız değişen paragraflarda
@@ -326,6 +332,9 @@ paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
 kural_denetimi(i, metin) -> [açıklama]: kalıp kuralı (`kalip_kurali`) ihlalleri. Yabancı
 alfabe gibi işlenir: ihlal eden paragraf onarıma gider, kurala uymayan onarım reddedilir,
 turlar biterse ihlal işaretlenir.
+
+yazim(paragraflar, kaynaklar) -> [[sözcük]]: yazım sözlüğünde bulunmayan sözcükler
+(`yazim_denetimi.supheler`). Yalnız paragraf denetiminde, denetçiye ve karşılaştırmaya ipucu.
 """
     if len(tr) != len(en) or not en:
         raise KaliteHatasi("Kalite kontrolü için kaynak ve çeviri hizalanmalı.")
@@ -362,12 +371,17 @@ turlar biterse ihlal işaretlenir.
         güvenli ve üslup notları da onarılsın); doğrulamada adayı yalnız kesinler düşürür."""
         nonlocal gecersiz
         kesin = []; zayif = []; notlar = []
+        yazim_ipucu = yazim(ceviri, kaynak) if yazim and tek_tek else None
 
         def paket_sor(bas, son):
             veri = _veri(kaynak[bas:son], ceviri[bas:son], sozluk, kosullar,
                          onceki[bas:son] if onceki is not None else None)
             if not tek_tek:
                 return sor(veri, DENETIM_TALIMATI, asama)
+            if yazim_ipucu:
+                for k, h in enumerate(veri["hedefler"]):
+                    if yazim_ipucu[bas + k]:
+                        h["yazim_suphesi"] = yazim_ipucu[bas + k]
             # Bağlam bölümün GERÇEK komşularından gelir (doğrulamada hedefler seyrektir).
             a = esleme[bas] if esleme else bas
             b = esleme[son - 1] if esleme else son - 1
@@ -510,12 +524,16 @@ turlar biterse ihlal işaretlenir.
             gecenler.append((i, kendi))
         eski_tercih = {}
         if paragraf_denetimi and gecenler:
+            yeni_yazim = (yazim([adaylar[i][0] for i, _ in gecenler], [en[i] for i, _ in gecenler])
+                          if yazim else [[] for _ in gecenler])
             veri = {"adaylar": [{"paragraf": i, "kaynak": en[i], "eski": guncel[i],
                                  "yeni": adaylar[i][0],
                                  "hedef_sorunlar": [x.get("aciklama", "") for x in acik.get(i, [])]
                                  + kural_acik.get(i, [])
-                                 + ([f"yabancı alfabe: {', '.join(alfabe_acik[i])}"] if i in alfabe_acik else [])}
-                                for i, _ in gecenler]}
+                                 + ([f"yabancı alfabe: {', '.join(alfabe_acik[i])}"] if i in alfabe_acik else []),
+                                 **({"yeni_yazim_suphesi": yeni} if (yeni := [
+                                     w for w in yy if w not in guncel[i].translate(_SAPKA_DUZ)]) else {})}
+                                for (i, _), yy in zip(gecenler, yeni_yazim)]}
             try:
                 kararlar = sor(veri, KARSILASTIRMA_TALIMATI, "kalite_karsilastirma").get("kararlar") or []
             except KaliteHatasi:
