@@ -931,6 +931,13 @@ export function sureBolumu(entry) {
   bolum.appendChild(asamalar);
 
   const modeller = sure.modeller || [];
+  if (!modeller.length && (entry.model || entry.engine)) {
+    // Model istekleri kaydedilmemişse (Bedrock, 2026-12-14 öncesi) en azından çeviren model yazsın.
+    const mb = document.createElement("p");
+    mb.className = "kunye-sure-alt";
+    mb.textContent = `Çeviren model: ${modelAdlari(entry.model || entry.engine)}`;
+    bolum.appendChild(mb);
+  }
   if (modeller.length) {
     const mb = document.createElement("p");
     mb.className = "kunye-sure-alt";

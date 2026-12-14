@@ -5268,12 +5268,16 @@ def _tek_anahtarla_uret(
     # kendi sabit kimliğiyle ve SIRA 0 ile yazılır: anahtarı yok, "Anahtar 1"
     # satırına karışmamalı ve panelde ayrı kart olarak durur.
     vertex = _vertex_modeli(model)
+    bedrock = _bedrock_modeli(model)
     kaydet = gemini_modeli(model) or vertex
-    kimlik = api_durum.VERTEX_KIMLIGI if vertex else _anahtar_kimligi(client_factory, indeks)
-    sira = 0 if vertex else indeks + 1
+    # Bedrock yalnız kayda girer; anahtar reddi dalı Gemini/Vertex'e özgü kalır.
+    kayit_acik = kaydet or bedrock
+    kimlik = (api_durum.VERTEX_KIMLIGI if vertex else api_durum.BEDROCK_KIMLIGI if bedrock
+              else _anahtar_kimligi(client_factory, indeks))
+    sira = 0 if vertex or bedrock else indeks + 1
 
     def _kayit(sonuc: str, bas: float, kod: int | None = None, **kw) -> None:
-        if kaydet:
+        if kayit_acik:
             api_durum.istek_kaydet(
                 kimlik, sira, model, sonuc, kod,
                 int((time.monotonic() - bas) * 1000), **kw,
@@ -5296,7 +5300,7 @@ def _tek_anahtarla_uret(
                     atla = _Retryable()
                     atla.blocked = True
                     raise atla
-                if kaydet:
+                if kayit_acik:
                     giris, cikis = _token_sayilari(response)
                     _kayit(api_durum.BASARI, bas, 200, giris=giris, cikis=cikis)
                 return response

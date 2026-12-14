@@ -183,3 +183,16 @@ def test_karma_secenekte_terim_cikarma_bozuksa_cevirmenin_listesi_kalir(monkeypa
     out = translate.translate_chapter(kaynak, api_key="k", glossary={}, models=(KARMA,))
     assert out["detected_terms"] == {"Throne room": "Taht odası"}
     assert out["terim_alani_eksik"] == 1
+
+
+def test_bedrock_istegi_kunye_icin_kaydedilir(monkeypatch):
+    # 2026-12-14: Bedrock istekleri api_olay'a yazılmıyordu; künyenin süre dökümü ve
+    # "Kullanılan model" satırı bu yüzden boş kalıyordu.
+    from core import api_durum
+    kayitlar = []
+    monkeypatch.setattr(api_durum, "istek_kaydet", lambda *a, **k: kayitlar.append((a, k)))
+    monkeypatch.setattr(translate, "_akisli_uret",
+                        lambda model, user, system, max_tokens: translate._MetinYanit("tamam", "STOP"))
+    translate._tek_anahtarla_uret(lambda i: None, 0, "bedrock/google.gemma-4-31b", "u", "s", 100)
+    (a, k), = kayitlar
+    assert a[:4] == (api_durum.BEDROCK_KIMLIGI, 0, "bedrock/google.gemma-4-31b", api_durum.BASARI)

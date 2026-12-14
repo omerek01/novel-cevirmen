@@ -77,6 +77,10 @@ RET = "ret"
 # anahtarlar" listesi 0'ı bilerek dışarıda bırakır.
 VERTEX_KIMLIGI = "vertex"
 VERTEX_ETIKETI = "Vertex"
+# Bedrock (AWS) çağrıları da anahtarsız, kendi sabit kimliği ve sıra 0 ile yazılır
+# (2026-12-14): yazılmayınca bölüm künyesinin süre dökümü ve model listesi boş kalıyordu.
+BEDROCK_KIMLIGI = "bedrock"
+BEDROCK_ETIKETI = "AWS Bedrock"
 
 ETIKET = {
     BASARI: "başarılı",
@@ -923,6 +927,7 @@ def olaylari_disa_ver(
     """
     etiket = {k: f"Anahtar {i + 1}" for i, k in enumerate(kimlikler)}
     etiket[VERTEX_KIMLIGI] = VERTEX_ETIKETI
+    etiket[BEDROCK_KIMLIGI] = BEDROCK_ETIKETI
     bolumler = bolumler or {}
     cikti = []
     for o in olaylar:
