@@ -62,16 +62,16 @@ def test_refresh_bypasses_cache(monkeypatch):
     assert result["translation"] == "Yeni çeviri"
 
 
-def test_want_source_retranslates_old_cached_chapter(monkeypatch):
+def test_want_source_hizasiz_bolumu_yeniden_cevirmez(monkeypatch):
+    # 2026-12-14 (2167): kaynak istemek okunan çeviriyi sessizce değiştirmez.
     _cached(source=None)
-    monkeypatch.setattr(pipeline, "fetch_chapter", lambda url, **kw: _chapter())
-    monkeypatch.setattr(pipeline, "translate_chapter", lambda *a, **k: _translation())
+    monkeypatch.setattr(pipeline, "fetch_chapter", lambda *a, **kw: (_ for _ in ()).throw(AssertionError()))
+    monkeypatch.setattr(pipeline, "translate_chapter", lambda *a, **k: (_ for _ in ()).throw(AssertionError()))
 
     result = pipeline.get_or_translate("u1", "anahtar", want_source=True)
 
-    assert result["cached"] is False
-    assert result["source"] == "Alice met Bob."
-    assert cache.get_chapter("u1")["source"] == "Alice met Bob."
+    assert result["cached"] is True
+    assert not result.get("source")
 
 
 def test_fresh_translate_updates_cache_library_and_glossary(monkeypatch):

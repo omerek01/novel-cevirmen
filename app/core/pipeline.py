@@ -98,9 +98,11 @@ def get_or_translate(
 
     refresh=True önbelleği yok sayar (model zinciri her yolda AYNI: kalite öncelikli
     `translate.DEFAULT_MODELS`). Önbellek isabetinde API anahtarı gerekmez.
-    want_source=True ve önbellekteki bölümde hizalı İngilizce kaynak yoksa (eski
-    bölüm) ve anahtar varsa, bölüm bir kez yeniden çevrilip kaynak eklenir (iki-dilli
-    okuma için). FetchError / TranslateError fırlatabilir.
+    want_source ARTIK yeniden çeviri tetiklemez (kullanıcı kararı, 2026-12-14): hizalı kaynak
+    yoksa önbellek olduğu gibi döner (`source` boş). Eskiden bölüm sessizce baştan çevrilip
+    değiştiriliyordu; okur eski Türkçeyi okurken yeni çevirinin İngilizcesini görüyor, dakikalarca
+    bekliyordu (2167). Yeniden çeviri okurun açık kararıdır ("Yeniden çevir").
+    FetchError / TranslateError fırlatabilir.
 
     background=True toplu çeviri işinden gelen çağrıları işaretler: çekim düşük
     öncelikle yapılır (okuyucu isteği kapıda öne geçer).
@@ -122,17 +124,15 @@ def get_or_translate(
     if not refresh:
         cached = cache.get_chapter(url)
         if cached is not None:
-            # Eski bölümü iki-dilli için yükselt: yalnız kaynak istendiğinde, yoksa ve
-            # anahtar varsa yeniden çevir; aksi halde önbelleği aynen döndür (hızlı).
-            if not (want_source and not cached.get("source") and api_key):
-                sonuc = _finalize_cached(cached, url, advance_position=adv)
-                sonuc["kosullu_denetlenmeyen"] = kosullu_denetlenmeyen(
-                    sonuc["book_slug"], sonuc.get("source")
-                )
-                sonuc["yeni_kayitlar"] = bolumde_bulunan_kayitlar(
-                    sonuc["book_slug"], sonuc.get("chapter_no")
-                )
-                return sonuc
+            # want_source yeniden çeviri tetiklemez (bkz. docstring).
+            sonuc = _finalize_cached(cached, url, advance_position=adv)
+            sonuc["kosullu_denetlenmeyen"] = kosullu_denetlenmeyen(
+                sonuc["book_slug"], sonuc.get("source")
+            )
+            sonuc["yeni_kayitlar"] = bolumde_bulunan_kayitlar(
+                sonuc["book_slug"], sonuc.get("chapter_no")
+            )
+            return sonuc
 
     if not _translate_mod.ceviri_anahtari_var_mi(api_key):
         raise TranslateError(_translate_mod.ANAHTAR_YOK_MESAJI)
