@@ -40,10 +40,26 @@ def _hizali(oran=1.0):
                        for i, p in enumerate(tr))
 
 
-def _cevir(monkeypatch, sahte, **env):
+class _Cikarici:
+    """Ayrı terim çıkarma isteği (2026-12-14): sıradaki (adlar, terimler) ya da None/hata."""
+
+    def __init__(self, *ciktilar):
+        self.ciktilar = list(ciktilar)
+        self.cagri = 0
+
+    def __call__(self, *a, **k):
+        self.cagri += 1
+        cikti = self.ciktilar.pop(0) if self.ciktilar else None
+        if isinstance(cikti, Exception):
+            raise cikti
+        return cikti
+
+
+def _cevir(monkeypatch, sahte, cikarici=None, **env):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(translate, "_translate_chunk", sahte)
+    monkeypatch.setattr(translate, "_terimleri_ayri_cikar", cikarici or _Cikarici())
     monkeypatch.setattr(translate, "_split_paragraphs", lambda t: [t])
     return translate.translate_chapter(KAYNAK, "anahtar", models=("m",))
 
@@ -86,11 +102,14 @@ def test_ret_yaniti_alan_eksik_sayilmaz():
 
 # --- bölüm akışı -----------------------------------------------------------------
 
-def test_alanlari_eksik_parca_yeniden_denenir_ve_terim_kurtulur(monkeypatch):
-    sahte = _Sahte((_hizali(), None), (_hizali(), TERIM))
-    sonuc = _cevir(monkeypatch, sahte)
-    assert sahte.cagri == 2
+def test_alanlari_eksik_parcada_terimler_ayri_istekle_kurtulur(monkeypatch):
+    # 2026-12-14 (2167): parça yeniden ÇEVRİLMEZ (40 sn boşa gidiyordu); kısa çıkarma isteği.
+    sahte = _Sahte((_hizali(), None))
+    cikarici = _Cikarici((set(), TERIM))
+    sonuc = _cevir(monkeypatch, sahte, cikarici)
+    assert sahte.cagri == 1 and cikarici.cagri == 1
     assert sonuc["detected_terms"] == TERIM
+    assert sonuc["model"] == "sahte-1"
     assert sonuc["terim_alani_eksik"] == 0
 
 
@@ -101,29 +120,26 @@ def test_alanlari_tam_parcada_onarim_tetiklenmez(monkeypatch):
     assert sonuc["terim_alani_eksik"] == 0
 
 
-def test_yeniden_deneme_de_eksikse_ilk_ceviri_kalir_ve_sayilir(monkeypatch):
-    sahte = _Sahte((_hizali(), None), (_hizali(), None))
-    sonuc = _cevir(monkeypatch, sahte)
-    assert sahte.cagri == 2
+def test_cikarma_da_basarisizsa_ceviri_kalir_ve_sayilir(monkeypatch):
+    sahte = _Sahte((_hizali(), None))
+    cikarici = _Cikarici(None)
+    sonuc = _cevir(monkeypatch, sahte, cikarici)
+    assert sahte.cagri == 1 and cikarici.cagri == 1
     assert sonuc["model"] == "sahte-1"
     assert sonuc["terim_alani_eksik"] == 1
 
 
-def test_kisalmis_yeniden_deneme_alinmaz(monkeypatch):
-    sahte = _Sahte((_hizali(), None), (_hizali(0.3), TERIM))
-    sonuc = _cevir(monkeypatch, sahte)
-    assert sahte.cagri == 2
-    assert sonuc["model"] == "sahte-1"
+def test_cikarma_ceviri_metnini_degistirmez(monkeypatch):
+    sahte = _Sahte((_hizali(), None))
+    sonuc = _cevir(monkeypatch, sahte, _Cikarici((set(), TERIM)))
+    assert sonuc["translation"].split("\n\n") == translate._split_by_markers(_hizali(), 3)
+    assert sonuc["source"] is not None
+
+
+def test_cikarilan_liste_de_bozuksa_alinmaz(monkeypatch):
+    sahte = _Sahte((_hizali(), None))
+    sonuc = _cevir(monkeypatch, sahte, _Cikarici((set(), BOZUK)))
     assert sonuc["detected_terms"] == {}
-    assert sonuc["terim_alani_eksik"] == 1
-
-
-def test_hizasiz_yeniden_deneme_hizali_ilkin_yerine_gecmez(monkeypatch):
-    hizasiz = "\n\n".join(KAYNAK.split("\n\n"))
-    sahte = _Sahte((_hizali(), None), (hizasiz, TERIM))
-    sonuc = _cevir(monkeypatch, sahte, CEVIRI_HIZALAMA_ONARIM="0")
-    assert sahte.cagri == 2
-    assert sonuc["source"] is not None  # ilk (hizalı) hâl kaldı
     assert sonuc["terim_alani_eksik"] == 1
 
 
@@ -167,18 +183,19 @@ def test_az_sayida_kacak_bozuk_sayilmaz():
     assert not translate.terim_listesi_bozuk({}, KAYNAK)
 
 
-def test_bozuk_listeli_parca_yeniden_denenir_ve_terim_kurtulur(monkeypatch):
-    sahte = _Sahte((_hizali(), BOZUK), (_hizali(), TERIM))
-    sonuc = _cevir(monkeypatch, sahte)
-    assert sahte.cagri == 2
+def test_bozuk_listeli_parcada_terimler_ayri_istekle_kurtulur(monkeypatch):
+    sahte = _Sahte((_hizali(), BOZUK))
+    cikarici = _Cikarici((set(), TERIM))
+    sonuc = _cevir(monkeypatch, sahte, cikarici)
+    assert sahte.cagri == 1 and cikarici.cagri == 1
     assert sonuc["detected_terms"] == TERIM
     assert sonuc["terim_alani_eksik"] == 0
 
 
-def test_yeniden_deneme_de_bozuksa_ilk_ceviri_kalir_ve_sayilir(monkeypatch):
-    sahte = _Sahte((_hizali(), BOZUK), (_hizali(), BOZUK))
-    sonuc = _cevir(monkeypatch, sahte)
-    assert sahte.cagri == 2
+def test_cikarma_da_bozuksa_ilk_ceviri_kalir_ve_sayilir(monkeypatch):
+    sahte = _Sahte((_hizali(), BOZUK))
+    sonuc = _cevir(monkeypatch, sahte, _Cikarici((set(), BOZUK)))
+    assert sahte.cagri == 1
     assert sonuc["model"] == "sahte-1"
     assert sonuc["terim_alani_eksik"] == 1
 

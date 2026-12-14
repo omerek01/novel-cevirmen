@@ -2315,25 +2315,20 @@ def _translate_chapter_impl(
         # aynı yanıttan gelmeli, yoksa önerilen karşılık metindekiyle ayrışırdı.
         # BOZUK liste de aynı sınıftır (2026-10-18, #1001 ters, #1026 iki taraf Türkçe):
         # alan var ama anahtarlar kaynakta geçmediği için hepsi uydurma diye elenir.
+        # 2026-12-14 (2167): eskiden bütün parça yeniden ÇEVRİLİYORDU (40 sn) ve liste yine bozuk
+        # gelince sonuç atılıyordu. Artık yalnız adları soran kısa istek: çeviri metni aynı kalır,
+        # karşılıklar o metinden okunur (karma seçenekteki çıkarıcının aynısı).
         if (_terim_alani_sorunlu(result, chunk) and not hafif and not onarim
                 and ceviri_asamalari.acik("terim_alani")):
-            try:
-                with api_durum.baglam(asama="terim_alani_onarimi"):
-                    yeniden = _translate_chunk(
-                        client_factory, models, chunk_en, glossary, prev_tail, kosullar, ipucu,
-                        geri_bildirim=_ret_notu(
-                            "detected_terms/detected_names alanı eksik ya da metinde geçmeyen adlar "
-                            "içeriyordu; yalnız bu metinde geçen adları, metindeki yazımıyla ver."),
-                    )
-            except Exception:  # noqa: BLE001 — best-effort: ilk çeviri elde, onu kaybetme
-                yeniden = None
-            if (yeniden and not _terim_alani_sorunlu(yeniden, chunk)
-                    and not kisalmis_mi(uzunluk_orani(
-                        _strip_markers(yeniden.get("translation") or ""), chunk))
-                    and (_split_by_markers(yeniden.get("translation") or "", len(chunk_en))
-                         is not None
-                         or _split_by_markers(result["translation"], len(chunk_en)) is None)):
-                result = yeniden
+            cikan = _terimleri_ayri_cikar(client_factory, models, chunk,
+                                          _strip_markers(result.get("translation") or ""), glossary,
+                                          asama="terim_alani_onarimi")
+            if cikan is not None:
+                adlar_c, terimler_c = cikan
+                aday = {**result, "detected_names": sorted(adlar_c), "detected_terms": terimler_c,
+                        "alan_eksik": False}
+                if not _terim_alani_sorunlu(aday, chunk):
+                    result = aday
         if _terim_alani_sorunlu(result, chunk) and not hafif and not onarim:
             terim_alani_eksik += 1
             logging.getLogger(__name__).warning(
@@ -2911,7 +2906,8 @@ TERIM_CIKARMA_INSTRUCTION = (
 
 
 def _terimleri_ayri_cikar(client_factory, models, kaynak: str, ceviri: str,
-                          glossary: dict[str, str]) -> tuple[set[str], dict[str, str]] | None:
+                          glossary: dict[str, str], asama: str = "terim_cikarma",
+                          ) -> tuple[set[str], dict[str, str]] | None:
     """Yeni adları ayrı bir istekle çıkarır; başarısızlıkta None (çağıran kendi listesini korur).
 
     Kullanıcı isteği (2026-12-14): karma seçenekte terimleri Gemma çıkarsın. Ölçülen vaka 2166:
@@ -2924,7 +2920,7 @@ def _terimleri_ayri_cikar(client_factory, models, kaynak: str, ceviri: str,
     sistem = (TERIM_CIKARMA_INSTRUCTION.replace(_ESKI_OLCUT, _YENI_OLCUT)
               if terim_olcutu_acik() else TERIM_CIKARMA_INSTRUCTION)
     try:
-        with api_durum.baglam(asama="terim_cikarma"):
+        with api_durum.baglam(asama=asama):
             response, _model = _izli_uret(client_factory, models, user, system=sistem,
                                           max_tokens=MAX_OUTPUT_TOKENS)
         veri = json.loads((response.text or "").strip().strip("`").removeprefix("json"))

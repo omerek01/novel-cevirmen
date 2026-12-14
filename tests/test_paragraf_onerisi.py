@@ -62,6 +62,7 @@ class _Tur:
 
         self.turlar = []
         self.ceviri = 0
+        self.terim = 0
         def cilala(tr, *a, **k):
             self.turlar.append("cilalama")
             return {}
@@ -80,6 +81,11 @@ class _Tur:
         monkeypatch.setattr(ceviri_kalite, "denetle_ve_onar", kalite)
         monkeypatch.setattr(ceviri_baglam, "analiz", analiz)
         monkeypatch.setattr(translate, "_translate_chunk", parca)
+        def terim(*a, **k):
+            # 2026-12-14: terim alanı onarımı çeviriyi tekrarlamaz, ayrı kısa istek yapar.
+            self.terim += 1
+            return set(), {}
+        monkeypatch.setattr(translate, "_terimleri_ayri_cikar", terim)
         for ad in ("CEVIRI_CILALA", "CEVIRI_KALITE"):
             monkeypatch.setenv(ad, "1")
 
@@ -99,7 +105,7 @@ def test_hafif_olmayan_kip_ek_turlari_calistirir(monkeypatch):
     tur = _Tur(monkeypatch)
     monkeypatch.setenv("CEVIRI_ANALIZ", "0")
     translate.translate_chapter("Hello my friend, how are you.", "anahtar", models=("m",))
-    assert tur.ceviri == 2 and tur.turlar == ["cilalama", "kalite"]
+    assert tur.ceviri == 1 and tur.terim == 1 and tur.turlar == ["cilalama", "kalite"]
 
 
 @pytest.mark.parametrize("acilan, beklenen", [
