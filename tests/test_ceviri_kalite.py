@@ -368,7 +368,7 @@ def test_ceviri_akisinda_onarilamayan_yabanci_alfabe_kaydedilip_isaretlenir(monk
     monkeypatch.setenv("CEVIRI_KALITE", "1")
     monkeypatch.setattr(translate, "_gemini_fabrikasi", lambda key: object())
     def uret(*args, **kwargs):
-        if kwargs.get("system") == kalite().DENETIM_TALIMATI:
+        if kwargs.get("system") in (kalite().DENETIM_TALIMATI, kalite().PARAGRAF_DENETIM_TALIMATI):
             return cevap(temiz()), "gemini-3.6-flash"
         if kwargs.get("system") == kalite().ONARIM_TALIMATI:
             return cevap({"duzeltmeler": [{"paragraf": 0, "ceviri": "Sunny едва kendi boyunun yarısıydı."}]}), "gemini-3.6-flash"
@@ -397,7 +397,7 @@ def test_ceviri_akisinda_tamamlanan_denetim_raporu_tasinir(monkeypatch):
     monkeypatch.setenv("CEVIRI_KALITE", "1")
     monkeypatch.setattr(translate, "_gemini_fabrikasi", lambda key: object())
     def uret(*args, **kwargs):
-        veri = temiz() if kwargs.get("system") == q.DENETIM_TALIMATI else {
+        veri = temiz() if kwargs.get("system") in (q.DENETIM_TALIMATI, q.PARAGRAF_DENETIM_TALIMATI) else {
             "translation": "[[1]] Sunny sessizce taş kıyıya çıktı.", "detected_names": [], "detected_terms": {}}
         return cevap(veri), "gemini-3.6-flash"
     monkeypatch.setattr(translate, "_generate_with_fallback", uret)
@@ -440,7 +440,7 @@ def test_onarilan_paragrafta_eski_sozluk_hatasi_da_kalamaz(monkeypatch):
     monkeypatch.setattr(translate, "_gemini_fabrikasi", lambda key: object())
     def uret(*args, **kwargs):
         system = kwargs.get("system")
-        if system == q.DENETIM_TALIMATI:
+        if system in (q.DENETIM_TALIMATI, q.PARAGRAF_DENETIM_TALIMATI):
             user = json.loads(args[2]); tr = user["hedefler"][0]["ceviri"]
             veri = temiz() if "Ucubenin" in tr else {"denetlenen": [0], "hatalar": [hata()]}
         elif system == q.ONARIM_TALIMATI:
@@ -566,7 +566,7 @@ def test_denetim_tamamlanamazsa_ceviri_denetlenemedi_olarak_kaydedilir(monkeypat
     monkeypatch.setenv("CEVIRI_KALITE", "1")
     monkeypatch.setattr(translate, "_gemini_fabrikasi", lambda key: object())
     def uret(*args, **kwargs):
-        if kwargs.get("system") == q.DENETIM_TALIMATI:
+        if kwargs.get("system") in (q.DENETIM_TALIMATI, q.PARAGRAF_DENETIM_TALIMATI):
             return SimpleNamespace(text="{}", candidates=[SimpleNamespace(finish_reason="MAX_TOKENS")]), "m"
         return cevap({"translation": "[[1]] Sunny kıyıya çıktı.", "detected_names": [], "detected_terms": {}}), "m"
     monkeypatch.setattr(translate, "_generate_with_fallback", uret)
@@ -574,3 +574,42 @@ def test_denetim_tamamlanamazsa_ceviri_denetlenemedi_olarak_kaydedilir(monkeypat
     assert sonuc["translation"] == "Sunny kıyıya çıktı."
     assert sonuc["ceviri_kalitesi"]["durum"] == "denetlenemedi"
     assert sonuc["ceviri_kalitesi"]["neden"]
+
+
+def test_paragraf_denetimi_her_paragrafi_ayri_baglamla_sorar():
+    # 2026-12-14 kullanıcı kararı: bölüm tek pakette denetlenince Gemma kapsamı eksik
+    # bırakıyor ve ince anlam kaymalarını kaçırıyordu; ilk denetim paragraf paragraf.
+    q = kalite(); cagrilar = []
+    en = ["He shifted beneath the abomination.", "Sunny reached shore.", "Anvil shook his head."]
+    tr = ["Ucubin altında kıpırdandı.", "Sunny kıyıya çıktı.", "Anvil başını salladı."]
+    ilk = list(tr)
+    def uret(user, system, asama):
+        veri = json.loads(user); cagrilar.append((asama, system, veri))
+        if asama == "kalite_denetimi":
+            hedef = veri["hedefler"][0]
+            hatalar = [hata()] if hedef["ceviri"] == ilk[0] else []
+            return cevap({"denetlenen": [0], "hatalar": hatalar}), "model"
+        if asama == "kalite_onarimi":
+            return cevap({"duzeltmeler": [{"paragraf": 0, "ceviri": "Ucubenin altında kıpırdandı."}]}), "model"
+        return cevap(temiz()), "model"
+    rapor = q.denetle_ve_onar(tr, en, {}, {}, uret, paragraf_denetimi=True)
+    denetim = [v for a, s, v in cagrilar if a == "kalite_denetimi"]
+    assert len(denetim) == 3 and all(len(v["hedefler"]) == 1 for v in denetim)
+    assert all(s == q.PARAGRAF_DENETIM_TALIMATI for a, s, _ in cagrilar if a == "kalite_denetimi")
+    ikinci = next(v for v in denetim if v["hedefler"][0]["kaynak"] == en[1])
+    assert ikinci["baglam"] == {"onceki_kaynak": en[0], "onceki_ceviri": ilk[0], "sonraki_kaynak": en[2]}
+    # Bulgu gerçek paragraf numarasına döner; doğrulama eski paketli talimatla yapılır.
+    assert rapor["onarilan"] == [0] and tr[0] == "Ucubenin altında kıpırdandı."
+    assert [s for a, s, _ in cagrilar if a == "kalite_dogrulama"] == [q.DENETIM_TALIMATI]
+
+
+def test_paragraf_denetiminde_tek_bozuk_yanit_bir_kez_yeniden_sorulur():
+    q = kalite(); sayac = {"n": 0}
+    def uret(user, system, asama):
+        sayac["n"] += 1
+        if sayac["n"] == 1:
+            return translate._MetinYanit("{bozuk", "STOP"), "model"
+        return cevap({"denetlenen": [0], "hatalar": []}), "model"
+    rapor = q.denetle_ve_onar(["Sunny kıyıya çıktı."], ["Sunny reached shore."], {}, {}, uret,
+                              paragraf_denetimi=True)
+    assert rapor["durum"] == "denetlendi" and rapor["cagri_sayisi"] == 2

@@ -2544,7 +2544,7 @@ def _translate_chapter_impl(
                     {k: v for k, v in (kosullar or {}).items() if k in ilgili},
                     kalite_uret, kabul_kontrolu,
                     iz=iz.setdefault("kalite_deneyi", {}) if iz is not None else None,
-                    onceki_tr=cilalama_oncesi,
+                    onceki_tr=cilalama_oncesi, paragraf_denetimi=True,
                 )
             except ceviri_kalite.KaliteHatasi as exc:
                 kalite_metrik = denetlenemedi(str(exc))
