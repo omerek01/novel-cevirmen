@@ -151,6 +151,8 @@ def test_yanlis_alarm_supheyi_kunyeden_dusurur(sayfa):
     dugme.click()
     expect(sayfa.locator("#bildirim")).to_contain_text("Yanlış alarm kaydedildi")
     expect(sayfa.locator("#readerBody .kunye").first.get_by_role("button", name="Yanlış alarm")).to_have_count(0)
+    # Düğmenin "Kaydediliyor…" olması yetmez: künye yeniden çizilmeli, şüphe metni gitmeli (2170 vakası).
+    expect(sayfa.locator("#readerBody .kunye").first).not_to_contain_text("deneme şüphesi")
     with sqlite3.connect(db.db_path()) as c:
         kalite = json.loads(c.execute("SELECT ceviri_kalitesi FROM chapters WHERE url=?", (url,)).fetchone()[0])
         slug = c.execute("SELECT book_slug FROM chapters WHERE url=?", (url,)).fetchone()[0]

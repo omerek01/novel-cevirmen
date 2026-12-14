@@ -23,6 +23,7 @@ import {
   activeEntry,
   entryFor,
   fetchChapterData,
+  kunyeAlanlari,
   renderHtmlContent,
   renderParagraphs,
 } from "./okuyucu.js";
@@ -1112,13 +1113,9 @@ export async function bolumuTazele(url) {
     } else {
       entry.paras = (data.translation || "").split(/\n\n+/).map((p) => p.trim()).filter(Boolean);
       entry.source = data.source ? data.source.split(/\n\n+/).map((p) => p.trim()) : [];
-      entry.glossaryLeaks = data.glossary_leaks || null;
-      entry.ingilizceKalinti = data.ingilizce_kalinti || null;
-      entry.alfabeKalintisi = data.alfabe_kalintisi || null;
-      entry.kisalmis = data.kisalmis === true;
-      entry.uzunlukOrani = data.uzunluk_orani ?? null;
-      entry.model = data.model || entry.model;
-      entry.sozlukSurumu = data.sozluk_surumu ?? entry.sozlukSurumu;
+      // Künyenin BÜTÜN alanları: tek tek seçilince kalite raporu unutulmuş, "Yanlış alarm"
+      // sunucuda düşen şüpheyi ekranda bırakıyordu (2026-12-14, kullanıcı bildirimi, 2170).
+      Object.assign(entry, kunyeAlanlari(data), { model: data.model || entry.model });
       renderParagraphs(entry, "");
     }
     window.scrollTo(0, y); // okuma konumu korunur
