@@ -4847,6 +4847,14 @@ def _dusunme_alanlari(model: str | None) -> dict | None:
     return alanlar or None
 
 
+def _ornekleme(model: str | None) -> dict:
+    """Örnekleme ayarı. Gemma 4: Google'ın model kartı her kullanım için temperature 1.0,
+    top_p 0.95 öneriyor (kullanıcı isteği, 2026-12-14); ötekiler eskisi gibi 0.3."""
+    if "gemma" in (model or "").lower():
+        return {"temperature": 1.0, "top_p": 0.95}
+    return {"temperature": 0.3}
+
+
 def _gemini_yapilandirmasi(
     system: str, max_tokens: int, model: str | None = None
 ) -> types.GenerateContentConfig:
@@ -4863,7 +4871,7 @@ def _gemini_yapilandirmasi(
     return types.GenerateContentConfig(
         system_instruction=system,
         response_mime_type="application/json",
-        temperature=0.3,
+        **_ornekleme(model),
         max_output_tokens=max_tokens,
         safety_settings=SAFETY_SETTINGS,
         thinking_config=types.ThinkingConfig(**alanlar) if alanlar else None,
@@ -4988,13 +4996,14 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "temperature": 0.3,
         "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
         "stream": True,
     }
     bilgi = modeller[model]
     govde["model"] = bilgi.get("api_model", govde["model"])  # seçenek adı ≠ API'deki model adı
+    # API adına bakılır: "qwen...+gemma-onarim" seçeneği Qwen'dir, Gemma ayarı almamalı.
+    govde.update(_ornekleme(govde["model"]))
     url = bilgi.get("url", url)
     if bilgi.get("dusunme"):
         govde["reasoning_effort"] = bilgi["dusunme"]

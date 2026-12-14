@@ -53,6 +53,7 @@ def test_istek_mantle_ucuna_oneksiz_model_ve_orta_dusunme_ile_gider(monkeypatch)
     assert kw["headers"]["Authorization"] == "Bearer br_test"
     assert kw["json"]["model"] == "google.gemma-4-31b"
     assert kw["json"]["reasoning_effort"] == "medium"  # Gemini'deki `minimal` zayıf bulundu
+    assert (kw["json"]["temperature"], kw["json"]["top_p"]) == (1.0, 0.95)  # Gemma model kartı
 
 
 @pytest.mark.parametrize("ad", ["bedrock/qwen.qwen3-235b-a22b-2507", "bedrock/openai.gpt-oss-120b"])
@@ -98,6 +99,7 @@ def test_karma_secenek_qwen_olarak_v1_yoluna_gider(monkeypatch):
     url, kw = istekler[0]
     assert model == KARMA and url == translate.BEDROCK_URL_V1
     assert kw["json"]["model"] == "qwen.qwen3-235b-a22b-2507"
+    assert kw["json"]["temperature"] == 0.3 and "top_p" not in kw["json"]  # adında gemma geçse de Qwen
 
 
 def _sahte_ceviri(monkeypatch, yanitlar, cikarilan=None):
