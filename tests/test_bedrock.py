@@ -21,7 +21,8 @@ def _temiz_ortam(monkeypatch):
 
 def test_ucretli_secilebilir_ve_varsayilan_zincirde_yok():
     secenekler = {m["ad"]: m for m in translate.SECILEBILIR_MODELLER if m["ad"].startswith("bedrock/")}
-    assert set(secenekler) == set(translate.BEDROCK_MODELLER)
+    assert set(secenekler) == {ad for ad, b in translate.BEDROCK_MODELLER.items() if not b.get("yalniz_kalite")}
+    assert translate.ONARIM_YEDEK_MODELI not in secenekler  # yalnız onarılamayanın son turu
     assert all(m.get("ucretli") for m in secenekler.values())
     assert not set(secenekler) & set(translate.DEFAULT_MODELS)
     assert translate.zincir_kur(GEMMA)[0] == GEMMA

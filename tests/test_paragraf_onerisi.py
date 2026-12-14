@@ -243,6 +243,27 @@ def test_paragraf_onar_degismeyen_metinde_oneri_vermez(monkeypatch):
     assert json.dumps(sonuc)
 
 
+def test_paragraf_onari_yedek_zincir_ve_kural_kipiyle_calisir(monkeypatch):
+    # Yedek tur Kimi zincirine gider; kural verilince denetim atlanır, yalnız kural onarılır.
+    from core import ceviri_kalite
+    gelen = {}
+    zincirler = []
+
+    def sahte(tr, en, sozluk, kosul, uret, kabul, **k):
+        gelen.update(k)
+        k["yedek_uret"]("{}", "s", "kalite_onarimi")
+        return {"supheli": [], "onarim_modeli": None, "durum": "denetlendi"}
+    monkeypatch.setattr(ceviri_kalite, "denetle_ve_onar", sahte)
+    monkeypatch.setattr(translate, "_gemini_fabrikasi", lambda k: None)
+    monkeypatch.setattr(translate, "_izli_uret", lambda f, z, *a, **k: zincirler.append(z) or ("{}", "m"))
+    kural = {"desen": __import__("re").compile("cult", 2), "gerekli": [],
+             "yasak": [__import__("re").compile("kült")], "aciklama": "cult = tarikat"}
+    translate.paragraf_onar(["The cult."], ["Kült."], 0, {}, {}, None, models=("m",), kurallar_=[kural])
+    assert zincirler == [(translate.ONARIM_YEDEK_MODELI,)]
+    assert gelen["denetim"] is False and gelen["kural_denetimi"](0, "Kült.") == ["cult = tarikat"]
+    assert translate.yedek_zinciri((translate.ONARIM_YEDEK_MODELI,)) is None
+
+
 def test_yanlis_alarm_supheyi_duser_ve_alintiyi_kitaba_yazar():
     from core import kalip_kurali
     _bolum(kalite={"durum": "supheli", "bulgular": [

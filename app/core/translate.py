@@ -458,6 +458,7 @@ BEDROCK_URL = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completio
 # Qwen ve gpt-oss yalnız bu yolda; Gemma yalnız üstteki yolda ("isn't supported on this route", 2026-12-13).
 BEDROCK_URL_V1 = "https://bedrock-mantle.us-east-1.api.aws/v1/chat/completions"
 BEDROCK_ONEKI = "bedrock/"
+ONARIM_YEDEK_MODELI = "bedrock/moonshotai.kimi-k2.5"
 BEDROCK_MODELLER = {
     "bedrock/google.gemma-4-31b": {
         "etiket": "Gemma 4 31B (Bedrock)",
@@ -510,7 +511,22 @@ BEDROCK_MODELLER = {
         "url": BEDROCK_URL_V1,
         "tekrar": 2,
     },
+    # Onarılamayan şüphenin son turu (2026-12-14, kullanıcı kararı: "ekstra ödeme yok", AWS kredisi).
+    # Çeviri listesinde yok. 0,60/3,00 $ (1M token); bölüm başına 0-2 paragraf.
+    ONARIM_YEDEK_MODELI: {
+        "etiket": "Kimi K2.5 (Bedrock)",
+        "kisa": "Kimi K2.5",
+        "not": "ÜCRETLİ, AWS kredisinden. Yalnız onarılamayan şüphenin son turu ve kural önerisi.",
+        "url": BEDROCK_URL_V1,
+        "tekrar": 2,
+        "yalniz_kalite": True,
+    },
 }
+
+
+def yedek_zinciri(models) -> tuple | None:
+    """Onarılamayanın son turu için zincir; zincirin başı zaten yedekse yok."""
+    return None if models and models[0] == ONARIM_YEDEK_MODELI else (ONARIM_YEDEK_MODELI,)
 
 
 def _bedrock_modeli(model: str | None) -> bool:
@@ -912,7 +928,8 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_COHERE) for ad, b in COHERE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_EXPLABS) for ad, b in EXPLABS_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_OPENROUTER) for ad, b in OPENROUTER_MODELLER.items())
-    + tuple(_secenek(ad, b, GRUP_BEDROCK, True) for ad, b in BEDROCK_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_BEDROCK, True) for ad, b in BEDROCK_MODELLER.items()
+            if not b.get("yalniz_kalite"))
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items()
             if not b.get("yalniz_kalite"))
@@ -2561,14 +2578,15 @@ def _translate_chapter_impl(
         # Aynı seçilmiş zincir kullanılır: ücretsiz seçim ücretli modele geçmez.
         ilgili = _relevant_glossary(glossary, text)
         kalite_models = kalite_zinciri(models)
-        def kalite_uret(user, system, asama):
+        def kalite_uret(user, system, asama, zincir=kalite_models):
             from contextlib import nullcontext
             sema_baglami = yanit_semasi(None) if "_YANIT_SEMASI" in globals() else nullcontext()
             # Paket denetimi/doğrulama/karşılaştırma yanıtı kısa bir JSON'dur; Gemma döngüye girince
             # 32K token yazıp tek çağrıda 5 dk harcıyordu (2026-12-14 ölçümü, 304 sn). Onarım tam sınırda kalır.
             sinir = KALITE_DENETIM_TOKEN if asama != "kalite_onarimi" else MAX_OUTPUT_TOKENS
             with api_durum.baglam(asama=asama), sema_baglami:
-                return _izli_uret(client_factory, kalite_models, user, system=system, max_tokens=sinir)
+                return _izli_uret(client_factory, zincir, user, system=system, max_tokens=sinir)
+        yedek_models = yedek_zinciri(kalite_models)
         def kabul_kontrolu(yeni):
             # Kabul edilen her onarım, kendi paragrafındaki bütün eski
             # kontrollerden geçmeli; başka paragraftaki ihlal onu maskelemez.
@@ -2610,6 +2628,7 @@ def _translate_chapter_impl(
                     kural_denetimi=lambda i, metin: kalip_kurali.ihlaller(en_paras[i], metin, kurallar),
                     yazim=lambda p, k: yazim_denetimi.supheler(p, k, ilgili),
                     okur=kalip_kurali.geri_bildirim(book_slug),
+                    yedek_uret=(lambda u, s_, a: kalite_uret(u, s_, a, yedek_models)) if yedek_models else None,
                 )
             except ceviri_kalite.KaliteHatasi as exc:
                 kalite_metrik = denetlenemedi(str(exc))
@@ -5791,8 +5810,11 @@ def kural_oner(kaynak: str, eski: str, yeni: str, api_key: str | None = None, mo
 
 def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=None,
                   kosullar=None, api_key: str | None = None, models=None,
-                  book_slug: str | None = None) -> dict:
+                  book_slug: str | None = None, kurallar_: list[dict] | None = None) -> dict:
     """Okuyucunun istediği TEK paragrafın hedefli onarım önerisi (Ö4, kabul/atla).
+
+    `kurallar_` (derlenmiş kalıp kuralları) verilirse denetim yapılmaz, yalnız bu kuralların
+    ihlali onarılır: yeni kuralı kitabın eski bölümlerine uygulama yolu.
 
     Çeviri yolundaki kalite katmanının aynısı (`ceviri_kalite.denetle_ve_onar`, aynı
     kabul denetimleri: sözlük ihlali, İngilizce kalıntı, yeni karşılık sapması) yalnız bu
@@ -5808,10 +5830,11 @@ def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=
     ilgili = _relevant_glossary(glossary, en_paras[sira])
     kosul = {k: v for k, v in (kosullar or {}).items() if k in ilgili}
 
-    def uret(user, system, asama):
+    def uret(user, system, asama, zincir=models):
         with api_durum.baglam(asama=asama):
-            return _izli_uret(client_factory, models, user, system=system,
+            return _izli_uret(client_factory, zincir, user, system=system,
                               max_tokens=MAX_OUTPUT_TOKENS)
+    yedek = yedek_zinciri(models)
 
     en, tr = [en_paras[sira]], [tr_paras[sira]]
 
@@ -5821,8 +5844,11 @@ def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=
 
     # denetle_ve_onar listeyi YERİNDE günceller: kopya verilir, değişmediyse öneri yok.
     calisma = list(tr)
-    ozet = ceviri_kalite.denetle_ve_onar(calisma, en, ilgili, kosul, uret, kabul,
-                                         okur=kalip_kurali.geri_bildirim(book_slug))
+    ozet = ceviri_kalite.denetle_ve_onar(
+        calisma, en, ilgili, kosul, uret, kabul, okur=kalip_kurali.geri_bildirim(book_slug),
+        yedek_uret=(lambda u, s_, a: uret(u, s_, a, yedek)) if yedek else None,
+        **({"denetim": False, "kural_denetimi": lambda i, m: kalip_kurali.ihlaller(en[0], m, kurallar_)}
+           if kurallar_ else {}))
     aday = calisma[0] if calisma[0].strip() != tr[0].strip() else None
     return {"aday": aday, "kalan": ozet.get("supheli") or [],
             "model": ozet.get("onarim_modeli"), "durum": ozet.get("durum")}

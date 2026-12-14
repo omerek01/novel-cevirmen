@@ -189,7 +189,8 @@ def test_ucretli_modeller_isaretli():
     kullanıcının farkında olmadan para harcayan bir model seçmesine yol açardı."""
     ucretli = {m["ad"] for m in translate.SECILEBILIR_MODELLER if m.get("ucretli")}
     claude = {ad for ad, b in translate.CLAUDE_MODELLER.items() if not b.get("yalniz_kalite")}
-    assert ucretli == claude | set(translate.VERTEX_MODELLER) | set(translate.BEDROCK_MODELLER)
+    bedrock = {ad for ad, b in translate.BEDROCK_MODELLER.items() if not b.get("yalniz_kalite")}
+    assert ucretli == claude | set(translate.VERTEX_MODELLER) | bedrock
     for m in translate.SECILEBILIR_MODELLER:
         if m.get("ucretli"):
             assert "ÜCRETLİ" in m["not"], m  # not da açıkça söylemeli
