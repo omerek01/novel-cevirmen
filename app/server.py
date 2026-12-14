@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from pydantic import BaseModel, Field, model_validator  # noqa: E402
 
 from core import api_durum, aws_kredi, cache, epub_export, glossary, import_book, jobs, karakter_defteri, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi  # noqa: E402
-from core import ceviri_asamalari, profil_cikarim  # noqa: E402
+from core import ceviri_asamalari, kalip_kurali, profil_cikarim  # noqa: E402
 from core import translate as translate_mod  # noqa: E402
 from core.synthetic import ImportedChapterMissing, MangaTranslating  # noqa: E402
 from core.fetch import CloudflareChallenge, FetchError, refresh_clearance  # noqa: E402
@@ -1516,7 +1516,8 @@ def paragraf_onerisi(req: ParagrafOneriRequest) -> dict:
     try:
         with api_durum.islem("paragraf_" + req.mod, req.url):
             if req.mod == "onar":
-                sonuc = translate_mod.paragraf_onar(en, tr, req.sira, sozluk, kosullar, API_KEY)
+                sonuc = translate_mod.paragraf_onar(en, tr, req.sira, sozluk, kosullar, API_KEY,
+                                                    book_slug=slug)
                 aday, model, kalan = sonuc["aday"], sonuc["model"], sonuc["kalan"]
             else:
                 # Önceki iki Türkçe paragraf bağlam olur (bölüm ortasında sahne kopmasın).
@@ -1550,6 +1551,91 @@ def paragraf_kaydet(req: ParagrafKaydetRequest) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "ceviri_zamani": zaman}
+
+
+class YanlisAlarmRequest(BaseModel):
+    url: str
+    paragraf: int
+    aciklama: str
+
+
+@app.post("/api/chapter/kalite/yanlis-alarm")
+def kalite_yanlis_alarm(req: YanlisAlarmRequest) -> dict:
+    """Okur bir kalite şüphesini hata değil saydı: künyeden düşer, kitabın geri bildirimine
+    yazılır; aynı alıntı çifti sonraki denetimlerde bulgu sayılmaz (2026-12-14)."""
+    bolum = cache.get_chapter(req.url)
+    if bolum is None:
+        raise HTTPException(status_code=404, detail="Bölüm önbellekte yok.")
+    zaman, dusen, bulgu = cache.supheyi_kaldir(req.url, req.paragraf, req.aciklama)
+    if dusen is None:
+        raise HTTPException(status_code=409, detail="Bu şüphe artık künyede yok; bölümü yenileyin.")
+    kaynak = dusen.get("kaynak") or (bulgu or {}).get("kaynak") or ""
+    ceviri = dusen.get("ceviri") or (bulgu or {}).get("ceviri") or ""
+    aciklama = (bulgu or {}).get("aciklama") or dusen.get("aciklama") or ""
+    kalip_kurali.geri_bildirim_ekle(library.resolve_slug(bolum["book_slug"]), "yanlis_alarm",
+                                    kaynak, ceviri, aciklama)
+    return {"ok": True, "ceviri_zamani": zaman, "alintili": bool(kaynak and ceviri)}
+
+
+class YanlisOneriRequest(BaseModel):
+    url: str
+    sira: int
+    aday: str
+    neden: str = ""
+
+
+@app.post("/api/chapter/paragraf/yanlis")
+def paragraf_oneri_yanlis(req: YanlisOneriRequest) -> dict:
+    """Okur paragraf önerisini yanlış buldu: aynı paragrafa yeni öneride modele gösterilir,
+    yazdığı neden kitabın denetim ve onarımlarına ders olarak girer (2026-12-14)."""
+    bolum, en, _ = _hizali_bolum(req.url)
+    if not (0 <= req.sira < len(en)) or not req.aday.strip():
+        raise HTTPException(status_code=400, detail="Paragraf sırası ya da öneri geçersiz.")
+    kalip_kurali.geri_bildirim_ekle(library.resolve_slug(bolum["book_slug"]), "yanlis_oneri",
+                                    en[req.sira], req.aday.strip(), req.neden[:300])
+    return {"ok": True}
+
+
+class KuralOneriRequest(BaseModel):
+    url: str
+    sira: int
+    eski: str
+    yeni: str
+
+
+@app.post("/api/kalip/oneri")
+def kalip_kural_onerisi(req: KuralOneriRequest) -> dict:
+    """Kabul edilen düzeltmeden kitap kuralı öner; KAYDETMEZ (okur onaylarsa `/kaydet`)."""
+    bolum, en, _ = _hizali_bolum(req.url)
+    if not (0 <= req.sira < len(en)):
+        raise HTTPException(status_code=400, detail="Paragraf sırası geçersiz.")
+    try:
+        with api_durum.islem("kural_onerisi", req.url):
+            sonuc = translate_mod.kural_oner(en[req.sira], req.eski, req.yeni, API_KEY)
+    except (TranslateError, api_durum.Iptal) as exc:
+        raise _pipeline_http_error(exc)
+    return {**sonuc, "slug": library.resolve_slug(bolum["book_slug"]), "kaynak": en[req.sira]}
+
+
+class KuralKaydetRequest(BaseModel):
+    url: str
+    sira: int
+    eski: str
+    yeni: str
+    kural: dict
+
+
+@app.post("/api/kalip/kaydet")
+def kalip_kural_kaydet(req: KuralKaydetRequest) -> dict:
+    """Okurun onayladığı kuralı kitaba yaz; aynı örnekte yeniden sınanır (istemci verisi)."""
+    bolum, en, _ = _hizali_bolum(req.url)
+    if not (0 <= req.sira < len(en)):
+        raise HTTPException(status_code=400, detail="Paragraf sırası geçersiz.")
+    sorun = kalip_kurali.kural_dogrula(req.kural, en[req.sira], req.eski, req.yeni)
+    if sorun:
+        raise HTTPException(status_code=400, detail=f"Kural kaydedilmedi: {sorun}.")
+    kimlik = kalip_kurali.kural_kaydet(library.resolve_slug(bolum["book_slug"]), req.kural)
+    return {"ok": True, "id": kimlik}
 
 
 class AsamaRequest(BaseModel):

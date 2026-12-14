@@ -665,3 +665,23 @@ def test_kisa_paragrafta_dogru_duzeltme_asiri_degisim_sayilmaz():
     uzun = "Kararlarımı sana karşı haklı çıkarmam gerektiği ne zamandan beri böyle oldu, söyle bana Yükselmiş Jest?"
     assert len(uzun) < q.KISA_PARAGRAF
     assert not q._onay_gecerli(uzun * 2, "Tamamen başka bir metin yazıldı ve hiçbir benzerlik kalmadı. " * 3, "x")
+
+
+def test_paragraf_denetiminde_iki_kez_bozuk_paket_duser_digerleri_denetlenir():
+    # 2169 denemesi: tek paket Gemma döngüsüne girip iki kez çözülemedi ve bütün bölümün
+    # denetimini düşürdü. Paket düşer, okura "denetlenemedi" notu kalır.
+    q = kalite()
+    en = [" ".join(["word"] * 110), " ".join(["other"] * 110)]
+    tr = [" ".join(["sözcük"] * 110), " ".join(["başka"] * 110)]
+    def uret(user, system, asama):
+        veri = json.loads(user)
+        if "word" in veri["hedefler"][0]["kaynak"]:
+            return SimpleNamespace(text="{bozuk", candidates=[SimpleNamespace(finish_reason="STOP")]), "m"
+        return cevap(temiz()), "m"
+    r = q.denetle_ve_onar(tr, en, {}, {}, uret, paragraf_denetimi=True)
+    assert r["durum"] == "supheli" and r["supheli"][0]["tur"] == "denetim"
+    assert "Paragraf 1–1 denetlenemedi" in r["supheli"][0]["aciklama"]
+    def hep_bozuk(user, system, asama):
+        return SimpleNamespace(text="{bozuk", candidates=[SimpleNamespace(finish_reason="STOP")]), "m"
+    with pytest.raises(q.KaliteHatasi):
+        q.denetle_ve_onar(list(tr), en, {}, {}, hep_bozuk, paragraf_denetimi=True)

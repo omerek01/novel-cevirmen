@@ -235,3 +235,46 @@ def test_paragraf_onar_degismeyen_metinde_oneri_vermez(monkeypatch):
     sonuc = translate.paragraf_onar(["a"], ["b"], 0, {}, {}, None, models=("m",))
     assert sonuc["aday"] is None and sonuc["kalan"] == [{"paragraf": 0}]
     assert json.dumps(sonuc)
+
+
+def test_yanlis_alarm_supheyi_duser_ve_alintiyi_kitaba_yazar():
+    from core import kalip_kurali
+    _bolum(kalite={"durum": "supheli", "bulgular": [
+        {"paragraf": 1, "kaynak": "Two", "ceviri": "İki", "aciklama": "Ad çevrilmiş."}],
+        "supheli": [{"paragraf": 1, "tur": "anlam", "aciklama": "Ad çevrilmiş. (otomatik onarılamadı)"}]})
+    r = _client().post("/api/chapter/kalite/yanlis-alarm",
+                       json={"url": URL, "paragraf": 1, "aciklama": "Ad çevrilmiş. (otomatik onarılamadı)"})
+    assert r.status_code == 200 and r.json()["alintili"] is True
+    k = cache.get_chapter(URL)["ceviri_kalitesi"]
+    assert k["supheli"] == [] and k["durum"] == "denetlendi" and len(k["yanlis_alarm"]) == 1
+    gb = kalip_kurali.geri_bildirim("paragraf-kitap")
+    assert gb["yanlis_alarmlar"][0] == {"kaynak": "Two", "ceviri": "İki", "aciklama": "Ad çevrilmiş."}
+    r = _client().post("/api/chapter/kalite/yanlis-alarm",
+                       json={"url": URL, "paragraf": 1, "aciklama": "Ad çevrilmiş. (otomatik onarılamadı)"})
+    assert r.status_code == 409
+
+
+def test_yanlis_oneri_ders_olarak_kaydedilir():
+    from core import kalip_kurali
+    _bolum()
+    r = _client().post("/api/chapter/paragraf/yanlis",
+                       json={"url": URL, "sira": 2, "aday": "Üçüncü.", "neden": "sayı adı korunmalı"})
+    assert r.status_code == 200
+    gb = kalip_kurali.geri_bildirim("paragraf-kitap")
+    assert gb["dersler"] == ["sayı adı korunmalı"] and kalip_kurali.reddedilenler(gb, "Three.") == ["Üçüncü."]
+
+
+def test_kural_onerisi_ve_kaydi(monkeypatch):
+    from core import kalip_kurali
+    _bolum(kaynak="One.\n\nHe shook his head.\n\nThree.")
+    kural = {"desen": r"\bshook\s+his\s+head", "gerekli": ["iki yana"], "yasak": [],
+             "aciklama": "Başını iki yana salladı."}
+    monkeypatch.setattr(translate, "kural_oner", lambda *a, **k: {"kural": kural, "neden": None, "model": "m"})
+    r = _client().post("/api/kalip/oneri", json={"url": URL, "sira": 1, "eski": "İki.", "yeni": "Başını iki yana salladı."})
+    assert r.status_code == 200 and r.json()["kural"] == kural
+    govde = {"url": URL, "sira": 1, "eski": "Başını salladı.", "yeni": "Başını iki yana salladı.", "kural": kural}
+    assert _client().post("/api/kalip/kaydet", json=govde).status_code == 200
+    assert any(k["aciklama"] == kural["aciklama"] for k in kalip_kurali.kurallar("paragraf-kitap"))
+    kotu = dict(govde, kural=dict(kural, desen=r"\bnodded"))
+    r = _client().post("/api/kalip/kaydet", json=kotu)
+    assert r.status_code == 400 and "kaynağında bulunmadı" in r.json()["detail"]

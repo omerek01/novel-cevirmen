@@ -2553,6 +2553,7 @@ def _translate_chapter_impl(
                     onceki_tr=cilalama_oncesi, paragraf_denetimi=True,
                     kural_denetimi=lambda i, metin: kalip_kurali.ihlaller(en_paras[i], metin, kurallar),
                     yazim=lambda p, k: yazim_denetimi.supheler(p, k, ilgili),
+                    okur=kalip_kurali.geri_bildirim(book_slug),
                 )
             except ceviri_kalite.KaliteHatasi as exc:
                 kalite_metrik = denetlenemedi(str(exc))
@@ -5623,8 +5624,41 @@ def _extract_translation(text: str) -> str:
         return captured.replace("\\n", "\n").replace('\\"', '"').rstrip('"')
 
 
+def kural_oner(kaynak: str, eski: str, yeni: str, api_key: str | None = None, models=None) -> dict:
+    """Kabul edilen paragraf düzeltmesinden kitap kuralı öner ("Bunu kural yap", 2026-12-14).
+
+    Model önerir, `kalip_kurali.kural_dogrula` bu örnekte sınar; tutmazsa sorunla bir kez
+    yeniden sorulur. Dönüş: {"kural": dict|None, "neden": str|None, "model": str|None}.
+    Kayıt yapılmaz: okur onaylarsa ayrı uçla yazılır."""
+    from . import ceviri_kalite
+    models = models or secili_zincir()
+    client_factory = _gemini_fabrikasi(api_key)
+    veri = {"kaynak": kaynak, "eski": eski, "yeni": yeni}
+    neden, model = None, None
+    for _ in range(2):
+        with api_durum.baglam(asama="kural_onerisi"):
+            yanit, model = _izli_uret(client_factory, models, json.dumps(veri, ensure_ascii=False),
+                                      system=kalip_kurali.KURAL_ONERI_TALIMATI, max_tokens=4096)
+        try:
+            cevap = ceviri_kalite.yanit_coz(yanit)
+        except ceviri_kalite.KaliteHatasi:
+            neden = "model çözülebilir bir yanıt vermedi"
+            continue
+        kural = cevap.get("kural") if isinstance(cevap, dict) else None
+        if not isinstance(kural, dict):
+            return {"kural": None, "neden": (cevap or {}).get("neden") or "genel bir kural çıkmadı",
+                    "model": model}
+        neden = kalip_kurali.kural_dogrula(kural, kaynak, eski, yeni)
+        if neden is None:
+            return {"kural": {k: kural.get(k) for k in ("desen", "gerekli", "yasak", "aciklama")},
+                    "neden": None, "model": model}
+        veri = {**veri, "onceki_deneme": kural, "sorun": neden}
+    return {"kural": None, "neden": neden, "model": model}
+
+
 def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=None,
-                  kosullar=None, api_key: str | None = None, models=None) -> dict:
+                  kosullar=None, api_key: str | None = None, models=None,
+                  book_slug: str | None = None) -> dict:
     """Okuyucunun istediği TEK paragrafın hedefli onarım önerisi (Ö4, kabul/atla).
 
     Çeviri yolundaki kalite katmanının aynısı (`ceviri_kalite.denetle_ve_onar`, aynı
@@ -5654,7 +5688,8 @@ def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=
 
     # denetle_ve_onar listeyi YERİNDE günceller: kopya verilir, değişmediyse öneri yok.
     calisma = list(tr)
-    ozet = ceviri_kalite.denetle_ve_onar(calisma, en, ilgili, kosul, uret, kabul)
+    ozet = ceviri_kalite.denetle_ve_onar(calisma, en, ilgili, kosul, uret, kabul,
+                                         okur=kalip_kurali.geri_bildirim(book_slug))
     aday = calisma[0] if calisma[0].strip() != tr[0].strip() else None
     return {"aday": aday, "kalan": ozet.get("supheli") or [],
             "model": ozet.get("onarim_modeli"), "durum": ozet.get("durum")}

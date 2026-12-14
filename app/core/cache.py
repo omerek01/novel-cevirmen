@@ -267,6 +267,42 @@ class ParagrafCakismasi(Exception):
     """Okurun gördüğü paragraf sunucudakiyle aynı değil (bu arada değişmiş)."""
 
 
+def supheyi_kaldir(url: str, sira: int, aciklama: str) -> tuple[float, dict | None, dict | None]:
+    """Okurun "yanlış alarm" dediği kalite şüphesini künyeden düşür (2026-12-14).
+
+    Dönüş: (yeni zaman, düşen şüphe, aynı paragraftaki ilk kayıtlı bulgu — alıntıları için).
+    Şüphe bulunamazsa hiçbir şey yazılmaz ve düşen şüphe None döner."""
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        satir = conn.execute("SELECT ceviri_kalitesi FROM chapters WHERE url = ?", (url,)).fetchone()
+        if satir is None:
+            raise KeyError(url)
+        kalite = json.loads(satir[0]) if satir[0] else None
+        supheler = (kalite or {}).get("supheli") or []
+        dusen = next((x for x in supheler if x.get("paragraf") == sira and x.get("aciklama") == aciklama), None)
+        if dusen is None:
+            conn.rollback()
+            return time.time(), None, None
+        kalite["supheli"] = [x for x in supheler if x is not dusen]
+        if not kalite["supheli"] and not kalite.get("gecersiz_bulgu") and kalite.get("durum") == "supheli":
+            kalite["durum"] = "denetlendi"
+        kalite["yanlis_alarm"] = (kalite.get("yanlis_alarm") or []) + [dusen]
+        bulgu = next((b for b in kalite.get("bulgular") or []
+                      if b.get("paragraf") == sira and b.get("aciklama") and aciklama.startswith(b["aciklama"])),
+                     None)
+        zaman = time.time()
+        conn.execute("UPDATE chapters SET ceviri_kalitesi = ?, created_at = ? WHERE url = ?",
+                     (json.dumps(kalite, ensure_ascii=False), zaman, url))
+        conn.commit()
+        return zaman, dusen, bulgu
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def paragraf_degistir(url: str, sira: int, beklenen: str, yeni: str) -> float:
     """Tek paragrafı değiştir (okuyucudan kabul edilen öneri, Ö2/Ö4).
 
