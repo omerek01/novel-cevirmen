@@ -449,12 +449,18 @@ BEDROCK_URL = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completio
 BEDROCK_URL_V1 = "https://bedrock-mantle.us-east-1.api.aws/v1/chat/completions"
 BEDROCK_ONEKI = "bedrock/"
 BEDROCK_MODELLER = {
+    # Kullanıcı isteği (2026-12-14): Google'ın Gemma 4 model kartındaki örnekleme (sıcaklık 1,0,
+    # top_p 0,95; top_k OpenAI uyumlu uçta yok) ve JSON'suz çeviri: metin düz [[n]] biçiminde
+    # gelir, yeni ad/terimleri ayrı bir çağrı çıkarır (`_terimleri_ayri_cikar`). Etkisi ÖLÇÜLMEDİ.
     "bedrock/google.gemma-4-31b": {
         "etiket": "Gemma 4 31B (Bedrock)",
         "kisa": "Gemma 4 31B",
-        "not": "ÜCRETLİ, AWS kredisinden ~0,003 $/bölüm, düşünme orta. Çeviri kalitesi ölçülmedi.",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,005 $/bölüm, düşünme orta, sıcaklık 1,0. Çeviriyi düz "
+               "metin yazar, yeni ad ve terimleri ayrı çağrıda çıkarır. Çeviri kalitesi ölçülmedi.",
         "dusunme": "medium",
         "tekrar": 2,
+        "ek_govde": {"temperature": 1.0, "top_p": 0.95},
+        "duz_metin": True,
     },
     "bedrock/google.gemma-4-26b-a4b": {
         "etiket": "Gemma 4 26B (Bedrock)",
@@ -510,6 +516,11 @@ def _bedrock_modeli(model: str | None) -> bool:
 def _onarim_modeli(models) -> str | None:
     """Zincirin başı onarımı başka modele bırakan bir seçenekse o model."""
     return BEDROCK_MODELLER.get(models[0], {}).get("onarim_modeli") if models else None
+
+
+def _duz_metinli(models) -> bool:
+    """Zincirin başı çeviriyi JSON'suz yazıyorsa yeni ad/terimleri ayrı çağrı çıkarır."""
+    return bool(models) and bool(BEDROCK_MODELLER.get(models[0], {}).get("duz_metin"))
 
 
 # ---------------------------------------------------------------------------
@@ -1820,6 +1831,24 @@ ISTEM_KURALLARI = (
 )
 _JSON_CAPASI = "- Yanıtı SADECE şu JSON ile ver:"
 assert _JSON_CAPASI in SYSTEM_INSTRUCTION  # kurallar JSON sözleşmesinden ÖNCE girer
+# Düz metin çeviri (`duz_metin` kayıtları): yalnız ÇEVİRİ sözleşmesi değişir; terim çıkarma,
+# sınıflama gibi öteki JSON görevleri aynı modelde JSON kalır.
+_CEVIRI_JSON_CAPASI = _JSON_CAPASI + ' {"translation"'
+assert _CEVIRI_JSON_CAPASI in SYSTEM_INSTRUCTION
+DUZ_METIN_TALIMATI = (
+    "- Yanıtı SADECE çeviri metni olarak ver: her paragrafın başına kaynaktaki [[n]] işaretçisini "
+    "koy, paragrafları bir boş satırla ayır ([[1]] ...\n\n[[2]] ...). JSON, kod çiti, açıklama ya "
+    "da ad/terim listesi YAZMA.\n"
+)
+
+
+def _duz_metin_sistemi(system: str) -> str | None:
+    """Çeviri talimatının JSON sözleşmesi ve ad/terim kuralları yerine düz metin kuralı; çeviri talimatı değilse None."""
+    if _CEVIRI_JSON_CAPASI not in system:
+        return None
+    onu, _, arka = system.partition(_CEVIRI_JSON_CAPASI)
+    onu = onu.replace(" ve detected_terms'te sözlükteki yazımı kullan", "")
+    return onu + DUZ_METIN_TALIMATI + (ROMAN_DILI if arka.endswith(ROMAN_DILI) else "")
 
 
 def istem_kurallari_acik() -> bool:
@@ -2168,6 +2197,7 @@ def _translate_chapter_impl(
     # yinelemesin diye seçenek isterse başka zincirle koşar (bkz. `onarim_modeli`).
     onarim = _onarim_modeli(models)
     onarim_zinciri = zincir_kur(onarim) if onarim else models
+    ayri_terim = bool(onarim) or _duz_metinli(models)  # yeni adları çevirmen değil ayrı çağrı çıkarır
     chunks = _split_paragraphs(text)
 
     client_factory = _gemini_fabrikasi(api_key)
@@ -2311,7 +2341,7 @@ def _translate_chapter_impl(
         # aynı yanıttan gelmeli, yoksa önerilen karşılık metindekiyle ayrışırdı.
         # BOZUK liste de aynı sınıftır (2026-10-18, #1001 ters, #1026 iki taraf Türkçe):
         # alan var ama anahtarlar kaynakta geçmediği için hepsi uydurma diye elenir.
-        if (_terim_alani_sorunlu(result, chunk) and not hafif and not onarim
+        if (_terim_alani_sorunlu(result, chunk) and not hafif and not ayri_terim
                 and ceviri_asamalari.acik("terim_alani")):
             try:
                 with api_durum.baglam(asama="terim_alani_onarimi"):
@@ -2330,7 +2360,7 @@ def _translate_chapter_impl(
                          is not None
                          or _split_by_markers(result["translation"], len(chunk_en)) is None)):
                 result = yeniden
-        if _terim_alani_sorunlu(result, chunk) and not hafif and not onarim:
+        if _terim_alani_sorunlu(result, chunk) and not hafif and not ayri_terim:
             terim_alani_eksik += 1
             logging.getLogger(__name__).warning(
                 "çeviri yanıtında ad/terim alanları yok ya da bozuk; bu parçadaki yeni adlar önerilmedi"
@@ -2572,8 +2602,8 @@ def _translate_chapter_impl(
                     (kalite_metrik.get("supheli") or []) + tekrar, key=lambda x: x["paragraf"])
                 kalite_metrik["durum"] = "supheli"
 
-    if onarim and not hafif and tr_paras:
-        # Karma seçenekte yeni adları çevirmen değil onarım modeli çıkarır (bkz. `_terimleri_ayri_cikar`).
+    if ayri_terim and not hafif and tr_paras:
+        # Karma seçenekte onarım modeli, düz metin çeviren modelde aynı model ayrı çağrıyla çıkarır.
         cikan = _terimleri_ayri_cikar(client_factory, onarim_zinciri, text, "\n\n".join(tr_paras), glossary)
         if cikan is None:
             terim_alani_eksik += 1
@@ -4912,6 +4942,10 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     }
     bilgi = modeller[model]
     govde["model"] = bilgi.get("api_model", govde["model"])  # seçenek adı ≠ API'deki model adı
+    duz = _duz_metin_sistemi(system) if bilgi.get("duz_metin") else None
+    if duz:  # JSON kipi açık kalsa model metni yine JSON'a sarardı
+        govde["messages"][0]["content"] = duz
+        del govde["response_format"]
     url = bilgi.get("url", url)
     if bilgi.get("dusunme"):
         govde["reasoning_effort"] = bilgi["dusunme"]
