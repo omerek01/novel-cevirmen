@@ -1704,6 +1704,10 @@ def get_ceviri_modeli() -> dict:
             "yedekler": list(translate_mod.FALLBACK_TRANSLATION_MODELS),
             "etkin_zincir": list(translate_mod.secili_zincir()),
         },
+        # Boş = denetimi çeviri modeli yapar.
+        "kalite_secili": settings.get(translate_mod.KALITE_AYAR_ANAHTARI, "") or "",
+        "kalite_secenekler": [{"ad": ad, "etiket": etiket}
+                              for ad, etiket in translate_mod.KALITE_MODELLERI.items()],
     }
 
 
@@ -1720,6 +1724,15 @@ def set_ceviri_modeli(req: CeviriModeliRequest) -> dict:
         raise HTTPException(status_code=400, detail="Bilinmeyen model.")
     settings.set(translate_mod.MODEL_AYAR_ANAHTARI, req.model)
     return {"secili": req.model, "zincir": list(translate_mod.zincir_kur(req.model))}
+
+
+@app.post("/api/settings/kalite-modeli")
+def set_kalite_modeli(req: CeviriModeliRequest) -> dict:
+    """Kalite denetimi modelini seç; boş ad denetimi çeviri modeline geri verir."""
+    if req.model and req.model not in translate_mod.KALITE_MODELLERI:
+        raise HTTPException(status_code=400, detail="Bilinmeyen kalite modeli.")
+    settings.set(translate_mod.KALITE_AYAR_ANAHTARI, req.model)
+    return {"kalite_secili": req.model}
 
 
 @app.get("/api/settings/aws-kredi")

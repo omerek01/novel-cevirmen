@@ -138,6 +138,21 @@ export function cizModelSecim(secili) {
   }
 }
 
+export function cizKaliteSecim(secenekler, secili) {
+  const kutu = el("kaliteSecim");
+  if (!kutu) return;
+  kutu.innerHTML = "";
+  for (const m of [{ ad: "", etiket: "Çeviri modeli" }, ...secenekler]) {
+    const b = document.createElement("button");
+    b.className = "seg";
+    b.dataset.kalite = m.ad;
+    b.textContent = m.etiket;
+    b.setAttribute("aria-pressed", m.ad === secili ? "true" : "false");
+    kutu.appendChild(b);
+  }
+}
+let kaliteSecenekleri = [];
+
 /* AWS kredisi: kalan tutar AWS'nin kendi API'sinden. Ayrı istek: model seçimi beklemesin. */
 export async function loadAwsKredi() {
   const satir = el("awsKredi");
@@ -163,6 +178,8 @@ export async function loadModelSecim() {
     const data = await res.json();
     modelSecenekleri = data.secenekler || [];
     cizModelSecim(data.secili);
+    kaliteSecenekleri = data.kalite_secenekler || [];
+    cizKaliteSecim(kaliteSecenekleri, data.kalite_secili || "");
   } catch {
     kutu.innerHTML = "";
     const notu = el("modelNotu");
@@ -449,6 +466,25 @@ export function kur() {
     } catch {
       if (onceki) cizModelSecim(onceki.ad); // yazılamadı: gerçeğe geri dön
       setStatus("Model kaydedilemedi — sunucuya ulaşılamadı.");
+    }
+  });
+
+  el("kaliteSecim").addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-kalite]");
+    if (!b || b.getAttribute("aria-pressed") === "true") return;
+    const onceki = el("kaliteSecim").querySelector('[aria-pressed="true"]')?.dataset.kalite ?? "";
+    cizKaliteSecim(kaliteSecenekleri, b.dataset.kalite);
+    try {
+      const res = await fetch("/api/settings/kalite-modeli", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: b.dataset.kalite }),
+      });
+      if (!res.ok) throw new Error(`sunucu ${res.status}`);
+      setStatus("Kalite denetimi modeli seçildi — yeni çevrilen bölümlerde geçerli.");
+    } catch {
+      cizKaliteSecim(kaliteSecenekleri, onceki);
+      setStatus("Kalite modeli kaydedilemedi — sunucuya ulaşılamadı.");
     }
   });
 
