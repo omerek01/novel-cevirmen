@@ -32,7 +32,7 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
-from . import api_durum, ceviri_asamalari, kullanim
+from . import api_durum, ceviri_asamalari, kalip_kurali, kullanim
 from . import settings as _ayarlar
 from .glossary import fold_term
 from .ceviri_dili import ROMAN_DILI
@@ -2253,6 +2253,8 @@ def _translate_chapter_impl(
         if iz is not None:
             iz["bellek"] = {"bolumler": [x["bolum"] for x in uzun], "kisa": len(kisa)}
 
+    # Kalıp kuralları (2026-12-14): istem notu ve kalite katmanında ihlal denetimi.
+    kurallar = kalip_kurali.kurallar(book_slug)
     tr_paras: list[str] = []
     en_paras: list[str] = []
     new_names: set[str] = set()
@@ -2267,7 +2269,8 @@ def _translate_chapter_impl(
     for parca_no, chunk in enumerate(chunks, 1):
         api_durum.canli_guncelle(parca=f"{parca_no}/{len(chunks)}")
         chunk_en = [p.strip() for p in chunk.split("\n\n") if p.strip()]
-        ipucu = anlam_ipucu(chunk_en, anlamlar, bolum_no)
+        ipucu = "\n\n".join(x for x in (anlam_ipucu(chunk_en, anlamlar, bolum_no),
+                                          kalip_kurali.istem_notu(chunk_en, kurallar)) if x)
         result = _translate_chunk(
             client_factory, models, chunk_en, glossary, prev_tail, kosullar, ipucu,
         )
@@ -2545,6 +2548,7 @@ def _translate_chapter_impl(
                     kalite_uret, kabul_kontrolu,
                     iz=iz.setdefault("kalite_deneyi", {}) if iz is not None else None,
                     onceki_tr=cilalama_oncesi, paragraf_denetimi=True,
+                    kural_denetimi=lambda i, metin: kalip_kurali.ihlaller(en_paras[i], metin, kurallar),
                 )
             except ceviri_kalite.KaliteHatasi as exc:
                 kalite_metrik = denetlenemedi(str(exc))

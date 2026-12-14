@@ -80,6 +80,7 @@ paragraf numaraları hedefler'deki gerçek numaralardır. Her hedefi tam bir kez
 Bir hedefte "reddedilen_onarim" varsa önceki düzeltme denemen kabul edilmedi;
 "neden" ve "sorunlar" gerekçeyi söyler. O yanlışı tekrarlama, sorunu başka bir doğru
 anlatımla gider; o denemedeki doğru düzeltmeleri koruyabilirsin.
+Bir hedefte "kural_ihlali" varsa o kalıp kuralını o paragrafta MUTLAKA uygula.
 Sözlük/terim önerisi üretme.""" + ROMAN_DILI
 
 
@@ -281,7 +282,7 @@ def _yeni_kayip(bulgu: dict, once: str, sonra: str) -> bool:
 
 def denetle_ve_onar(tr: list[str], en: list[str], sozluk: dict, kosullar: dict, uret,
                    ek_kontrol=None, *, iz=None, onceki_tr: list[str] | None = None,
-                   paragraf_denetimi: bool = False) -> dict:
+                   paragraf_denetimi: bool = False, kural_denetimi=None) -> dict:
     """Tüm kapsam denetlenir; hatalı paragraflar en çok MAX_ONARIM_TURU tur onarılıp doğrulanır.
 
 onceki_tr, varsa cilalama öncesi hizalı metindir; yalnız değişen paragraflarda
@@ -305,6 +306,10 @@ düşük güvenli bulgu onarılmaz, işaretlenir. Yalnız denetimin kendisi tama
 paragraf_denetimi: ilk denetim de onarım doğrulaması da ~PAKET_KELIME kelimelik paketlerle,
 komşu bağlamla ve PARAGRAF_DENETIM_TALIMATI ile paralel yapılır. False ise eski tek büyük
 paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
+
+kural_denetimi(i, metin) -> [açıklama]: kalıp kuralı (`kalip_kurali`) ihlalleri. Yabancı
+alfabe gibi işlenir: ihlal eden paragraf onarıma gider, kurala uymayan onarım reddedilir,
+turlar biterse ihlal işaretlenir.
 """
     if len(tr) != len(en) or not en:
         raise KaliteHatasi("Kalite kontrolü için kaynak ve çeviri hizalanmalı.")
@@ -392,6 +397,9 @@ paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
     for x in bulgular:
         acik.setdefault(x["paragraf"], []).append(x)
     alfabe_acik = dict(alfabe)
+    kural = ({i: p for i in range(len(en)) if (p := kural_denetimi(i, tr[i]))}
+             if kural_denetimi else {})
+    kural_acik = dict(kural)
     neden: dict[int, str] = {}              # son başarısız denemenin gerekçesi
     geri_bildirim: dict[int, dict] = {}     # reddedilen son deneme, sonraki tura gider
     onarilan = set(); onarim_modelleri = []; son_onarim_modeli = None; tur = 0
@@ -406,7 +414,7 @@ paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
             geri_bildirim[i]["sorunlar"] = sorunlar
 
     while tur < MAX_ONARIM_TURU:
-        hedefler = sorted((set(acik) | set(alfabe_acik)) - birakilan)
+        hedefler = sorted((set(acik) | set(alfabe_acik) | set(kural_acik)) - birakilan)
         if not hedefler:
             break
         tur += 1
@@ -417,6 +425,7 @@ paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
                                   "onceki": en[i - 1] if i else "",
                                   "sonraki": en[i + 1] if i + 1 < len(en) else "",
                                   "hatalar": acik.get(i, []), "yabanci_alfabe": alfabe_acik.get(i, []),
+                                  **({"kural_ihlali": kural_acik[i]} if i in kural_acik else {}),
                                   **({"reddedilen_onarim": geri_bildirim[i]} if i in geri_bildirim else {})}
                                  for i in grup], "sozluk": sozluk, "kosullar": kosullar}
             try:
@@ -441,13 +450,16 @@ paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
                     reddet(kanit, i, "onarım boş, kısaltılmış veya aşırı değiştirilmiş", t)
                 elif t.strip() == guncel[i].strip():
                     reddet(kanit, i, "onarım metni değiştirmedi")
-                    if i not in alfabe_acik and not any(_kesin_mi(x) for x in acik.get(i, [])):
+                    if (i not in alfabe_acik and i not in kural_acik
+                            and not any(_kesin_mi(x) for x in acik.get(i, []))):
                         # Yalnız düşük güvenli/üslup notu taşıyan paragrafı onarım değiştirmeye
                         # gerek görmedi: sonraki turda zorla değişiklik istenmez (gereksiz
                         # yeniden yazım olurdu); not son çare olarak işaretlenir.
                         birakilan.add(i)
                 elif yabanci_alfabe([t.strip()], [en[i]], sozluk):
                     reddet(kanit, i, "onarıma rağmen yabancı alfabe kalıntısı kaldı", t)
+                elif kural_denetimi and kural_denetimi(i, t.strip()):
+                    reddet(kanit, i, "onarım kalıp kuralına uymadı", t, kural_denetimi(i, t.strip()))
                 elif ek_kontrol and not ek_kontrol(tr[:i] + [t.strip()] + tr[i + 1:]):
                     reddet(kanit, i, "onarım sözlük/kalıntı kontrolünden geçmedi", t)
                 else:
@@ -484,20 +496,24 @@ paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
                 onarim_modelleri.append(model)
             # Metin değişti: eski notlar bu metne ait değil, adayın doğrulama notları geçer.
             notlar[i] = [x for x in yeni_notlar if x["paragraf"] == i]
-            alfabe_acik.pop(i, None); geri_bildirim.pop(i, None); neden.pop(i, None)
+            alfabe_acik.pop(i, None); kural_acik.pop(i, None)
+            geri_bildirim.pop(i, None); neden.pop(i, None)
             if kendi:
                 acik[i] = kendi
             else:
                 acik.pop(i, None)
 
     supheler = [x for i in sorted(notlar) for x in notlar[i]]
-    onarilamayan = sorted(set(acik) | set(alfabe_acik))
+    onarilamayan = sorted(set(acik) | set(alfabe_acik) | set(kural_acik))
     for i in onarilamayan:
         ek = f" (otomatik onarılamadı: {neden.get(i, 'onarım denemeleri tükendi')})"
         supheler += [not_dus(x, ek) for x in acik.get(i, [])]
         if i in alfabe_acik:
             supheler.append({"paragraf": i, "tur": "alfabe", "aciklama": "Yabancı alfabe kalıntısı: "
                              + ", ".join(alfabe_acik[i]) + ek, "guven": 1.0})
+        if i in kural_acik:
+            supheler.append({"paragraf": i, "tur": "kural", "aciklama": "Kalıp kuralı: "
+                             + " ".join(kural_acik[i]) + ek, "guven": 1.0})
     supheler.sort(key=lambda x: x["paragraf"])
     tr[:] = guncel
     return {"surum": 2, "denetlenen": len(en), "onarilan": sorted(onarilan),
@@ -508,6 +524,7 @@ paketli DENETIM_TALIMATI kullanılır (tek paragraf önerisi).
                          "uslup": {"bulgu_sayisi": sum(x["tur"] == "uslup" for x in iz["bulgular"])}},
             "durum": "supheli" if supheler or gecersiz else "denetlendi", "supheli": supheler,
             "bulgu_sayisi": len(bulgular), "alfabe_paragraflari": sorted(alfabe),
+            "kural_paragraflari": sorted(kural),
             "onarim_turu": tur, "cagri_sayisi": cagrilar, "denetim_modelleri": modeller,
             # Künyeye yalnız KABUL edilen onarımların modelleri girer (translate.py).
             "onarim_modelleri": onarim_modelleri,
