@@ -697,3 +697,91 @@ def test_sozlugun_kosulsuz_karsiligina_itiraz_eden_bulgu_duser():
     assert not sozluge_itiraz_mi(x, {"Wake of Ruin": "Yıkım İzi"}, {"Wake of Ruin": "yalnız unvan"})
     assert not sozluge_itiraz_mi(dict(x, aciklama="'ground his teeth' vurgusu düşmüş."),
                                  {"Wake of Ruin": "Yıkım İzi"})
+
+
+# --- Yedek model turu ve aynı hatanın bölümde yayılması (2026-12-14, kullanıcı kararı) ---
+
+def test_onarilamayan_son_turda_yedek_modelle_onarilir():
+    # Asıl model n tur boyunca metni değiştirmedi; yedek tur onarır, doğrular, kabul edilir.
+    q = kalite(); tr = ["Ucubin altında kıpırdandı."]; n = q.MAX_ONARIM_TURU
+    uret = asamali(kalite_denetimi=[{"denetlenen": [0], "hatalar": [hata()]}],
+                   kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": tr[0]}]}] * n)
+    yedek = asamali(kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": "Ucubenin altında kıpırdandı."}]}],
+                    kalite_dogrulama=[temiz()])
+    r = q.denetle_ve_onar(tr, ["beneath the abomination"], {}, {}, uret, yedek_uret=yedek)
+    assert tr == ["Ucubenin altında kıpırdandı."]
+    assert r["onarilan"] == [0] and r["supheli"] == []
+    assert [a for a, _ in yedek.cagrilar] == ["kalite_onarimi", "kalite_dogrulama"]
+
+
+def test_yedek_modele_ulasilamazsa_onceki_gerekce_kalir():
+    q = kalite(); tr = ["Ucubin altında kıpırdandı."]; n = q.MAX_ONARIM_TURU
+    uret = asamali(kalite_denetimi=[{"denetlenen": [0], "hatalar": [hata()]}],
+                   kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": tr[0]}]}] * n)
+    r = q.denetle_ve_onar(tr, ["beneath the abomination"], {}, {}, uret, yedek_uret=asamali())
+    assert r["onarilamayan"] == [0]
+    assert "onarım metni değiştirmedi" in r["supheli"][0]["aciklama"]
+
+
+def test_temiz_bolumde_yedek_model_cagrilmaz():
+    q = kalite(); yedek = asamali()
+    q.denetle_ve_onar(["Temiz."], ["Clean."], {}, {}, asamali(kalite_denetimi=[temiz()]), yedek_uret=yedek)
+    assert yedek.cagrilar == []
+
+
+LAHIT_EN = ["There stood an iron sarcophagus.", "Jest approached the sarcophagus slowly."]
+LAHIT_HATA = {"paragraf": 0, "tur": "dilbilgisi", "kaynak": "iron sarcophagus", "ceviri": "demir bir lahut",
+              "aciklama": "lahut değil lahit.", "guven": 0.95}
+
+
+def test_duzeltilen_yanlis_kok_ayni_kaynak_sozcugu_gecen_paragrafa_yayilir():
+    # Canlı vaka (2168): "lahut" onarıldı, yanındaki "lahuda" denetçiden kaçtı.
+    q = kalite(); tr = ["Orada demir bir lahut duruyordu.", "Jest lahuda yavaşça yaklaştı."]
+    uret = asamali(kalite_denetimi=[{"denetlenen": [0, 1], "hatalar": [LAHIT_HATA]}],
+                   kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": "Orada demir bir lahit duruyordu."}]},
+                                   {"duzeltmeler": [{"paragraf": 1, "ceviri": "Jest lahde yavaşça yaklaştı."}]}],
+                   kalite_dogrulama=[temiz(), temiz()])
+    r = q.denetle_ve_onar(tr, LAHIT_EN, {}, {}, uret)
+    assert tr == ["Orada demir bir lahit duruyordu.", "Jest lahde yavaşça yaklaştı."]
+    assert r["onarilan"] == [0, 1] and r["supheli"] == []
+    ipucu = [v for a, v in uret.cagrilar if a == "kalite_onarimi"][1]["hedefler"][0]["hatalar"][0]
+    assert ipucu["ceviri"] == "lahuda" and "'lahut' -> 'lahit'" in ipucu["aciklama"]
+
+
+def test_yayilan_ipucunu_model_dogru_bulursa_sessizce_duser():
+    q = kalite(); tr = ["Orada demir bir lahut duruyordu.", "Jest lahuda yavaşça yaklaştı."]
+    uret = asamali(kalite_denetimi=[{"denetlenen": [0, 1], "hatalar": [LAHIT_HATA]}],
+                   kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": "Orada demir bir lahit duruyordu."}]},
+                                   {"duzeltmeler": [{"paragraf": 1, "ceviri": tr[1]}]}],
+                   kalite_dogrulama=[temiz()])
+    r = q.denetle_ve_onar(tr, LAHIT_EN, {}, {}, uret)
+    assert r["supheli"] == [] and r["durum"] == "denetlendi"
+
+
+def test_kaynak_sozcugu_gecmeyen_paragrafa_yayilmaz():
+    q = kalite(); tr = ["Orada demir bir lahut duruyordu.", "Lahuti bir sessizlik vardı."]
+    uret = asamali(kalite_denetimi=[{"denetlenen": [0, 1], "hatalar": [LAHIT_HATA]}],
+                   kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": "Orada demir bir lahit duruyordu."}]}],
+                   kalite_dogrulama=[temiz()])
+    q.denetle_ve_onar(tr, [LAHIT_EN[0], "There was a divine silence."], {}, {}, uret)
+    assert [a for a, _ in uret.cagrilar].count("kalite_onarimi") == 1
+
+
+@pytest.mark.parametrize("eski,yeni,kok", [("lahut", "lahit", "lahu"), ("Anvil'ın", "Anvil’in", "anvil'ı"),
+                                           ("kültün", "tarikatın", "kült")])
+def test_yanlis_kok(eski, yeni, kok):
+    assert kalite()._yanlis_kokler(f"Bu {eski} orada.", f"Bu {yeni} orada.") == [(kok, eski, yeni)]
+
+
+def test_kisa_sozcuk_degisimi_kok_sayilmaz():
+    assert kalite()._yanlis_kokler("Ve o gitti.", "İle o gitti.") == []
+
+
+def test_denetimsiz_kipte_yalniz_kural_ihlali_onarilir():
+    q = kalite(); tr = ["Kült büyüdü."]
+    uret = asamali(kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": "Tarikat büyüdü."}]}],
+                   kalite_dogrulama=[temiz()])
+    r = q.denetle_ve_onar(tr, ["The cult grew."], {}, {}, uret, denetim=False,
+                          kural_denetimi=lambda i, m: ["cult = tarikat"] if "Kült" in m else [])
+    assert tr == ["Tarikat büyüdü."] and r["onarilan"] == [0]
+    assert "kalite_denetimi" not in [a for a, _ in uret.cagrilar]

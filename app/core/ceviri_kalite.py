@@ -341,10 +341,41 @@ def _yeni_kayip(bulgu: dict, once: str, sonra: str) -> bool:
             and alinti in once and alinti not in sonra)
 
 
+_SOZCUK = re.compile(r"[\w'’]+")
+_EN_SOZCUK = re.compile(r"[A-Za-z]{4,}")
+_EN_BAGLAC = frozenset("that this with have from they were their there what when would could been "
+                       "into than then them your just like only over some more about".split())
+
+
+def _tr_kucuk(metin: str) -> str:
+    return metin.replace("’", "'").replace("I", "ı").replace("İ", "i").lower()
+
+
+def _yanlis_kokler(once: str, sonra: str) -> list[tuple[str, str, str]]:
+    """Onarımın sözcük sözcük değiştirdiği yanlış biçimler: (yanlış kök, eski, yeni).
+
+    Kök, eskinin yeniden ayrıldığı harfi de içerir (lahut/lahit -> "lahu"): aynı yanlış
+    kökün başka çekimini de yakalar ("lahuda"), doğru biçimi yakalamaz."""
+    a, b = _SOZCUK.findall(once), _SOZCUK.findall(sonra)
+    sonuc = []
+    for etiket, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if etiket != "replace" or i2 - i1 != j2 - j1:
+            continue
+        for eski, yeni in zip(a[i1:i2], b[j1:j2]):
+            e, y = _tr_kucuk(eski), _tr_kucuk(yeni)
+            ortak = 0
+            while ortak < min(len(e), len(y)) and e[ortak] == y[ortak]:
+                ortak += 1
+            kok = e[:max(ortak + 1, 4)]
+            if len(e) >= 4 and len(kok) >= 4 and not y.startswith(kok):
+                sonuc.append((kok, eski, yeni))
+    return sonuc
+
+
 def denetle_ve_onar(tr: list[str], en: list[str], sozluk: dict, kosullar: dict, uret,
                    ek_kontrol=None, *, iz=None, onceki_tr: list[str] | None = None,
                    paragraf_denetimi: bool = False, kural_denetimi=None, yazim=None,
-                   okur: dict | None = None) -> dict:
+                   okur: dict | None = None, yedek_uret=None, denetim: bool = True) -> dict:
     """Tüm kapsam denetlenir; hatalı paragraflar en çok MAX_ONARIM_TURU tur onarılıp doğrulanır.
 
 onceki_tr, varsa cilalama öncesi hizalı metindir; yalnız değişen paragraflarda
@@ -379,6 +410,18 @@ yazim(paragraflar, kaynaklar) -> [[sözcük]]: yazım sözlüğünde bulunmayan 
 okur: `kalip_kurali.geri_bildirim` sonucu. Okurun yanlış alarm saydığı alıntı çiftinin aynısı
 bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı paragraf için reddedilen
 öneriler onarıma gider.
+
+yedek_uret: turlar bitince onarılamayan kalırsa SON bir tur bu üreticiyle yapılır (onarım,
+doğrulama, karşılaştırma). 2026-12-14, kullanıcı kararı: aynı zayıf model kendi hatasını
+onaramayınca okur her bölümde aynı şüpheyi elle kapatıyordu.
+
+Aynı hata bölümde yayılır: kabul edilen onarım bir sözcüğün yanlış kökünü düzelttiyse
+("lahut" -> "lahit"), aynı kaynak sözcüğü geçen öteki paragraflarda o kökle başlayan sözcük
+onarıma ipucu olarak gider (2168: "lahut" onarıldı, yanındaki "lahuda" kaldı). Model
+değiştirmeye gerek görmezse ipucu sessizce düşer.
+
+denetim=False: ilk denetim atlanır, yalnız kural/alfabe ihlalleri onarılır (eski bölümlere
+yeni kuralı uygulama).
 """
     if len(tr) != len(en) or not en:
         raise KaliteHatasi("Kalite kontrolü için kaynak ve çeviri hizalanmalı.")
@@ -389,12 +432,14 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
     iz.update(bulgular=[], onarim_kaniti=[], dogrulama=[])
     kilit = threading.Lock()
 
+    aktif = {"uret": uret}
+
     def sor(veri, talimat, asama):
         nonlocal cagrilar, son_model
         with kilit:
             cagrilar += 1
         try:
-            yanit, model = uret(json.dumps(veri, ensure_ascii=False), talimat, asama)
+            yanit, model = aktif["uret"](json.dumps(veri, ensure_ascii=False), talimat, asama)
         except Exception as exc:
             raise KaliteHatasi("Kalite kontrolüne erişilemedi.") from exc
         with kilit:
@@ -486,8 +531,8 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
             zayif += [gercek(x) for x in ayrim["zayif"]]
         return kesin, zayif, notlar
 
-    kesin, zayif, ilk_notlar = denetle(en, tr, "kalite_denetimi", onceki=onceki_tr,
-                                       tek_tek=paragraf_denetimi)
+    kesin, zayif, ilk_notlar = (denetle(en, tr, "kalite_denetimi", onceki=onceki_tr,
+                                        tek_tek=paragraf_denetimi) if denetim else ([], [], []))
     bulgular = kesin + zayif
     alfabe = yabanci_alfabe(tr, en, sozluk)
     guncel = list(tr)
@@ -505,6 +550,28 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
     geri_bildirim: dict[int, dict] = {}     # reddedilen son deneme, sonraki tura gider
     onarilan = set(); onarim_modelleri = []; son_onarim_modeli = None; tur = 0
     birakilan: set[int] = set()             # bir daha denenmeyecek paragraflar
+    yayilan: dict[int, list[dict]] = {}     # başka paragrafta düzeltilen aynı hatanın ipuçları
+
+    def yay(i, once, sonra, bulgular):
+        """Kabul edilen onarımın düzelttiği yanlış kökü, aynı kaynak sözcüğü geçen paragraflara taşı."""
+        en_sozcuk = {w.lower() for x in bulgular for w in _EN_SOZCUK.findall(x.get("kaynak") or "")} - _EN_BAGLAC
+        kokler = _yanlis_kokler(once, sonra)
+        if not en_sozcuk or not kokler:
+            return
+        for j in range(len(en)):
+            if j == i or not en_sozcuk & {w.lower() for w in _EN_SOZCUK.findall(en[j])}:
+                continue
+            for kok, eski, yeni in kokler:
+                for soz in _SOZCUK.findall(guncel[j]):
+                    if not _tr_kucuk(soz).startswith(kok) or any(
+                            h["ceviri"] == soz for h in yayilan.get(j, [])):
+                        continue
+                    birakilan.discard(j)
+                    yayilan.setdefault(j, []).append({
+                        "paragraf": j, "tur": "dilbilgisi", "kaynak": en[j], "ceviri": soz, "guven": 0.6,
+                        "aciklama": f"Paragraf {i + 1}'de aynı karşılık düzeltildi: '{eski}' -> '{yeni}'. "
+                                    f"Buradaki '{soz}' aynı yanlışı taşıyorsa aynı biçimde düzelt; "
+                                    "doğruysa olduğu gibi bırak."})
 
     def reddet(kanit, i, gerekce, aday=None, sorunlar=None):
         kanit["neden"] = neden[i] = gerekce
@@ -514,18 +581,22 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
         if sorunlar:
             geri_bildirim[i]["sorunlar"] = sorunlar
 
-    while tur < MAX_ONARIM_TURU:
-        hedefler = sorted((set(acik) | set(alfabe_acik) | set(kural_acik)) - birakilan)
+    while tur < MAX_ONARIM_TURU + (1 if yedek_uret else 0):
+        hedefler = sorted((set(acik) | set(alfabe_acik) | set(kural_acik) | set(yayilan)) - birakilan)
         if not hedefler:
             break
         tur += 1
+        yedek_turu = tur > MAX_ONARIM_TURU
+        if yedek_turu:
+            aktif["uret"] = yedek_uret
         adaylar: dict[int, tuple[str, dict, str | None]] = {}
         for k in range(0, len(hedefler), MAX_ONARIM_PARAGRAF):
             grup = hedefler[k:k + MAX_ONARIM_PARAGRAF]
             veri = {"hedefler": [{"paragraf": i, "kaynak": en[i], "ceviri": guncel[i],
                                   "onceki": en[i - 1] if i else "",
                                   "sonraki": en[i + 1] if i + 1 < len(en) else "",
-                                  "hatalar": acik.get(i, []), "yabanci_alfabe": alfabe_acik.get(i, []),
+                                  "hatalar": acik.get(i, []) + yayilan.get(i, []),
+                                  "yabanci_alfabe": alfabe_acik.get(i, []),
                                   **({"kural_ihlali": kural_acik[i]} if i in kural_acik else {}),
                                   **({"reddedilen_onarim": geri_bildirim[i]} if i in geri_bildirim else {}),
                                   **({"okurun_reddettigi_oneriler": red}
@@ -538,6 +609,8 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
             try:
                 cevap = sor(veri, ONARIM_TALIMATI + onarim_ek, "kalite_onarimi").get("duzeltmeler")
             except KaliteHatasi:
+                if yedek_turu:
+                    break  # yedek modele ulaşılamadı: önceki turların gerekçeleri geçerli kalır
                 cevap = None
             model = son_onarim_modeli = son_model
             gelen = {}
@@ -557,6 +630,7 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
                     reddet(kanit, i, "onarım boş, kısaltılmış veya aşırı değiştirilmiş", t)
                 elif t.strip() == guncel[i].strip():
                     reddet(kanit, i, "onarım metni değiştirmedi")
+                    yayilan.pop(i, None)  # ipucu yalnız olasılıktı: model doğru buldu
                     if (i not in alfabe_acik and i not in kural_acik
                             and not any(_kesin_mi(x) for x in acik.get(i, []))):
                         # Yalnız düşük güvenli/üslup notu taşıyan paragrafı onarım değiştirmeye
@@ -605,7 +679,8 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
                           if yazim else [[] for _ in gecenler])
             veri = {"adaylar": [{"paragraf": i, "kaynak": en[i], "eski": guncel[i],
                                  "yeni": adaylar[i][0],
-                                 "hedef_sorunlar": [x.get("aciklama", "") for x in acik.get(i, [])]
+                                 "hedef_sorunlar": [x.get("aciklama", "")
+                                                    for x in acik.get(i, []) + yayilan.get(i, [])]
                                  + kural_acik.get(i, [])
                                  + ([f"yabancı alfabe: {', '.join(alfabe_acik[i])}"] if i in alfabe_acik else []),
                                  **({"yeni_yazim_suphesi": yeni} if (yeni := [
@@ -623,7 +698,10 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
                 reddet(kanit, i, "karşılaştırmada eski sürüm daha doğru bulundu", t, [eski_tercih[i]])
                 continue
             kanit["kabul"] = True
+            once = guncel[i]
             guncel[i] = t; onarilan.add(i)
+            yayilan.pop(i, None)
+            yay(i, once, t, acik.get(i, []))
             if model and model not in onarim_modelleri:
                 onarim_modelleri.append(model)
             # Metin değişti: eski notlar bu metne ait değil, adayın doğrulama notları geçer.
@@ -646,6 +724,9 @@ bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı parag
         if i in kural_acik:
             supheler.append({"paragraf": i, "tur": "kural", "aciklama": "Kalıp kuralı: "
                              + " ".join(kural_acik[i]) + ek, "guven": 1.0})
+    for i in sorted(set(yayilan) - set(onarilamayan)):
+        ek = f" (otomatik onarılamadı: {neden.get(i, 'onarım denemeleri tükendi')})"
+        supheler += [not_dus(x, ek) for x in yayilan[i]]
     supheler.sort(key=lambda x: x["paragraf"])
     tr[:] = guncel
     return {"surum": 2, "denetlenen": len(en), "onarilan": sorted(onarilan),
