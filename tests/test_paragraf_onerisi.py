@@ -278,3 +278,18 @@ def test_kural_onerisi_ve_kaydi(monkeypatch):
     kotu = dict(govde, kural=dict(kural, desen=r"\bnodded"))
     r = _client().post("/api/kalip/kaydet", json=kotu)
     assert r.status_code == 400 and "kaynağında bulunmadı" in r.json()["detail"]
+
+
+def test_kural_listesi_ve_silme():
+    from core import kalip_kurali
+    _bolum()
+    kalip_kurali.geri_bildirim_ekle("paragraf-kitap", "yanlis_alarm", "Two", "İki", "x")
+    kalip_kurali.geri_bildirim_ekle("baska-kitap", "yanlis_alarm", "A", "B", "y")
+    v = _client().get("/api/book/paragraf-kitap/kurallar").json()
+    assert len(v["kurallar"]) == 3 and all(k["genel"] for k in v["kurallar"])
+    assert [a["kaynak"] for a in v["yanlis_alarmlar"]] == ["Two"]
+    baska = kalip_kurali.liste("baska-kitap")["yanlis_alarmlar"][0]["id"]
+    assert _client().delete(f"/api/book/paragraf-kitap/kurallar/{baska}").status_code == 404
+    alarm = v["yanlis_alarmlar"][0]["id"]
+    assert _client().delete(f"/api/book/paragraf-kitap/kurallar/{alarm}").status_code == 200
+    assert kalip_kurali.geri_bildirim("paragraf-kitap")["yanlis_alarmlar"] == []

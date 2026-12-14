@@ -1638,6 +1638,19 @@ def kalip_kural_kaydet(req: KuralKaydetRequest) -> dict:
     return {"ok": True, "id": kimlik}
 
 
+@app.get("/api/book/{slug}/kurallar")
+def kitap_kurallari(slug: str) -> dict:
+    """Kitabın çeviri kuralları ve okur geri bildirimleri ("Çeviri kuralları" penceresi)."""
+    return kalip_kurali.liste(library.resolve_slug(slug))
+
+
+@app.delete("/api/book/{slug}/kurallar/{kimlik}")
+def kitap_kurali_sil(slug: str, kimlik: int) -> dict:
+    if not kalip_kurali.sil(library.resolve_slug(slug), kimlik):
+        raise HTTPException(status_code=404, detail="Kayıt bulunamadı ya da bu kitaba ait değil.")
+    return {"ok": True}
+
+
 class AsamaRequest(BaseModel):
     ad: str
     acik: bool

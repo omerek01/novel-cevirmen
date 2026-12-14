@@ -238,3 +238,40 @@ def kural_kaydet(book_slug: str, kural: dict) -> int:
             return imlec.lastrowid
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# YÖNETİM: kitap sayfasındaki "Çeviri kuralları" penceresi (2026-12-14)
+# ---------------------------------------------------------------------------
+def liste(book_slug: str) -> dict:
+    """Kitapta geçerli kurallar (genel + kitaba özel), yanlış alarmlar ve öneri dersleri."""
+    conn = _connect()
+    try:
+        satirlar = conn.execute(
+            "SELECT id, book_slug, tur, desen, gerekli, yasak, ceviri, aciklama, zaman FROM kalip_kurali"
+            " WHERE etkin = 1 AND (book_slug = ? OR (book_slug IS NULL AND tur = 'kural')) ORDER BY id DESC",
+            (book_slug,)).fetchall()
+    finally:
+        conn.close()
+    sonuc = {"kurallar": [], "yanlis_alarmlar": [], "yanlis_oneriler": []}
+    for i, slug, tur, desen, gerekli, yasak, ceviri, aciklama, zaman in satirlar:
+        if tur == "kural":
+            sonuc["kurallar"].append({"id": i, "genel": slug is None, "desen": desen,
+                                      "gerekli": json.loads(gerekli or "[]"), "yasak": json.loads(yasak or "[]"),
+                                      "aciklama": aciklama, "zaman": zaman})
+        else:
+            sonuc["yanlis_alarmlar" if tur == "yanlis_alarm" else "yanlis_oneriler"].append(
+                {"id": i, "kaynak": desen, "ceviri": ceviri, "aciklama": aciklama, "zaman": zaman})
+    return sonuc
+
+
+def sil(book_slug: str, kimlik: int) -> bool:
+    """Kaydı sil: kitabın kendi kaydı ya da genel kural (genel kural bütün kitaplardan kalkar)."""
+    conn = _connect()
+    try:
+        with conn:
+            return conn.execute(
+                "DELETE FROM kalip_kurali WHERE id = ? AND (book_slug = ? OR (book_slug IS NULL AND tur = 'kural'))",
+                (kimlik, book_slug)).rowcount > 0
+    finally:
+        conn.close()
