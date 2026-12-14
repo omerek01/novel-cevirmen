@@ -2,6 +2,8 @@
 // Öneri kaydedilmez; kabul edilirse sunucu okurun gördüğü metinle karşılaştırıp yazar.
 import { bildir } from "./bildirim.js";
 import { canliDurumIzle, iptalDugmesi } from "./canli-durum.js";
+import { diyalogAc, diyalogKapat } from "./diyalog.js";
+import { el } from "./temel.js";
 import { modelAdlari } from "./kunye-yardimci.js";
 import { bolumuTazele } from "./terim-paneli.js";
 import {
@@ -127,8 +129,22 @@ function oneriPaneli(url, sira, oneri, mevcutGoster, kapandi) {
   atla.type = "button";
   atla.className = "pill";
   atla.textContent = "Atla";
-  satir.append(kabul, atla);
+  const yanlis = document.createElement("button");
+  yanlis.type = "button";
+  yanlis.className = "pill paragraf-oneri-yanlis";
+  yanlis.textContent = "Öneri yanlış";
+  yanlis.setAttribute("aria-expanded", "false");
+  satir.append(kabul, atla, yanlis);
   panel.appendChild(satir);
+  const form = yanlisOneriFormu(url, sira, oneri, () => { panel.remove(); kapandi(); }, yanlis);
+  panel.appendChild(form);
+  yanlis.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const ac = form.hidden;
+    form.hidden = !ac;
+    yanlis.setAttribute("aria-expanded", String(ac));
+    if (ac) form.querySelector("textarea").focus();
+  });
   atla.addEventListener("click", (e) => {
     e.stopPropagation();
     panel.remove();
@@ -145,8 +161,148 @@ function oneriPaneli(url, sira, oneri, mevcutGoster, kapandi) {
       bildir(hataMetni(r.durum, r.veri?.detail));
       return;
     }
-    bildir("Paragraf güncellendi (eski hâli arşivde).");
+    // Okur düzeltmeyi bir kurala çevirebilir: aynı hata öteki bölümlerde baştan önlenir.
+    bildir("Paragraf güncellendi (eski hâli arşivde).", {
+      eylem: { etiket: "Kural yap", fn: () => kuralAkisi(url, sira, oneri.mevcut, oneri.aday) },
+    });
     await bolumuTazele(url);
   });
   return panel;
+}
+
+/* "Öneri yanlış": neden isteğe bağlı. Reddedilen öneri aynı paragrafın yeni onarımında
+   modele gösterilir; yazılan neden kitabın denetim ve onarımlarına ders olarak girer. */
+function yanlisOneriFormu(url, sira, oneri, bitti, acanDugme) {
+  const form = document.createElement("form");
+  form.className = "paragraf-oneri-yanlis-form";
+  form.hidden = true;
+  const etiket = document.createElement("label");
+  etiket.className = "paragraf-oneri-etiket";
+  etiket.textContent = "Neden yanlış? (isteğe bağlı)";
+  const alan = document.createElement("textarea");
+  alan.rows = 2;
+  alan.maxLength = 300;
+  alan.placeholder = "ör. “swallowed a laugh” gülümseme değil, gülmesini bastırmak";
+  const kimlik = `yanlis-neden-${sira}-${Math.random().toString(36).slice(2, 7)}`;
+  alan.id = kimlik;
+  etiket.htmlFor = kimlik;
+  const eylem = document.createElement("div");
+  eylem.className = "paragraf-oneri-eylem";
+  const gonder = document.createElement("button");
+  gonder.type = "submit";
+  gonder.className = "pill paragraf-oneri-kabul";
+  gonder.textContent = "Yanlış olarak kaydet";
+  const vazgec = document.createElement("button");
+  vazgec.type = "button";
+  vazgec.className = "pill";
+  vazgec.textContent = "Vazgeç";
+  eylem.append(gonder, vazgec);
+  form.append(etiket, alan, eylem);
+  form.addEventListener("click", (e) => e.stopPropagation());
+  vazgec.addEventListener("click", () => {
+    form.hidden = true;
+    acanDugme.setAttribute("aria-expanded", "false");
+    acanDugme.focus();
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    gonder.disabled = vazgec.disabled = true;
+    gonder.textContent = "Kaydediliyor…";
+    const r = await postJson("/api/chapter/paragraf/yanlis",
+      { url, sira, aday: oneri.aday, neden: alan.value.trim() });
+    if (!r.ok) {
+      gonder.disabled = vazgec.disabled = false;
+      gonder.textContent = "Yanlış olarak kaydet";
+      bildir(hataMetni(r.durum, r.veri?.detail));
+      return;
+    }
+    bildir(alan.value.trim()
+      ? "Kaydedildi: bu öneri tekrarlanmaz, nedenin sonraki denetimlere ders olur."
+      : "Kaydedildi: bu öneri bu paragrafa bir daha önerilmez.");
+    bitti();
+  });
+  return form;
+}
+
+/* Künyedeki şüphe satırı için "Yanlış alarm": şüphe düşer, aynı bulgu bu kitapta
+   bir daha çıkmaz. Yazım tek işlemdir; düğme sonuca kadar kilitli kalır. */
+export function yanlisAlarmDugmesi(url, bulgu) {
+  const dugme = document.createElement("button");
+  dugme.type = "button";
+  dugme.className = "pill paragraf-oneri-dugme paragraf-oneri-alarm";
+  dugme.textContent = "Yanlış alarm";
+  dugme.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    dugme.disabled = true;
+    dugme.textContent = "Kaydediliyor…";
+    const r = await postJson("/api/chapter/kalite/yanlis-alarm",
+      { url, paragraf: bulgu.paragraf, aciklama: bulgu.aciklama });
+    if (!r.ok) {
+      dugme.disabled = false;
+      dugme.textContent = "Yanlış alarm";
+      bildir(hataMetni(r.durum, r.veri?.detail));
+      return;
+    }
+    bildir("Yanlış alarm kaydedildi; bu bulgu bu kitapta bir daha çıkmaz.");
+    await bolumuTazele(url);
+  });
+  return dugme;
+}
+
+/* "Kural yap": model kabul edilen düzeltmeden bir kalıp kuralı önerir, sunucu bu örnekte
+   sınar; okur görüp onaylamadan kaydedilmez. Pencere kapanırsa bekleyen istek bırakılır. */
+let kuralIstegi = null;
+
+export async function kuralAkisi(url, sira, eski, yeni) {
+  const durum = el("kuralDurum");
+  const kart = el("kuralKart");
+  const kaydet = el("kuralKaydet");
+  if (!durum || !kart || !kaydet) return;
+  kuralIstegi?.abort();
+  const ac = new AbortController();
+  kuralIstegi = ac;
+  kart.hidden = true;
+  kaydet.hidden = true;
+  kaydet.disabled = false;
+  kaydet.textContent = "Kuralı kaydet";
+  durum.textContent = "Model düzeltmeden bir kural çıkarıyor…";
+  diyalogAc("kuralModal");
+  const r = await postJson("/api/kalip/oneri", { url, sira, eski, yeni }, ac.signal);
+  if (ac.signal.aborted) return;
+  if (!r.ok) {
+    durum.textContent = r.iptal ? "Vazgeçildi." : hataMetni(r.durum, r.veri?.detail?.message || r.veri?.detail);
+    return;
+  }
+  const kural = r.veri?.kural;
+  if (!kural) {
+    durum.textContent = `Kural çıkmadı: ${r.veri?.neden || "bu düzeltme genelleşmiyor"}. `
+      + "Bu tek seferlik bir düzeltme olabilir.";
+    return;
+  }
+  durum.textContent = "Kural bu düzeltmede sınandı: eski çeviriyi yakalıyor, yenisine uyuyor.";
+  el("kuralAciklama").textContent = kural.aciklama;
+  el("kuralDesen").textContent = kural.desen;
+  const liste = (x) => (x && x.length ? x.join(" · ") : "—");
+  el("kuralGerekli").textContent = liste(kural.gerekli);
+  el("kuralYasak").textContent = liste(kural.yasak);
+  kart.hidden = false;
+  kaydet.hidden = false;
+  kaydet.onclick = async () => {
+    kaydet.disabled = true;
+    kaydet.textContent = "Kaydediliyor…";
+    const k = await postJson("/api/kalip/kaydet", { url, sira, eski, yeni, kural });
+    if (!k.ok) {
+      kaydet.disabled = false;
+      kaydet.textContent = "Kuralı kaydet";
+      durum.textContent = hataMetni(k.durum, k.veri?.detail);
+      return;
+    }
+    diyalogKapat("kuralModal");
+    bildir("Kural kaydedildi; bu kitabın sonraki çevirilerinde uygulanır.");
+  };
+}
+
+export function kuralPenceresiniKur() {
+  el("kuralVazgec")?.addEventListener("click", () => diyalogKapat("kuralModal"));
+  el("kuralModal")?.addEventListener("close", () => kuralIstegi?.abort());
 }

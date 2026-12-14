@@ -118,3 +118,55 @@ def test_kaynak_satirindan_yeniden_ceviri_atlaninca_metin_degismez(sayfa):
     with sqlite3.connect(db.db_path()) as c:
         assert c.execute("SELECT translation FROM chapters WHERE url=?",
                          (url,)).fetchone()[0].split("\n\n")[1] == tr[1]
+
+
+def test_yanlis_alarm_supheyi_kunyeden_dusurur(sayfa):
+    from core import kalip_kurali
+    url, _ = _hazirla(sayfa)
+    _bolumu_ac(sayfa)
+    kart = sayfa.locator("#readerBody .kunye").first
+    kart.locator("summary").click()
+    dugme = kart.get_by_role("button", name="Yanlış alarm")
+    expect(dugme).to_be_visible()
+    assert dugme.bounding_box()["height"] >= 44
+    dugme.click()
+    expect(sayfa.locator("#bildirim")).to_contain_text("Yanlış alarm kaydedildi")
+    expect(sayfa.locator("#readerBody .kunye").first.get_by_role("button", name="Yanlış alarm")).to_have_count(0)
+    with sqlite3.connect(db.db_path()) as c:
+        kalite = json.loads(c.execute("SELECT ceviri_kalitesi FROM chapters WHERE url=?", (url,)).fetchone()[0])
+        slug = c.execute("SELECT book_slug FROM chapters WHERE url=?", (url,)).fetchone()[0]
+    assert kalite["supheli"] == [] and kalite["durum"] == "denetlendi"
+    assert kalip_kurali.geri_bildirim(slug)["yanlis_alarmlar"][0]["aciklama"] == "deneme şüphesi"
+
+
+def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kural_penceresi(sayfa):
+    from core import kalip_kurali
+    url, tr = _hazirla(sayfa)
+    _oneri_taklidi(sayfa, tr, "Hatalı öneri metni burada.")
+    _bolumu_ac(sayfa)
+    kart = sayfa.locator("#readerBody .kunye").first
+    kart.locator("summary").click()
+    kart.get_by_role("button", name="Onarım önerisi al").click()
+    panel = kart.locator(".paragraf-oneri-panel")
+    panel.get_by_role("button", name="Öneri yanlış").click()
+    panel.get_by_label("Neden yanlış? (isteğe bağlı)").fill("anlam ters dönmüş")
+    panel.get_by_role("button", name="Yanlış olarak kaydet").click()
+    expect(sayfa.locator("#bildirim")).to_contain_text("ders olur")
+    expect(kart.locator(".paragraf-oneri-panel")).to_have_count(0)
+    with sqlite3.connect(db.db_path()) as c:
+        slug = c.execute("SELECT book_slug FROM chapters WHERE url=?", (url,)).fetchone()[0]
+    assert kalip_kurali.geri_bildirim(slug)["dersler"] == ["anlam ters dönmüş"]
+
+    sayfa.route("**/api/kalip/oneri", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({
+            "kural": {"desen": "x", "gerekli": ["y"], "yasak": [], "aciklama": "Deneme kuralı."},
+            "neden": None, "model": "deneme"})))
+    kart.get_by_role("button", name="Onarım önerisi al").click()
+    kart.locator(".paragraf-oneri-panel").get_by_role("button", name="Kabul et").click()
+    sayfa.locator("#bildirim").get_by_role("button", name="Kural yap").click()
+    pencere = sayfa.locator("#kuralModal")
+    expect(pencere).to_be_visible()
+    expect(pencere.locator("#kuralAciklama")).to_have_text("Deneme kuralı.")
+    expect(pencere.get_by_role("button", name="Kuralı kaydet")).to_be_visible()
+    pencere.get_by_role("button", name="Vazgeç").click()
+    expect(pencere).to_be_hidden()

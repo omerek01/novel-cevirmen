@@ -463,6 +463,28 @@
     </div>
   </dialog>
 
+  <!-- KURAL ÖNERİSİ ("Kural yap", kabul edilen paragraf düzeltmesinden) -->
+  <dialog id="kuralModal" class="modal" aria-labelledby="kuralModal-baslik">
+    <div class="modal-card">
+      <h3 id="kuralModal-baslik" class="modal-title">KURAL ÖNERİSİ</h3>
+      <p id="kuralDurum" class="modal-hint" aria-live="polite"></p>
+      <div id="kuralKart" class="kural-kart" hidden>
+        <p id="kuralAciklama" class="kural-aciklama"></p>
+        <dl class="kural-ayrinti">
+          <dt>Kaynakta</dt><dd id="kuralDesen"></dd>
+          <dt>Doğru çeviride</dt><dd id="kuralGerekli"></dd>
+          <dt>Yasak</dt><dd id="kuralYasak"></dd>
+        </dl>
+        <p class="modal-hint kural-not">Kaydedilirse bu kitapta kalıp geçen her paragrafta çeviriye
+          not olarak girer; kurala uymayan çeviri onarıma gider.</p>
+      </div>
+      <div class="modal-actions">
+        <button id="kuralVazgec" class="pill" type="button">Vazgeç</button>
+        <button id="kuralKaydet" class="next-btn" type="button" hidden>Kuralı kaydet</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ÇEVRİMDIŞI İNDİR İLERLEME -->
   <dialog id="offlineProgress" class="modal" aria-labelledby="offlineProgress-baslik">
     <div class="modal-card">

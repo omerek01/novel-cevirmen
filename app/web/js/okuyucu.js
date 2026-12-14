@@ -10,7 +10,7 @@ import { sozcukDk } from "./okuma-hizi-yardimci.js";
 import { warmOffline } from "./cevrimdisi.js";
 import { durum, views } from "./durum.js";
 import { navigate, showView } from "./gezinme.js";
-import { oneriDugmesi } from "./paragraf-oneri.js";
+import { oneriDugmesi, yanlisAlarmDugmesi } from "./paragraf-oneri.js";
 import { damgaOzeti, damgaSatiri } from "./paragraf-oneri-yardimci.js";
 import { canliDurumIzle, iptalDugmesi } from "./canli-durum.js";
 import { modelAdlari, sureYaz } from "./kunye-yardimci.js";
@@ -1103,7 +1103,10 @@ export function kunyeKarti(entry) {
     govde.appendChild(satir);
     // Ö4: şüpheli paragraf için hedefli onarım önerisi; okur kabul etmeden yazılmaz.
     if (entry.url && Number.isInteger(bulgu.paragraf)) {
-      govde.appendChild(oneriDugmesi(entry.url, bulgu.paragraf, "onar", { mevcutGoster: true }));
+      const oneri = oneriDugmesi(entry.url, bulgu.paragraf, "onar", { mevcutGoster: true });
+      // Okur bulguyu hata saymıyorsa: şüphe düşer, kitap öğrenir (2026-12-14).
+      oneri.querySelector(".paragraf-oneri-dugme").after(yanlisAlarmDugmesi(entry.url, bulgu));
+      govde.appendChild(oneri);
     }
   }
   if (motor || sure) govde.appendChild(sureBolumu(entry));
