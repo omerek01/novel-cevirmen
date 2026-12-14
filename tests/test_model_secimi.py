@@ -188,7 +188,8 @@ def test_ucretli_modeller_isaretli():
     """Okuyucu ücretliyi ücretsizden AYIRT edebilmeli: rozetsiz bir liste,
     kullanıcının farkında olmadan para harcayan bir model seçmesine yol açardı."""
     ucretli = {m["ad"] for m in translate.SECILEBILIR_MODELLER if m.get("ucretli")}
-    assert ucretli == set(translate.CLAUDE_MODELLER) | set(translate.VERTEX_MODELLER) | set(translate.BEDROCK_MODELLER)
+    claude = {ad for ad, b in translate.CLAUDE_MODELLER.items() if not b.get("yalniz_kalite")}
+    assert ucretli == claude | set(translate.VERTEX_MODELLER) | set(translate.BEDROCK_MODELLER)
     for m in translate.SECILEBILIR_MODELLER:
         if m.get("ucretli"):
             assert "ÜCRETLİ" in m["not"], m  # not da açıkça söylemeli
@@ -208,7 +209,8 @@ def test_claude_secilince_zincir_TEK_HALKA():
     olabilirdi, ve daha kötüsü tersi yönde "Gemini'nin altına Claude koyalım"
     demenin önü açılırdı — sessiz harcamanın kapısı."""
     for ad in translate.CLAUDE_MODELLER:
-        assert translate.zincir_kur(ad) == (ad,), ad
+        if ad in translate.SECILEBILIR_ADLAR:
+            assert translate.zincir_kur(ad) == (ad,), ad
 
 
 def test_ucretsiz_zincir_ASLA_claude_a_inmez():
@@ -424,3 +426,77 @@ def _gemma_dusunme_ayari_gitmez(gemma):
     assert translate.zincir_kur(gemma) == (gemma, *translate.DEFAULT_MODELS)
     secenek = next(m for m in translate.SECILEBILIR_MODELLER if m["ad"] == gemma)
     assert not secenek.get("ucretli") and secenek["grup"] == translate.GRUP_GEMINI
+
+
+# ---------- Kalite denetimi modeli (2026-12-14) ----------
+
+SONNET_BEDROCK = "bedrock/anthropic.claude-sonnet-5"
+
+
+def test_kalite_modeli_secilmezse_denetimi_ceviri_zinciri_yapar(temp_db):
+    zincir = ("bedrock/google.gemma-4-31b",)
+    assert translate.kalite_zinciri(zincir) == zincir
+    settings.set(translate.KALITE_AYAR_ANAHTARI, "gemini-3.6-flash")  # kalite seçeneği değil
+    assert translate.kalite_zinciri(zincir) == zincir
+
+
+def test_kalite_modeli_secilince_onde_ceviri_zinciri_yedekte(temp_db):
+    settings.set(translate.KALITE_AYAR_ANAHTARI, SONNET_BEDROCK)
+    assert translate.kalite_zinciri(("bedrock/google.gemma-4-31b",)) == (
+        SONNET_BEDROCK, "bedrock/google.gemma-4-31b")
+
+
+def test_bedrock_sonnet_ceviri_listesinde_yok():
+    assert SONNET_BEDROCK not in translate.SECILEBILIR_ADLAR
+    assert set(translate.KALITE_MODELLERI) <= set(translate.CLAUDE_MODELLER)
+
+
+def test_bedrock_sonnet_mantle_istemcisi_ve_bedrock_anahtariyla_gider(monkeypatch):
+    import anthropic
+    gonderilen = _sahte_claude(monkeypatch, "end_turn", metin='{"ok": true}')
+    kurulum = {}
+    sahte = anthropic.Anthropic  # _sahte_claude'un taklidi
+    monkeypatch.setattr(anthropic, "AnthropicBedrockMantle",
+                        lambda **kw: (kurulum.update(kw), sahte())[1])
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    eklenen = []
+    monkeypatch.setattr(translate.kullanim, "ekle", lambda *a: eklenen.append(a))
+    yanit = translate._claude_uret(SONNET_BEDROCK, "u", "s", 1000)
+    assert kurulum == {"api_key": "br_test", "aws_region": "us-east-1"}
+    assert gonderilen["model"] == "anthropic.claude-sonnet-5"
+    assert gonderilen["thinking"] == {"type": "disabled"} and "temperature" not in gonderilen
+    assert yanit.text == '{"ok": true}' and yanit.usage_metadata.prompt_token_count == 1
+    assert not eklenen  # AWS harcaması Google kredi göstergesine yazılmaz
+
+
+def test_bedrock_sonnet_erisim_yoksa_zincir_siradakine_gecer(monkeypatch):
+    """403 "not available for this account" (2026-12-14): kalite denetimi düşmemeli."""
+    import anthropic
+    import httpx
+
+    class _Red:
+        def __init__(self, **_):
+            istek = httpx.Request("POST", "https://x")
+            hata = anthropic.PermissionDeniedError(
+                "erişim yok", response=httpx.Response(403, request=istek), body=None)
+            def stream(**_):
+                raise hata
+            self.messages = type("M", (), {"stream": staticmethod(stream)})()
+
+    monkeypatch.setattr(anthropic, "AnthropicBedrockMantle", _Red)
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    with pytest.raises(translate._KodluHata) as e:
+        translate._claude_uret(SONNET_BEDROCK, "u", "s", 1000)
+    assert e.value.code == 404
+
+
+def test_kalite_modeli_ayari_uctan_okunur_yazilir(temp_db):
+    client = _client()
+    veri = client.get("/api/settings/model").json()
+    assert veri["kalite_secili"] == ""
+    assert [m["ad"] for m in veri["kalite_secenekler"]] == list(translate.KALITE_MODELLERI)
+    assert client.post("/api/settings/kalite-modeli", json={"model": SONNET_BEDROCK}).status_code == 200
+    assert client.get("/api/settings/model").json()["kalite_secili"] == SONNET_BEDROCK
+    assert client.post("/api/settings/kalite-modeli", json={"model": "gemini-3.6-flash"}).status_code == 400
+    assert client.post("/api/settings/kalite-modeli", json={"model": ""}).status_code == 200
+    assert translate.kalite_zinciri(("a",)) == ("a",)

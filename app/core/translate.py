@@ -185,6 +185,15 @@ CLAUDE_MODELLER = {
         "dusunme": None,
         "efor": "low",
     },
+    # Yalnız KALİTE DENETİMİ seçimi (2026-12-14, kullanıcı isteği): aynı Sonnet 5, AWS
+    # kredisinden, Bedrock'un Anthropic Messages ucundan. Çeviri listesinde yer almaz.
+    "bedrock/anthropic.claude-sonnet-5": {
+        "etiket": "Sonnet 5 (Bedrock)",
+        "not": "ÜCRETLİ, AWS kredisinden 2/10 $ (1M token). Bedrock hesabında Anthropic "
+               "erişimi açık olmalı.",
+        "dusunme": {"type": "disabled"},
+        "yalniz_kalite": True,
+    },
 }
 
 
@@ -905,7 +914,8 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_OPENROUTER) for ad, b in OPENROUTER_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_BEDROCK, True) for ad, b in BEDROCK_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
-    + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items()
+            if not b.get("yalniz_kalite"))
 )
 SECILEBILIR_ADLAR = tuple(m["ad"] for m in SECILEBILIR_MODELLER)
 # Ayarın DB anahtarı. Varsayılan, zinciri bugünkü hâlinde bırakan seçimdir —
@@ -981,6 +991,22 @@ def oneri_zinciri() -> tuple[str, ...]:
     except sqlite3.Error:
         ayri = ""
     return zincir_kur(ayri) if ayri in SECILEBILIR_ADLAR else secili_zincir()
+
+# Kalite denetiminin ayrı modeli (2026-12-14, kullanıcı isteği). Boşsa denetimi çeviri
+# zinciri yapar. Seçiliyse önde durur; çeviri zinciri yedek kalır, denetim kaybolmaz.
+KALITE_AYAR_ANAHTARI = "kalite_modeli"
+KALITE_MODELLERI = {
+    "bedrock/anthropic.claude-sonnet-5": "Sonnet 5 · AWS",
+    "claude-sonnet-5": "Sonnet 5 · Anthropic",
+}
+
+
+def kalite_zinciri(models: tuple[str, ...]) -> tuple[str, ...]:
+    try:
+        ayri = (_ayarlar.get(KALITE_AYAR_ANAHTARI, "") or "").strip()
+    except sqlite3.Error:
+        ayri = ""
+    return tuple(dict.fromkeys((ayri, *models))) if ayri in KALITE_MODELLERI else tuple(models)
 
 # Anahtar yokluğu TEK yerden anlatılır: mesaj beş ayrı çağrı yerinde kopyalanmıştı ve
 # sağlayıcılar kaldırılınca hepsi "ya da MISTRAL_API_KEY ekleyin" demeye devam ederdi.
@@ -2534,6 +2560,7 @@ def _translate_chapter_impl(
         # Denetim bütün bölümü görür; onarım yalnız kanıtlı hatalı paragrafları.
         # Aynı seçilmiş zincir kullanılır: ücretsiz seçim ücretli modele geçmez.
         ilgili = _relevant_glossary(glossary, text)
+        kalite_models = kalite_zinciri(models)
         def kalite_uret(user, system, asama):
             from contextlib import nullcontext
             sema_baglami = yanit_semasi(None) if "_YANIT_SEMASI" in globals() else nullcontext()
@@ -2541,7 +2568,7 @@ def _translate_chapter_impl(
             # 32K token yazıp tek çağrıda 5 dk harcıyordu (2026-12-14 ölçümü, 304 sn). Onarım tam sınırda kalır.
             sinir = KALITE_DENETIM_TOKEN if asama != "kalite_onarimi" else MAX_OUTPUT_TOKENS
             with api_durum.baglam(asama=asama), sema_baglami:
-                return _izli_uret(client_factory, models, user, system=system, max_tokens=sinir)
+                return _izli_uret(client_factory, kalite_models, user, system=system, max_tokens=sinir)
         def kabul_kontrolu(yeni):
             # Kabul edilen her onarım, kendi paragrafındaki bütün eski
             # kontrollerden geçmeli; başka paragraftaki ihlal onu maskelemez.
@@ -4738,7 +4765,8 @@ def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     """
     import anthropic  # tembel: Claude seçilmedikçe bağımlılık yüklenmesin
 
-    anahtar = claude_anahtari()
+    bedrock = model.startswith(BEDROCK_ONEKI)  # aynı Messages API, AWS kredisinden
+    anahtar = bedrock_anahtari() if bedrock else claude_anahtari()
     if not anahtar:
         atla = _Retryable()
         atla.anahtarsiz = True
@@ -4746,7 +4774,7 @@ def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
 
     bilgi = CLAUDE_MODELLER[model]
     govde: dict = {
-        "model": model,
+        "model": model.removeprefix(BEDROCK_ONEKI),
         "max_tokens": max_tokens,
         "system": system,
         "messages": [{"role": "user", "content": user}],
@@ -4756,7 +4784,8 @@ def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     if bilgi.get("efor"):
         govde["output_config"] = {"effort": bilgi["efor"]}
 
-    client = anthropic.Anthropic(api_key=anahtar)
+    client = (anthropic.AnthropicBedrockMantle(api_key=anahtar, aws_region="us-east-1")
+              if bedrock else anthropic.Anthropic(api_key=anahtar))
     try:
         with client.messages.stream(**govde) as akis:
             yanit = akis.get_final_message()
@@ -4764,30 +4793,33 @@ def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         kod = exc.status_code
         if kod == 429 or kod >= 500:
             raise _KodluHata(503, str(kod)) from exc  # geri-çekilmeli tekrar
-        if kod in (401, 403):
+        if kod in (401, 403) and not bedrock:
             # Kurulum hatası: "modeller meşgul" demek yanlış teşhis olurdu ve
             # kullanıcıyı beklemeye iterdi. Zinciri BİLEREK öldürür.
             raise TranslateError(
                 f"Claude anahtarı reddedildi (HTTP {kod}). CLAUDE_API_KEY doğru mu?"
             ) from exc
+        # Bedrock'ta 403 = hesapta model erişimi kapalı (2026-12-14 ölçüldü): zincir
+        # sıradaki modele geçer, denetim düşmez.
         raise _KodluHata(404, str(kod)) from exc
     except anthropic.APIConnectionError as exc:
         raise _KodluHata(503, "ağ") from exc
 
+    giris = getattr(yanit.usage, "input_tokens", 0) or 0
+    cikis = getattr(yanit.usage, "output_tokens", 0) or 0
     # TOKEN saklanır, maliyet DEĞİL: fiyat sağlayıcının elinde ve değişir; doları
     # kaydetseydik fiyat değiştiği gün geçmiş kayıtlar sessizce yanlışa dönerdi.
-    kullanim.ekle(
-        model,
-        getattr(yanit.usage, "input_tokens", 0) or 0,
-        getattr(yanit.usage, "output_tokens", 0) or 0,
-    )
+    # Bedrock harcaması gösterge yerine AWS'nin ölçtüğü krediden görünür (`aws_kredi`).
+    if not bedrock:
+        kullanim.ekle(model, giris, cikis)
     bitis = getattr(yanit, "stop_reason", None)
     # Ret (Fable 5.2 güvenlik sınıflandırıcısı): HTTP 200, metin YARIM kalabilir.
     # Yarım çeviri başarı sayılmasın diye metin atılır -> engellenmiş yanıt yolu.
     metin = "" if bitis == "refusal" else "".join(
         b.text for b in yanit.content if getattr(b, "type", "") == "text"
     )
-    return _MetinYanit(metin, "STOP" if bitis == "end_turn" else bitis)
+    return _MetinYanit(metin, "STOP" if bitis == "end_turn" else bitis,
+                       {"prompt_tokens": giris, "completion_tokens": cikis})
 
 
 # Düşünme BÜTÇESİNİ (ve `minimal` düzeyini) HTTP 400 ile REDDEDEN modeller (API
