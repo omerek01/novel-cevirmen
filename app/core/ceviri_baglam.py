@@ -120,11 +120,20 @@ def dogrula(veri: dict, text: str) -> dict:
             "terimler": kabul, "reddedilen_adaylar": reddedilen}
 
 
-def _sor(text, sozluk, kosullar, onceki_ozet, uret, talimat, asama):
+OKUR_NOTU_KURALI = """
+okur_sozluk_kararlari okurun bu kitapta terim saymadığı adaylar ve düzelttiği karşılıklardır;
+terimler listesini buna göre seç, benzer sıradan sözcük ve tarifleri terim yapma.
+"""
+
+
+def _sor(text, sozluk, kosullar, onceki_ozet, uret, talimat, asama, okur_notu=None):
     paragraflar = [p.strip() for p in text.split("\n\n") if p.strip()]
     veri = {"kaynak": [{"paragraf": i, "metin": p.strip()}
                         for i, p in enumerate(paragraflar)],
             "sozluk": sozluk, "kosullar": kosullar, "onceki_ozet": onceki_ozet}
+    if okur_notu:  # karar yoksa istem bayt bayt aynı
+        veri["okur_sozluk_kararlari"] = okur_notu
+        talimat = talimat + OKUR_NOTU_KURALI
     try:
         yanit, model = uret(json.dumps(veri, ensure_ascii=False), talimat, asama)
         sonuc = dogrula(ceviri_kalite.yanit_coz(yanit), text)
@@ -134,8 +143,9 @@ def _sor(text, sozluk, kosullar, onceki_ozet, uret, talimat, asama):
     return sonuc
 
 
-def analiz(text: str, sozluk: dict, kosullar: dict, onceki_ozet: dict | None, uret) -> dict:
-    return _sor(text, sozluk, kosullar, onceki_ozet, uret, ANALIZ_TALIMATI, "bolum_analizi")
+def analiz(text: str, sozluk: dict, kosullar: dict, onceki_ozet: dict | None, uret,
+           okur_notu: str | None = None) -> dict:
+    return _sor(text, sozluk, kosullar, onceki_ozet, uret, ANALIZ_TALIMATI, "bolum_analizi", okur_notu)
 
 
 def ozetle(text: str, uret) -> dict:

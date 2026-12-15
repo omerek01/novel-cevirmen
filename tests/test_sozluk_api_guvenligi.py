@@ -220,3 +220,33 @@ def test_benzer_kararlar_benzeri_one_alir():
     secilen = dogrulama.benzer_kararlar(kararlar, ['outer keep'])['reddedilen']
     assert secilen[0]['source'] == 'main keep' and len(secilen) == dogrulama.ORNEK_SINIRI['reddedilen']
     assert dogrulama.benzer_kararlar({}, ['x']) == {}
+
+
+def test_terim_cikarma_notu_okur_kararlarini_tasir(monkeypatch):
+    assert glossary.cikarma_notu(KITAP, 'Mira walked to the main keep.') == ''
+    glossary.merge_terms(KITAP, {'outer wall': 'dış sur', 'Grey Gate': 'Gri Kapı'}, 'auto', 3)
+    glossary.reddet(KITAP, 'outer wall')
+    glossary.set_term(KITAP, 'Grey Gate', 'Boz Kapı')
+    notu = glossary.cikarma_notu(KITAP, 'Mira walked along the outer wall.')
+    assert 'outer wall' in notu and 'Grey Gate: Gri Kapı → Boz Kapı' in notu
+    # Üç yol da notu alır: ayrı çıkarma isteği ve bölüm analizi.
+    istemler = []
+
+    def uret(client_factory, models, user, system=None, max_tokens=None):
+        istemler.append(user)
+        return SimpleNamespace(text='{"detected_names": [], "detected_terms": {}}'), 'sahte'
+
+    monkeypatch.setattr(translate, '_izli_uret', uret)
+    token = translate._OKUR_TERIM_NOTU.set(notu)
+    try:
+        assert translate._terimleri_ayri_cikar(None, ('m',), 'kaynak', 'çeviri', {}) == (set(), {})
+    finally:
+        translate._OKUR_TERIM_NOTU.reset(token)
+    assert istemler[0].startswith('OKURUN BU KİTAPTAKİ SÖZLÜK KARARLARI')
+    from core import ceviri_baglam
+    sorulan = []
+    with pytest.raises(ceviri_baglam.AnalizHatasi):
+        ceviri_baglam.analiz('Mira.', {}, {}, None, lambda v, t, a: sorulan.append((v, t)) or ('{}', 'm'),
+                             okur_notu=notu)
+    assert json.loads(sorulan[0][0])['okur_sozluk_kararlari'] == notu
+    assert ceviri_baglam.OKUR_NOTU_KURALI in sorulan[0][1]

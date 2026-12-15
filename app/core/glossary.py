@@ -469,6 +469,42 @@ def okur_kararlari(book_slug: str, sinir: int = 300) -> dict:
             "duzeltilen": duzeltilen[:sinir]}
 
 
+CIKARMA_RED_SINIRI = 15
+CIKARMA_DUZELTME_SINIRI = 6
+
+
+def cikarma_notu(book_slug: str | None, kaynak: str) -> str:
+    """Terim ÇIKARAN modele okurun kararları (2026-12-15, kullanıcı isteği): reddettiği adaylar ve
+    düzelttiği karşılıklar. Bu bölümün kaynağıyla sözcük paylaşanlar önde, eşitte yeni olan. Karar
+    yoksa boş: istem bayt bayt aynı kalır."""
+    if not book_slug:
+        return ""
+    try:
+        kararlar = okur_kararlari(book_slug)
+    except sqlite3.Error:
+        return ""
+    bolum = set(re.findall(r"[a-z0-9]+", (kaynak or "").casefold()))
+
+    def sec(liste, sinir):
+        # sorted kararlı: eşit puanda yeni karar (liste yeniden eskiye) önde kalır.
+        return sorted(liste, key=lambda x: -len(set(re.findall(r"[a-z0-9]+", x["source"].casefold())) & bolum)
+                      )[:sinir]
+
+    red = sec(kararlar["reddedilen"], CIKARMA_RED_SINIRI)
+    duz = sec(kararlar["duzeltilen"], CIKARMA_DUZELTME_SINIRI)
+    if not red and not duz:
+        return ""
+    satirlar = ["OKURUN BU KİTAPTAKİ SÖZLÜK KARARLARI (yeni ad/terim listesini buna göre seç):"]
+    if red:
+        satirlar.append("- Terim saymadığı adaylar: " + "; ".join(x["source"] for x in red)
+                        + ". Bunlara benzeyen sıradan sözcük, tarif ya da birleşik ifadeleri listeye yazma.")
+    if duz:
+        satirlar.append("- Karşılığını düzelttiği kayıtlar (doğrusu okun sağındaki): "
+                        + "; ".join(f"{x['source']}: {x['eski']} → {x['yeni']}" for x in duz)
+                        + ". Yeni karşılıklarda bu tercihe uy.")
+    return "\n".join(satirlar)
+
+
 def _gecmise_yaz(conn, book_slug, islem, onceki, sonraki, yol, kitap_surumu, ek=None) -> None:
     """Değişikliği geçmişe yaz. Sözlüğe YAZAN her yol bunu çağırır
     (`tests/test_sozluk_surum.py` statik tel tuzağıyla tutar). `ek`: satır dışı

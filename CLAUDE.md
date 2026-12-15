@@ -1574,7 +1574,10 @@ adaylara en benzerleri `okur_kararlari` alanıyla isteme koyar (karar yoksa iste
 model**: Ayarlar → "Sözlük doğrulaması" (`dogrulama_modeli`; çeviri modelleri + Sonnet 5; boş = çeviri
 modeli). (4) **Uyum eşiği**: okurun, modelin hükmettiği otomatik kayda kararı `sozluk_karar`a yazılır
 (`_gecmise_yaz` ve `onayla` içinden); son 50 kararda uyum < %85 (en az 20 karar) ise model onayı kural
-olmaz, `model_uygun` nedeniyle onay bekler. Terim ÇIKARMA istemleri bu kararları henüz görmez.
+olmaz, `model_uygun` nedeniyle onay bekler. (5) **Çıkarma da öğrenir**: `glossary.cikarma_notu` (bu
+bölümün kaynağıyla sözcük paylaşan ≤15 red + ≤6 düzeltme) `translate._OKUR_TERIM_NOTU` ile üç çıkarma
+yoluna gider: çevirmen istemi (analiz kapalıyken), `_terimleri_ayri_cikar`, `ceviri_baglam.analiz`
+(`okur_sozluk_kararlari`). Karar yoksa istemler bayt bayt aynı; paragraf önerisi (`hafif`) almaz.
 
 Bakım: `scripts/sozluk_denetle.py --kitap X` (API'siz tam denetim; `--isaretle`
 bulguları yazar ama kaydı KURAL bırakır — prompt'tan sessizce terim çekmek

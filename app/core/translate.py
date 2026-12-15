@@ -2000,6 +2000,9 @@ _BELLEK_METNI = ContextVar("bellek_metni", default=None)
 _OZET_METNI = ContextVar("ozet_metni", default=None)
 # Terim kullanım örnekleri (`terim_ornek`, CEVIRI_TERIM_ORNEK=1); blok parça başına kurulur.
 _TERIM_ORNEKLERI = ContextVar("terim_ornekleri", default=None)
+# Okurun sözlük kararları (2026-12-15): terim çıkaran üç yola (çevirmenin listesi, ayrı çıkarma,
+# bölüm analizi) aynı not gider. Karar yoksa None: istemler bayt bayt aynı.
+_OKUR_TERIM_NOTU = ContextVar("okur_terim_notu", default=None)
 
 
 def _izli_uret(*args, **kwargs):
@@ -2066,6 +2069,11 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
     else:
         turler = None
     tur_token = _SOZLUK_TURLERI.set(turler)
+    notu = None
+    if book_slug and not hafif:
+        from . import glossary as _sozluk
+        notu = _sozluk.cikarma_notu(book_slug, text) or None
+    not_token = _OKUR_TERIM_NOTU.set(notu)
     try:
         sonuc = _translate_chapter_impl(text, api_key, glossary, models, prev_context,
                     kosullar, anlamlar, bolum_no, anlam_denetimi,
@@ -2082,6 +2090,7 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
             raise KaliteKontrolHatasi(str(exc)) from exc
         raise
     finally:
+        _OKUR_TERIM_NOTU.reset(not_token)
         _SOZLUK_TURLERI.reset(tur_token)
         _TERIM_ORNEKLERI.reset(ornek_token)
         _OZET_METNI.reset(ozet_token)
@@ -2305,7 +2314,8 @@ def _translate_chapter_impl(
                                        "kaynak_sha256": onceki["kaynak_sha256"], "ozet": onceki["ozet"]}
         try:
             analiz = ceviri_baglam.analiz(text, ilgili,
-                {s: v for s, v in (kosullar or {}).items() if s in ilgili}, onceki, analiz_uret)
+                {s: v for s, v in (kosullar or {}).items() if s in ilgili}, onceki, analiz_uret,
+                okur_notu=_OKUR_TERIM_NOTU.get())
         except ceviri_baglam.AnalizHatasi as exc:
             raise KaliteKontrolHatasi(str(exc)) from exc
         if iz is not None:
@@ -3031,7 +3041,9 @@ def _terimleri_ayri_cikar(client_factory, models, kaynak: str, ceviri: str,
     aynı bölümde yalnız gerçek adı (Gwyn) buldu. Çeviri metni Qwen'in, karşılık ondan okunur.
     """
     bilinen = sorted(_relevant_glossary(glossary, kaynak))
-    user = ((f"SÖZLÜKTE OLANLAR (bunları yazma): {', '.join(bilinen)}\n\n" if bilinen else "")
+    okur = _OKUR_TERIM_NOTU.get()
+    user = ((f"{okur}\n\n" if okur else "")
+            + (f"SÖZLÜKTE OLANLAR (bunları yazma): {', '.join(bilinen)}\n\n" if bilinen else "")
             + f"İNGİLİZCE KAYNAK:\n{kaynak}\n\nTÜRKÇE ÇEVİRİ:\n{ceviri}")
     sistem = (TERIM_CIKARMA_INSTRUCTION.replace(_ESKI_OLCUT, _YENI_OLCUT)
               if terim_olcutu_acik() else TERIM_CIKARMA_INSTRUCTION)
@@ -4486,7 +4498,8 @@ def _translate_chunk(
         blok = terim_ornek.metin(ornekler, en_paras)
         if blok:
             user = blok + "\n\n" + user  # ret alırsa parça örneksiz denenir
-    for onek in (bellek, ozet):
+    okur = _OKUR_TERIM_NOTU.get() if baglam is None else None  # analizde çevirmen terim çıkarmaz
+    for onek in (okur, bellek, ozet):
         if onek:
             user, kartsiz = onek + "\n\n" + user, onek + "\n\n" + kartsiz
     if baglam is not None:

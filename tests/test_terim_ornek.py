@@ -202,3 +202,23 @@ def test_translate_chapter_ornegi_cagri_sonunda_temizler(monkeypatch):
                         lambda *a, **k: gorulen.append(translate._TERIM_ORNEKLERI.get()) or {"translation": ""})
     translate.translate_chapter("x", "", terim_ornekleri=ORNEK)
     assert gorulen == [ORNEK] and translate._TERIM_ORNEKLERI.get() is None
+
+
+def test_okur_sozluk_notu_cevirmen_istemine_girer_ve_cagri_sonunda_temizlenir(monkeypatch):
+    """2026-12-15: okurun sözlük kararları çevirmenin terim listesini yönlendirir."""
+    istemler = []
+    monkeypatch.setattr(translate, "_izli_uret", _sahte(istemler))
+    jeton = translate._OKUR_TERIM_NOTU.set("OKURUN BU KİTAPTAKİ SÖZLÜK KARARLARI: x")
+    try:
+        translate._translate_chunk(None, ("m1",), ["The Iron Gate."], SOZLUK, "")
+    finally:
+        translate._OKUR_TERIM_NOTU.reset(jeton)
+    assert istemler[0].startswith("OKURUN BU KİTAPTAKİ SÖZLÜK KARARLARI: x\n\n")
+    from core import glossary
+    gorulen = []
+    monkeypatch.setattr(glossary, "cikarma_notu", lambda slug, metin: f"NOT {slug}")
+    monkeypatch.setattr(translate, "_translate_chapter_impl",
+                        lambda *a, **k: gorulen.append(translate._OKUR_TERIM_NOTU.get()) or {"translation": ""})
+    translate.translate_chapter("x", "", book_slug="k")
+    translate.translate_chapter("x", "", book_slug="k", hafif=True)  # paragraf önerisi terim çıkarmaz
+    assert gorulen == ["NOT k", None] and translate._OKUR_TERIM_NOTU.get() is None
