@@ -95,6 +95,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "openrouter/google/gemma-4-26b-a4b-it:free",
         "openrouter/google/gemma-4-31b-it",  # 2026-12-15: ÜCRETLİ, yalnız OpenInference (bf16)
+        "openrouter/qwen/qwen4-35b-a3b",  # 2026-12-15: ÜCRETLİ, önce bf16 (Featherless), sonra fp8
         "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta
         "bedrock/google.gemma-4-26b-a4b",
         "bedrock/google.gemma-4-e2b",

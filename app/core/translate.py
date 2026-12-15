@@ -469,9 +469,32 @@ OPENROUTER_UCRETLI_MODELLER = {
         },
     },
 }
+# Kullanıcı isteği (2026-12-15). Gemma'daki kararın aynısı: önce bf16 (Featherless), doluysa
+# fp8; fp4/int4 ve hassasiyeti açıklanmayan (Alibaba) sağlayıcı yok. Tavan fp8'lerin
+# 0,06/0,36'sı, pahalı "fast" uç dışarıda. Featherless çıkışı 32K'da keser, bölüme yeter.
+_QWEN4_SAGLAYICILAR = ["featherless", "primeintellect", "modal", "akashml", "venice", "io-net"]
+OPENROUTER_UCRETLI_MODELLER["openrouter/qwen/qwen4-35b-a3b"] = {
+    "etiket": "Qwen4 35B A3B (OpenRouter)",
+    "kisa": "Qwen4 35B",
+    "not": "ÜCRETLİ, OpenRouter kredisinden ~0,005 $/bölüm; önce Featherless (bf16), doluysa fp8 "
+           "sağlayıcılar, düşünme orta. Çeviri kalitesi ölçülmedi.",
+    "tekrar": 2,
+    "ek_govde": {
+        "reasoning": {"effort": "medium", "exclude": True},
+        "provider": {
+            "order": _QWEN4_SAGLAYICILAR,
+            "only": _QWEN4_SAGLAYICILAR,
+            "quantizations": ["bf16", "fp8"],
+            "allow_fallbacks": False,
+            "max_price": {"prompt": 0.06, "completion": 0.36},
+        },
+    },
+}
 for _ad, _bilgi in OPENROUTER_UCRETLI_MODELLER.items():
     _p = _bilgi["ek_govde"]["provider"]
     assert _p.get("only") and _p.get("allow_fallbacks") is False and _p.get("max_price"), _ad
+    # Kullanıcı kararı (2026-12-15): ücretli yolda yalnız bf16/fp8.
+    assert set(_p.get("quantizations", [])) <= {"bf16", "fp8"} and _p.get("quantizations"), _ad
 
 
 def _openrouter_modeli(model: str | None) -> bool:
