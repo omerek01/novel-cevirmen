@@ -94,6 +94,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "explabs/deepseek-v4.1-flash:free",
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "openrouter/google/gemma-4-26b-a4b-it:free",
+        "openrouter/google/gemma-4-31b-it",  # 2026-12-15: ÜCRETLİ, yalnız OpenInference (bf16)
         "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta
         "bedrock/google.gemma-4-26b-a4b",
         "bedrock/google.gemma-4-e2b",
@@ -190,7 +191,8 @@ def test_ucretli_modeller_isaretli():
     ucretli = {m["ad"] for m in translate.SECILEBILIR_MODELLER if m.get("ucretli")}
     claude = {ad for ad, b in translate.CLAUDE_MODELLER.items() if not b.get("yalniz_kalite")}
     bedrock = {ad for ad, b in translate.BEDROCK_MODELLER.items() if not b.get("yalniz_kalite")}
-    assert ucretli == claude | set(translate.VERTEX_MODELLER) | bedrock
+    assert ucretli == (claude | set(translate.VERTEX_MODELLER) | bedrock
+                       | set(translate.OPENROUTER_UCRETLI_MODELLER))
     for m in translate.SECILEBILIR_MODELLER:
         if m.get("ucretli"):
             assert "ÜCRETLİ" in m["not"], m  # not da açıkça söylemeli

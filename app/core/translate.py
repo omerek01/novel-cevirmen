@@ -437,9 +437,39 @@ OPENROUTER_MODELLER = {
     },
 }
 
+# ÜCRETLİ, KİLİTLİ OpenRouter kayıtları (2026-12-15, kullanıcı isteği; 5 $ kredi yükledi).
+# Bedrock hesabı AWS doğrulamasında kapalıyken Gemma 4 31B'nin tam hassasiyetli (bf16) sürümü.
+# OpenRouter'da bf16 olduğu KESİN tek sağlayıcı OpenInference (veri saklamıyor, eğitmiyor);
+# öteki sağlayıcılar fp8/fp4 ya da hassasiyetini açıklamıyor. `:free` kilidinin yerini üç
+# yapısal kilit tutar (içe aktarmada denetlenir): yalnız tek sağlayıcı, yedeğe düşme yok, fiyat
+# tavanı ($/1M token). OpenInference JSON kipini desteklemiyor: `response_format` yok sayılır,
+# çit (```json) `_parse_response`ta temizlenir. Bağlam 65K (bizim istekler bunun çok altında).
+OPENROUTER_UCRETLI_MODELLER = {
+    "openrouter/google/gemma-4-31b-it": {
+        "etiket": "Gemma 4 31B bf16 (OpenRouter)",
+        "kisa": "Gemma 4 31B bf16",
+        "not": "ÜCRETLİ, OpenRouter kredisinden ~0,01 $/bölüm; yalnız OpenInference (bf16, tam "
+               "hassasiyet), düşünme orta. Çeviri kalitesi ölçülmedi.",
+        "tekrar": 2,
+        "ek_govde": {
+            # Bedrock Gemma'sıyla aynı düşünme düzeyi; düşünce yanıta karışmasın.
+            "reasoning": {"effort": "medium", "exclude": True},
+            "provider": {
+                "only": ["open-inference"],
+                "quantizations": ["bf16"],
+                "allow_fallbacks": False,
+                "max_price": {"prompt": 0.10, "completion": 0.34},
+            },
+        },
+    },
+}
+for _ad, _bilgi in OPENROUTER_UCRETLI_MODELLER.items():
+    _p = _bilgi["ek_govde"]["provider"]
+    assert _p.get("only") and _p.get("allow_fallbacks") is False and _p.get("max_price"), _ad
+
 
 def _openrouter_modeli(model: str | None) -> bool:
-    return bool(model) and model in OPENROUTER_MODELLER
+    return bool(model) and (model in OPENROUTER_MODELLER or model in OPENROUTER_UCRETLI_MODELLER)
 
 
 # ---------------------------------------------------------------------------
@@ -733,7 +763,8 @@ def vertex_projesi() -> str:
 
 
 def _ucretli_modeli(model: str | None) -> bool:
-    return _claude_modeli(model) or _vertex_modeli(model) or _bedrock_modeli(model)
+    return (_claude_modeli(model) or _vertex_modeli(model) or _bedrock_modeli(model)
+            or model in OPENROUTER_UCRETLI_MODELLER)
 
 
 def gemini_modeli(model: str | None) -> bool:
@@ -905,6 +936,7 @@ GRUP_ORCA = "OrcaRouter · ücretsiz"
 GRUP_COHERE = "Cohere · ücretsiz deneme"
 GRUP_EXPLABS = "Experiential Labs · ücretsiz"
 GRUP_OPENROUTER = "OpenRouter · ücretsiz"
+GRUP_OPENROUTER_UCRETLI = "OpenRouter · kredi (ücretli)"
 GRUP_BEDROCK = "Bedrock · AWS kredisi (ücretli)"
 GRUP_WAYFINDER = "Wayfinder · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
@@ -928,6 +960,8 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_COHERE) for ad, b in COHERE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_EXPLABS) for ad, b in EXPLABS_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_OPENROUTER) for ad, b in OPENROUTER_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_OPENROUTER_UCRETLI, True)
+            for ad, b in OPENROUTER_UCRETLI_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_BEDROCK, True) for ad, b in BEDROCK_MODELLER.items()
             if not b.get("yalniz_kalite"))
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
@@ -5026,9 +5060,11 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         saglayici, url, oneki, modeller = "explabs", EXPLABS_URL, EXPLABS_ONEKI, EXPLABS_MODELLER
         anahtar = explabs_anahtari()
     elif _openrouter_modeli(model):
-        saglayici, url, oneki, modeller = "openrouter", OPENROUTER_URL, OPENROUTER_ONEKI, OPENROUTER_MODELLER
+        saglayici, url, oneki = "openrouter", OPENROUTER_URL, OPENROUTER_ONEKI
+        modeller = {**OPENROUTER_MODELLER, **OPENROUTER_UCRETLI_MODELLER}
         anahtar = openrouter_anahtari()
-        if not model.endswith(":free"):  # kilit: soneksiz ad ücretli kayıttır, istek atılmaz
+        # kilit: soneksiz ad yalnız kilitli ücretli kayıttaysa gider (tek sağlayıcı + fiyat tavanı)
+        if not model.endswith(":free") and model not in OPENROUTER_UCRETLI_MODELLER:
             raise _KodluHata(404, f"openrouter: {model} ücretsiz değil, istek atılmadı")
     elif _bedrock_modeli(model):
         saglayici, url, oneki, modeller = "bedrock", BEDROCK_URL, BEDROCK_ONEKI, BEDROCK_MODELLER
@@ -5300,7 +5336,8 @@ def _generate_once_with_retry(
         # geri-çekilmeli tekrarını zaten yapıyor. İstisna: modeli `tekrar` diyen sağlayıcı.
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens,
-            (OPENROUTER_MODELLER.get(model) or BEDROCK_MODELLER.get(model) or {}).get("tekrar", 1)
+            (OPENROUTER_MODELLER.get(model) or OPENROUTER_UCRETLI_MODELLER.get(model)
+             or BEDROCK_MODELLER.get(model) or {}).get("tekrar", 1)
         )
     sayi = max(1, getattr(client_factory, "anahtar_sayisi", 1))
     # TEK TUR, HER ANAHTAR BİR KEZ (2026-12-11, kullanıcı kararı): hata veren anahtardan

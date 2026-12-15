@@ -61,7 +61,7 @@ def test_istek_gecit_ucuna_oneksiz_model_ile_gider(monkeypatch):
 def test_ucretsiz_olmayan_ad_istek_atmadan_reddedilir(monkeypatch):
     # 2026-09-02 dersi: `:free` düşerse istek 200 döner, fatura işler. Kilit isteği hiç atmaz.
     monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
-    ucretli = "openrouter/google/gemma-4-31b-it"
+    ucretli = "openrouter/google/gemma-4-26b-a4b-it"  # kilitli ücretli kayıtta OLMAYAN soneksiz ad
     monkeypatch.setitem(translate.OPENROUTER_MODELLER, ucretli, {"etiket": "x", "not": "x"})
     monkeypatch.setattr(translate.httpx, "stream", lambda *a, **k: pytest.fail("istek atıldı"))
     with pytest.raises(Exception):
@@ -88,3 +88,34 @@ def test_dusus_nedeni_gecis_kaydina_yazilir(monkeypatch):
     [(tercih, kullanilan, denemeler)] = gecisler
     assert denemeler == [{"model": GEMMA, "sira": 0, "kod": 429, "sonuc": api_durum.GECICI}]
     assert "(HTTP 429)" in api_durum.gecis_ozeti(tercih, kullanilan, denemeler)
+
+
+UCRETLI = "openrouter/google/gemma-4-31b-it"
+
+
+def test_ucretli_bf16_secenegi_isaretli_ve_zincirde_yok():
+    # 2026-12-15: Bedrock kapalıyken bf16 Gemma; ücretli olarak işaretlenir, kendiliğinden zincire girmez.
+    [secenek] = [m for m in translate.SECILEBILIR_MODELLER if m["ad"] == UCRETLI]
+    assert secenek["ucretli"] and secenek["grup"] == translate.GRUP_OPENROUTER_UCRETLI
+    assert UCRETLI not in translate.DEFAULT_MODELS
+    assert translate._ucretli_modeli(UCRETLI) and translate.motor_adi(UCRETLI) == "openrouter"
+
+
+def test_ucretli_istek_tek_saglayiciya_fiyat_tavaniyla_gider(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append(kw["json"])
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": "merhaba"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    yanit, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (UCRETLI,), "p")
+    assert model == UCRETLI and yanit.text == '{"translation": "merhaba"}'
+    [govde] = istekler
+    assert govde["model"] == "google/gemma-4-31b-it"
+    assert govde["provider"] == {
+        "only": ["open-inference"], "quantizations": ["bf16"], "allow_fallbacks": False,
+        "max_price": {"prompt": 0.10, "completion": 0.34}}
+    assert govde["reasoning"] == {"effort": "medium", "exclude": True}
+    assert govde["temperature"] == 1.0 and govde["top_p"] == 0.95  # Gemma model kartı önerisi
