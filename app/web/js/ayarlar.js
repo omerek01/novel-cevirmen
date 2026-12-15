@@ -139,19 +139,9 @@ export function cizModelSecim(secili) {
 }
 
 export function cizKaliteSecim(secenekler, secili) {
-  const kutu = el("kaliteSecim");
-  if (!kutu) return;
-  kutu.innerHTML = "";
-  for (const m of [{ ad: "", etiket: "Çeviri modeli" }, ...secenekler]) {
-    const b = document.createElement("button");
-    b.className = "seg";
-    b.dataset.kalite = m.ad;
-    b.textContent = m.etiket;
-    b.setAttribute("aria-pressed", m.ad === secili ? "true" : "false");
-    kutu.appendChild(b);
-  }
+  cizSecimListesi("kaliteSecim", "kaliteNotu", secenekler, secili, "Çeviri modeli",
+    `Kayıtlı kalite modeli (${secili}) artık yok; denetimi çeviri modeli yapıyor.`);
 }
-let kaliteSecenekleri = [];
 
 /* Sözlük doğrulama modeli: açılır liste (seçenek çok). Kayıtlı ad listede yoksa
    (model kaldırıldı) not görünür: doğrulama sessizce çeviri modeline düşmüş olur. */
@@ -211,8 +201,7 @@ export async function loadModelSecim() {
     const data = await res.json();
     modelSecenekleri = data.secenekler || [];
     cizModelSecim(data.secili);
-    kaliteSecenekleri = data.kalite_secenekler || [];
-    cizKaliteSecim(kaliteSecenekleri, data.kalite_secili || "");
+    cizKaliteSecim(data.kalite_secenekler || [], data.kalite_secili || "");
     cizDogrulamaSecim(data.dogrulama_secenekler || [], data.dogrulama_secili || "");
     cizYedekSecim(data.yedek_secenekler || [], data.yedek_secili || "", data.yedek_varsayilan || "");
   } catch {
@@ -504,22 +493,19 @@ export function kur() {
     }
   });
 
-  el("kaliteSecim").addEventListener("click", async (ev) => {
-    const b = ev.target.closest("[data-kalite]");
-    if (!b || b.getAttribute("aria-pressed") === "true") return;
-    const onceki = el("kaliteSecim").querySelector('[aria-pressed="true"]')?.dataset.kalite ?? "";
-    cizKaliteSecim(kaliteSecenekleri, b.dataset.kalite);
+  el("kaliteSecim")?.addEventListener("change", async (ev) => {
     try {
       const res = await fetch("/api/settings/kalite-modeli", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: b.dataset.kalite }),
+        body: JSON.stringify({ model: ev.target.value }),
       });
       if (!res.ok) throw new Error(`sunucu ${res.status}`);
+      el("kaliteNotu").hidden = true;
       setStatus("Kalite denetimi modeli seçildi — yeni çevrilen bölümlerde geçerli.");
     } catch {
-      cizKaliteSecim(kaliteSecenekleri, onceki);
       setStatus("Kalite modeli kaydedilemedi — sunucuya ulaşılamadı.");
+      loadModelSecim(); // yazılamadı: gerçeğe geri dön
     }
   });
 

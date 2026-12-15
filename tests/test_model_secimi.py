@@ -95,6 +95,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "openrouter/google/gemma-4-26b-a4b-it:free",
         "openrouter/meta/muse-ember-1.1:free",  # 2026-12-15: ücretsiz, Meta, düşünme düşük
+        "openrouter/z-ai/glm-5.3:free",  # 2026-12-15: ücretsiz, Z.ai, kalite denetimi için
         "openrouter/google/gemma-4-31b-it",  # 2026-12-15: ÜCRETLİ, yalnız OpenInference (bf16)
         "openrouter/qwen/qwen4-35b-a3b",  # 2026-12-15: ÜCRETLİ, önce bf16 (Featherless), sonra fp8
         "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta
@@ -441,7 +442,7 @@ SONNET_BEDROCK = "bedrock/anthropic.claude-sonnet-5"
 def test_kalite_modeli_secilmezse_denetimi_ceviri_zinciri_yapar(temp_db):
     zincir = ("bedrock/google.gemma-4-31b",)
     assert translate.kalite_zinciri(zincir) == zincir
-    settings.set(translate.KALITE_AYAR_ANAHTARI, "gemini-3.6-flash")  # kalite seçeneği değil
+    settings.set(translate.KALITE_AYAR_ANAHTARI, "uydurma-model")  # tanınmayan ad: yok sayılır
     assert translate.kalite_zinciri(zincir) == zincir
 
 
@@ -495,13 +496,20 @@ def test_bedrock_sonnet_erisim_yoksa_zincir_siradakine_gecer(monkeypatch):
     assert e.value.code == 404
 
 
+GLM = "openrouter/z-ai/glm-5.3:free"
+
+
 def test_kalite_modeli_ayari_uctan_okunur_yazilir(temp_db):
     client = _client()
     veri = client.get("/api/settings/model").json()
     assert veri["kalite_secili"] == ""
-    assert [m["ad"] for m in veri["kalite_secenekler"]] == list(translate.KALITE_MODELLERI)
+    adlar = [m["ad"] for m in veri["kalite_secenekler"]]
+    assert adlar[:len(translate.KALITE_MODELLERI)] == list(translate.KALITE_MODELLERI)  # Sonnet önde
+    assert GLM in adlar and "gemini-3.6-flash" in adlar
     assert client.post("/api/settings/kalite-modeli", json={"model": SONNET_BEDROCK}).status_code == 200
     assert client.get("/api/settings/model").json()["kalite_secili"] == SONNET_BEDROCK
-    assert client.post("/api/settings/kalite-modeli", json={"model": "gemini-3.6-flash"}).status_code == 400
+    assert client.post("/api/settings/kalite-modeli", json={"model": "uydurma"}).status_code == 400
+    assert client.post("/api/settings/kalite-modeli", json={"model": GLM}).status_code == 200
+    assert translate.kalite_zinciri(("a",)) == (GLM, "a")  # GLM düşerse çeviri zinciri sürer
     assert client.post("/api/settings/kalite-modeli", json={"model": ""}).status_code == 200
     assert translate.kalite_zinciri(("a",)) == ("a",)

@@ -449,6 +449,21 @@ OPENROUTER_MODELLER = {
             "provider": {"max_price": {"prompt": 0, "completion": 0}},
         },
     },
+    # GLM-5.3 (Z.ai, 2026-12-15, kullanıcı isteği: kalite denetimi için). 2026-09 ölçümünde
+    # (NVIDIA üzerinden, 3 bölüm) sıfır ihlal ve kalıntı, hizalama 3/3, bölüm ~138 sn. Düşünme
+    # kapatılamıyor (400), `low`. Eklendiği gün ücretsiz sürümün tek sağlayıcısı (Decart) 5 yoklamanın
+    # 4'ünde 429 "rate-limited upstream" verdi: denetimde düşerse sıradaki halka (çeviri zinciri) sürer.
+    "openrouter/z-ai/glm-5.3:free": {
+        "etiket": "GLM-5.3 (OpenRouter)",
+        "kisa": "GLM-5.3",
+        "not": "Ücretsiz, Z.ai'nin büyük düşünen modeli, yavaş; ücretsiz havuzu sık meşgul (429). "
+               "Kalite denetiminde ölçülmedi.",
+        "tekrar": 3,
+        "ek_govde": {
+            "reasoning": {"effort": "low", "exclude": True},
+            "provider": {"max_price": {"prompt": 0, "completion": 0}},
+        },
+    },
 }
 
 # ÜCRETLİ, KİLİTLİ OpenRouter kayıtları (2026-12-15, kullanıcı isteği; 5 $ kredi yükledi).
@@ -1123,12 +1138,19 @@ KALITE_MODELLERI = {
 }
 
 
+def kalite_secenekleri() -> list[dict]:
+    """Sonnet önde, ardından seçilebilir her model (2026-12-15, kullanıcı: GLM-5.3 seçilebilsin)."""
+    return ([{"ad": ad, "etiket": etiket} for ad, etiket in KALITE_MODELLERI.items()]
+            + [{"ad": m["ad"], "etiket": m["etiket"]} for m in SECILEBILIR_MODELLER])
+
+
 def kalite_zinciri(models: tuple[str, ...]) -> tuple[str, ...]:
     try:
         ayri = (_ayarlar.get(KALITE_AYAR_ANAHTARI, "") or "").strip()
     except sqlite3.Error:
         ayri = ""
-    return tuple(dict.fromkeys((ayri, *models))) if ayri in KALITE_MODELLERI else tuple(models)
+    bilinen = {m["ad"] for m in kalite_secenekleri()}
+    return tuple(dict.fromkeys((ayri, *models))) if ayri in bilinen else tuple(models)
 
 # Anahtar yokluğu TEK yerden anlatılır: mesaj beş ayrı çağrı yerinde kopyalanmıştı ve
 # sağlayıcılar kaldırılınca hepsi "ya da MISTRAL_API_KEY ekleyin" demeye devam ederdi.

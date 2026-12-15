@@ -1736,8 +1736,7 @@ def get_ceviri_modeli() -> dict:
         },
         # Boş = denetimi çeviri modeli yapar.
         "kalite_secili": settings.get(translate_mod.KALITE_AYAR_ANAHTARI, "") or "",
-        "kalite_secenekler": [{"ad": ad, "etiket": etiket}
-                              for ad, etiket in translate_mod.KALITE_MODELLERI.items()],
+        "kalite_secenekler": translate_mod.kalite_secenekleri(),
         # Boş = sözlük doğrulamasını çeviri modeli yapar. Kayıtlı ad artık tanınmıyorsa
         # (model kaldırıldı) ekran bunu söyler; sessizce çeviri modeline düşüldüğü görünür.
         "dogrulama_secili": settings.get(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "") or "",
@@ -1767,7 +1766,7 @@ def set_ceviri_modeli(req: CeviriModeliRequest) -> dict:
 @app.post("/api/settings/kalite-modeli")
 def set_kalite_modeli(req: CeviriModeliRequest) -> dict:
     """Kalite denetimi modelini seç; boş ad denetimi çeviri modeline geri verir."""
-    if req.model and req.model not in translate_mod.KALITE_MODELLERI:
+    if req.model and req.model not in {m["ad"] for m in translate_mod.kalite_secenekleri()}:
         raise HTTPException(status_code=400, detail="Bilinmeyen kalite modeli.")
     settings.set(translate_mod.KALITE_AYAR_ANAHTARI, req.model)
     return {"kalite_secili": req.model}
