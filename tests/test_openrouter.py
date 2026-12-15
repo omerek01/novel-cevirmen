@@ -114,8 +114,9 @@ def test_ucretli_istek_tek_saglayiciya_fiyat_tavaniyla_gider(monkeypatch):
     assert model == UCRETLI and yanit.text == '{"translation": "merhaba"}'
     [govde] = istekler
     assert govde["model"] == "google/gemma-4-31b-it"
+    saglayicilar = ["open-inference", "deepinfra", "parasail"]  # önce bf16, doluysa fp8
     assert govde["provider"] == {
-        "only": ["open-inference"], "quantizations": ["bf16"], "allow_fallbacks": False,
-        "max_price": {"prompt": 0.10, "completion": 0.34}}
+        "order": saglayicilar, "only": saglayicilar, "quantizations": ["bf16", "fp8"],
+        "allow_fallbacks": False, "max_price": {"prompt": 0.16, "completion": 0.40}}
     assert govde["reasoning"] == {"effort": "medium", "exclude": True}
     assert govde["temperature"] == 1.0 and govde["top_p"] == 0.95  # Gemma model kartı önerisi

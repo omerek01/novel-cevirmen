@@ -438,7 +438,8 @@ OPENROUTER_MODELLER = {
 }
 
 # ÜCRETLİ, KİLİTLİ OpenRouter kayıtları (2026-12-15, kullanıcı isteği; 5 $ kredi yükledi).
-# Bedrock hesabı AWS doğrulamasında kapalıyken Gemma 4 31B'nin tam hassasiyetli (bf16) sürümü.
+# Bedrock hesabı AWS doğrulamasında kapalıyken Gemma 4 31B'nin tam hassasiyetli (bf16) sürümü
+# (OpenInference dolunca fp8 sağlayıcılar; aşağıdaki `provider` notu).
 # OpenRouter'da bf16 olduğu KESİN tek sağlayıcı OpenInference (veri saklamıyor, eğitmiyor);
 # öteki sağlayıcılar fp8/fp4 ya da hassasiyetini açıklamıyor. `:free` kilidinin yerini üç
 # yapısal kilit tutar (içe aktarmada denetlenir): yalnız tek sağlayıcı, yedeğe düşme yok, fiyat
@@ -448,17 +449,22 @@ OPENROUTER_UCRETLI_MODELLER = {
     "openrouter/google/gemma-4-31b-it": {
         "etiket": "Gemma 4 31B bf16 (OpenRouter)",
         "kisa": "Gemma 4 31B bf16",
-        "not": "ÜCRETLİ, OpenRouter kredisinden ~0,01 $/bölüm; yalnız OpenInference (bf16, tam "
-               "hassasiyet), düşünme orta. Çeviri kalitesi ölçülmedi.",
+        "not": "ÜCRETLİ, OpenRouter kredisinden ~0,01 $/bölüm; önce OpenInference (bf16, tam "
+               "hassasiyet), doluysa DeepInfra/Parasail (fp8), düşünme orta. Çeviri kalitesi ölçülmedi.",
         "tekrar": 2,
         "ek_govde": {
             # Bedrock Gemma'sıyla aynı düşünme düzeyi; düşünce yanıta karışmasın.
             "reasoning": {"effort": "medium", "exclude": True},
+            # Sıra yük tutar: OpenInference 2026-12-15'te ortak kapasitesi dolup 429 verdi (9
+            # istekten 8'i); kullanıcı kararı: o doluyken fp8'e in, Gemini Flash'a değil. fp4 ve
+            # listede olmayan sağlayıcı hiç kullanılmaz; tavan fp8'lerin en ucuzlarını kapsar
+            # (DeepInfra 0,16/0,32, Parasail 0,15/0,40), pahalı DeepInfra uçlarını dışarıda bırakır.
             "provider": {
-                "only": ["open-inference"],
-                "quantizations": ["bf16"],
+                "order": ["open-inference", "deepinfra", "parasail"],
+                "only": ["open-inference", "deepinfra", "parasail"],
+                "quantizations": ["bf16", "fp8"],
                 "allow_fallbacks": False,
-                "max_price": {"prompt": 0.10, "completion": 0.34},
+                "max_price": {"prompt": 0.16, "completion": 0.40},
             },
         },
     },
