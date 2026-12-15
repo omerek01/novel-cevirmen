@@ -94,6 +94,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "explabs/deepseek-v4.1-flash:free",
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "openrouter/google/gemma-4-26b-a4b-it:free",
+        "openrouter/meta/muse-ember-1.1:free",  # 2026-12-15: ücretsiz, Meta, düşünme düşük
         "openrouter/google/gemma-4-31b-it",  # 2026-12-15: ÜCRETLİ, yalnız OpenInference (bf16)
         "openrouter/qwen/qwen4-35b-a3b",  # 2026-12-15: ÜCRETLİ, önce bf16 (Featherless), sonra fp8
         "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta

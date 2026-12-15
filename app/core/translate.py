@@ -435,6 +435,20 @@ OPENROUTER_MODELLER = {
             "provider": {"max_price": {"prompt": 0, "completion": 0}},
         },
     },
+    # Muse Ember 1.1 (Meta, 2026-12-15, kullanıcı isteği). Düşünme bu uçta KAPATILAMIYOR
+    # ("Reasoning is mandatory", 400); `low` ile kısa cümle 3,9 sn (`minimal` 1,4 sn, daha
+    # kaba karşılık). Meta kendi API'sinde ücretsizliği 15 Aralık'ta bitiriyor; OpenRouter
+    # `:free` için bitiş tarihi yazmıyor. `max_price` 0: ücretli olursa istek reddedilir.
+    "openrouter/meta/muse-ember-1.1:free": {
+        "etiket": "Muse Ember 1.1 (OpenRouter)",
+        "kisa": "Muse Ember 1.1",
+        "not": "Ücretsiz (süresi belirsiz), Meta'nın hızlı modeli, düşünme düşük. Çeviri kalitesi ölçülmedi.",
+        "tekrar": 3,
+        "ek_govde": {
+            "reasoning": {"effort": "low", "exclude": True},
+            "provider": {"max_price": {"prompt": 0, "completion": 0}},
+        },
+    },
 }
 
 # ÜCRETLİ, KİLİTLİ OpenRouter kayıtları (2026-12-15, kullanıcı isteği; 5 $ kredi yükledi).
