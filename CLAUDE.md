@@ -1564,6 +1564,18 @@ mevcutları raporlar. Sıklık `sozluk_kapi.kitap_sayaci` sözcük sayacından o
 `sozluk_dogrulama.alinti_gecer` ile karşılaştırılır (tırnak/tire/boşluk/uç noktalama farkı
 katlanır; uydurma alıntı yine geçmez).
 
+**2026-12-15 öğrenen ekleme düzeni** (canlı ölçüm: 1330 otomatik adayın 255'i silinmişti, otomatik
+doğrulama 12-07'den beri kapalıydı; araştırma: KeywordGacha/LinguaGacha, Smartcat, dinamik örnekleme).
+(1) **Görülme eşiği** `glossary.GORULME_ESIGI=2`: otomatik aday `oneri_bolumleri`nde önerildiği bölümleri
+sayar; iki farklı bölümde önerilmeden inceleme listesinde görünmez ve modele sorulmaz (`esik_altinda`;
+sayımı NULL eski kayıt muaf). (2) **Kararlardan öğrenme**: `glossary.okur_kararlari` (sozluk_red, onaylanan
+otomatik kayıtlar, geçmişteki karşılık düzeltmeleri) → `sozluk_dogrulama.benzer_kararlar` partideki
+adaylara en benzerleri `okur_kararlari` alanıyla isteme koyar (karar yoksa istem değişmez). (3) **Ayrı
+model**: Ayarlar → "Sözlük doğrulaması" (`dogrulama_modeli`; çeviri modelleri + Sonnet 5; boş = çeviri
+modeli). (4) **Uyum eşiği**: okurun, modelin hükmettiği otomatik kayda kararı `sozluk_karar`a yazılır
+(`_gecmise_yaz` ve `onayla` içinden); son 50 kararda uyum < %85 (en az 20 karar) ise model onayı kural
+olmaz, `model_uygun` nedeniyle onay bekler. Terim ÇIKARMA istemleri bu kararları henüz görmez.
+
 Bakım: `scripts/sozluk_denetle.py --kitap X` (API'siz tam denetim; `--isaretle`
 bulguları yazar ama kaydı KURAL bırakır — prompt'tan sessizce terim çekmek
 kullanıcının bilmediği bir davranış değişikliği olurdu) ve `scripts/sozluk_dogrula.py
