@@ -1738,6 +1738,10 @@ def get_ceviri_modeli() -> dict:
         "kalite_secili": settings.get(translate_mod.KALITE_AYAR_ANAHTARI, "") or "",
         "kalite_secenekler": [{"ad": ad, "etiket": etiket}
                               for ad, etiket in translate_mod.KALITE_MODELLERI.items()],
+        # Boş = sözlük doğrulamasını çeviri modeli yapar. Kayıtlı ad artık tanınmıyorsa
+        # (model kaldırıldı) ekran bunu söyler; sessizce çeviri modeline düşüldüğü görünür.
+        "dogrulama_secili": settings.get(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "") or "",
+        "dogrulama_secenekler": sozluk_dogrulama.dogrulama_secenekleri(),
     }
 
 
@@ -1763,6 +1767,16 @@ def set_kalite_modeli(req: CeviriModeliRequest) -> dict:
         raise HTTPException(status_code=400, detail="Bilinmeyen kalite modeli.")
     settings.set(translate_mod.KALITE_AYAR_ANAHTARI, req.model)
     return {"kalite_secili": req.model}
+
+
+@app.post("/api/settings/dogrulama-modeli")
+def set_dogrulama_modeli(req: CeviriModeliRequest) -> dict:
+    """Sözlük doğrulama modelini seç; boş ad doğrulamayı çeviri modeline geri verir."""
+    try:
+        sozluk_dogrulama.dogrulama_modeli_ayarla(req.model)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Bilinmeyen doğrulama modeli.")
+    return {"dogrulama_secili": req.model}
 
 
 @app.get("/api/settings/aws-kredi")

@@ -100,7 +100,23 @@ def cevirinin_zinciri() -> tuple[str, ...]:
     """Doğrulamanın zinciri: kayıtlı `dogrulama_modeli` tanınıyorsa onunla, yoksa kullanıcının
     SEÇTİĞİ çeviri zinciri (2026-10-09 kararı: "hangi API'yi seçtiysem sözlük kontrolü de onunla")."""
     ayri = _ayar(DOGRULAMA_AYAR_ANAHTARI)
+    if ayri in translate.KALITE_MODELLERI:
+        # Sonnet 5 (2026-12-15, kullanıcı kararı: seçilebilir olsun): kalite denetimi gibi önde
+        # durur, seçili çeviri zinciri yedek kalır.
+        return tuple(dict.fromkeys((ayri, *translate.secili_zincir())))
     return translate.zincir_kur(ayri) if ayri in translate.SECILEBILIR_ADLAR else translate.secili_zincir()
+
+
+def dogrulama_secenekleri() -> list[dict]:
+    """Ayar ekranının seçenekleri: boş ad = çeviri modeli; çeviri modelleri + Sonnet 5."""
+    return ([{"ad": m["ad"], "etiket": m["etiket"]} for m in translate.SECILEBILIR_MODELLER]
+            + [{"ad": ad, "etiket": etiket} for ad, etiket in translate.KALITE_MODELLERI.items()])
+
+
+def dogrulama_modeli_ayarla(ad: str) -> None:
+    if ad and ad not in {m["ad"] for m in dogrulama_secenekleri()}:
+        raise ValueError(ad)
+    settings.set(DOGRULAMA_AYAR_ANAHTARI, ad)
 
 
 def otomatik_acik() -> bool:

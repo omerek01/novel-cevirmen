@@ -153,6 +153,28 @@ export function cizKaliteSecim(secenekler, secili) {
 }
 let kaliteSecenekleri = [];
 
+/* Sözlük doğrulama modeli: açılır liste (seçenek çok). Kayıtlı ad listede yoksa
+   (model kaldırıldı) not görünür: doğrulama sessizce çeviri modeline düşmüş olur. */
+export function cizDogrulamaSecim(secenekler, secili) {
+  const kutu = el("dogrulamaSecim");
+  if (!kutu) return;
+  kutu.innerHTML = "";
+  for (const m of [{ ad: "", etiket: "Çeviri modeli" }, ...secenekler]) {
+    const o = document.createElement("option");
+    o.value = m.ad;
+    o.textContent = m.etiket;
+    kutu.appendChild(o);
+  }
+  const bilinir = secenekler.some((m) => m.ad === secili);
+  kutu.value = bilinir ? secili : "";
+  const notu = el("dogrulamaNotu");
+  if (notu) {
+    notu.hidden = !secili || bilinir;
+    notu.textContent = secili && !bilinir
+      ? `Kayıtlı doğrulama modeli (${secili}) artık yok; doğrulamayı çeviri modeli yapıyor.` : "";
+  }
+}
+
 /* AWS kredisi: kalan tutar AWS'nin kendi API'sinden. Ayrı istek: model seçimi beklemesin. */
 export async function loadAwsKredi() {
   const satir = el("awsKredi");
@@ -180,6 +202,7 @@ export async function loadModelSecim() {
     cizModelSecim(data.secili);
     kaliteSecenekleri = data.kalite_secenekler || [];
     cizKaliteSecim(kaliteSecenekleri, data.kalite_secili || "");
+    cizDogrulamaSecim(data.dogrulama_secenekler || [], data.dogrulama_secili || "");
   } catch {
     kutu.innerHTML = "";
     const notu = el("modelNotu");
@@ -485,6 +508,23 @@ export function kur() {
     } catch {
       cizKaliteSecim(kaliteSecenekleri, onceki);
       setStatus("Kalite modeli kaydedilemedi — sunucuya ulaşılamadı.");
+    }
+  });
+
+  el("dogrulamaSecim")?.addEventListener("change", async (ev) => {
+    const secim = ev.target;
+    try {
+      const res = await fetch("/api/settings/dogrulama-modeli", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: secim.value }),
+      });
+      if (!res.ok) throw new Error(`sunucu ${res.status}`);
+      el("dogrulamaNotu").hidden = true;
+      setStatus("Sözlük doğrulama modeli seçildi — sonraki doğrulamada geçerli.");
+    } catch {
+      setStatus("Doğrulama modeli kaydedilemedi — sunucuya ulaşılamadı.");
+      loadModelSecim(); // yazılamadı: gerçeğe geri dön
     }
   });
 

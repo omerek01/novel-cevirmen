@@ -688,6 +688,11 @@ body.reading { padding-bottom: 0; }
 /* Model seçici: sağlayıcı başlığı + alt satıra kayan ızgara. Tek sıralı segment
    kutusu on bir seçenekte telefonda sağa taşıyordu; ayrı çipler sarmalanır. */
 .model-secim { margin-top: 0.5rem; width: 100%; }
+.dogrulama-secim {
+  width: 100%; min-height: var(--tap); padding: 0.3rem 0.5rem;
+  font: inherit; color: var(--ink); background: var(--bg);
+  border: 2px solid var(--line); border-radius: 5px;
+}
 .model-grup-baslik {
   margin: 0.7rem 0 0.35rem;
   font-size: 0.68rem;

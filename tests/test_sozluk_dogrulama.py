@@ -231,6 +231,23 @@ def test_dogrulama_modeli_ayari_secili_zinciri_ezer():
     assert sozluk_dogrulama.cevirinin_zinciri() == translate.secili_zincir()
 
 
+def test_dogrulama_modeli_secimi_ucu_ve_sonnet_onde():
+    from fastapi.testclient import TestClient
+
+    import server
+
+    c = TestClient(server.app)
+    veri = c.get("/api/settings/model").json()
+    adlar = {m["ad"] for m in veri["dogrulama_secenekler"]}
+    assert "claude-sonnet-5" in adlar and veri["dogrulama_secili"] == ""
+    assert c.post("/api/settings/dogrulama-modeli", json={"model": "uydurma"}).status_code == 400
+    assert c.post("/api/settings/dogrulama-modeli", json={"model": "claude-sonnet-5"}).status_code == 200
+    zincir = sozluk_dogrulama.cevirinin_zinciri()
+    assert zincir[0] == "claude-sonnet-5" and zincir[1:] == translate.secili_zincir()
+    assert c.post("/api/settings/dogrulama-modeli", json={"model": ""}).json() == {"dogrulama_secili": ""}
+    assert sozluk_dogrulama.cevirinin_zinciri() == translate.secili_zincir()
+
+
 def test_uc_otomatik_ayar_ve_inceleme_modu():
     from fastapi.testclient import TestClient
 

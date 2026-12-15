@@ -760,6 +760,10 @@
       <span>Kalite denetimi</span>
       <!-- Seçilmezse denetimi çeviri modeli yapar; seçenekler sunucudan gelir. -->
       <div id="kaliteSecim" class="segmented" role="group" aria-label="Kalite denetimi modeli"></div>
+      <label for="dogrulamaSecim">Sözlük doğrulaması</label>
+      <!-- Seçilmezse yeni sözlük adaylarını çeviri modeli doğrular; seçenekler sunucudan gelir. -->
+      <select id="dogrulamaSecim" class="dogrulama-secim"></select>
+      <p id="dogrulamaNotu" class="gloss-hint" hidden></p>
       <!-- API durumu AYRI bir görünümde açılır (iç içe modal yok): anahtarların son
            gözlemi ve zincirin neden aşağı indiği. Kota TÜKETMEZ, yalnız kaydı okur. -->
       <button id="apiDurumAc" class="pill api-durum-ac">API durumu</button>
