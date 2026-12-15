@@ -73,6 +73,11 @@ Yalnız JSON: {"terms":[{"kimlik":"verilen kimlik","source":"kaynak aynen",
 "alinti":"kaynak paragrafından aynen alınmış, terimi ve anlamını içeren tam cümle"}]}]}.
 HER kimlik için bir sonuç. Onayda uygun gerçek boolean true, açık karar ve gerçek kaynak alıntısı
 zorunlu. Eksik bağlamı olumlu varsayma. Kısa, doğrudan gerekçe yaz.
+`okur_kararlari` (varsa) okurun bu kitapta benzer adaylar için verdiği kararlardır ve onun sözlük
+tercihini gösterir: `reddedilen` adayları terim saymadı (sıradan sözcük, tarif, birleşik ifade gibi),
+`onaylanan` adayları kabul etti, `duzeltilen` kayıtlarda karşılığın doğrusu `yeni`dir. Yeni aday
+reddedilenlerle aynı türdense red ya da inceleme ver; düzeltilenlerdeki tercihi uygula. Bu kararlar
+kaynak kanıtı değildir; kanıt yine verilen paragraflardan alıntılanır.
 """
 
 
@@ -336,7 +341,36 @@ def alinti_gecer(alinti: str, baglam: str) -> bool:
     return bool(cekirdek) and cekirdek in _alinti_normal(baglam)
 
 
-def dogrula_parti(kayitlar, api_key='', kitap_basligi='', models=None):
+# KARARLARDAN ÖĞRENME (2026-12-15, kullanıcı kararı; kalite denetimindeki okur geri bildiriminin
+# karşılığı, "dinamik örnekleme"): partideki adaylara en çok benzeyen geçmiş okur kararları isteme girer.
+ORNEK_SINIRI = {"reddedilen": 10, "onaylanan": 6, "duzeltilen": 6}
+
+
+def _sozcukler(metin: str) -> set[str]:
+    return {sozluk_kapi._tekil(w) for w in re.findall(r"[a-z0-9]+", (metin or "").casefold()) if w not in _DURAK}
+
+
+def benzer_kararlar(kararlar: dict, kaynaklar: list[str]) -> dict:
+    """Her türden en benzer kararlar (sözcük örtüşmesi; son sözcük ortaksa artı puan). Benzeri yoksa
+    en yeni kararlar: okurun genel tercihi yine görünsün. Karar yoksa boş sözlük (istem değişmez)."""
+    adaylar = [(_sozcukler(k), (k.split() or [""])[-1].casefold()) for k in kaynaklar]
+
+    def puan(source: str) -> float:
+        s_, son = _sozcukler(source), (source.split() or [""])[-1].casefold()
+        return max((len(s_ & a) / len(s_ | a) if s_ | a else 0.0) + (0.5 if son == b else 0.0)
+                   for a, b in adaylar) if adaylar else 0.0
+
+    out = {}
+    for tur, sinir in ORNEK_SINIRI.items():
+        liste = kararlar.get(tur) or []
+        if not liste:
+            continue
+        # sorted kararlı: eşit puanda yeni karar (liste zaten yeniden eskiye) önde kalır.
+        out[tur] = sorted(liste, key=lambda x: -puan(x["source"]))[:sinir]
+    return out
+
+
+def dogrula_parti(kayitlar, api_key='', kitap_basligi='', models=None, kararlar=None):
     if not kayitlar:
         return {}
     if not translate.ceviri_anahtari_var_mi(api_key):
@@ -345,6 +379,9 @@ def dogrula_parti(kayitlar, api_key='', kitap_basligi='', models=None):
         {a:k.get(a) for a in ('source','target','kimlik','surum','kosul','tur','baglamlar',
                               'ekler','politikalar','kapi_notu','ayni_karsilik','kart') if a != 'kart' or k.get(a)}
         for k in kayitlar]}
+    ornekler = benzer_kararlar(kararlar or {}, [k['source'] for k in kayitlar])
+    if ornekler:
+        payload['okur_kararlari'] = ornekler
     ids = sozluk_isleri.deneme_baslat([k['_is'] for k in kayitlar if k.get('_is')])
     ham = None
     model = None
@@ -452,6 +489,7 @@ def kitabi_dogrula(book_slug,kapsam='yeni',api_key='',parti=PARTI,sinir=None,yaz
         return []
     bolumler = cache.kaynak_bolumleri(book_slug)
     baslik = (library.get_book(book_slug) or {}).get('title') or book_slug
+    kararlar = glossary.okur_kararlari(book_slug)
     sonuclar, hazir = [], []
     for sira, r in enumerate(secilen, 1):
         # Hazırlık (bağlam taraması) uzun sürer: ilerleme görünür, kullanıcı durdurabilir.
@@ -482,7 +520,7 @@ def kitabi_dogrula(book_slug,kapsam='yeni',api_key='',parti=PARTI,sinir=None,yaz
             break
         grup = hazir[i:i+min(parti,12)]
         try:
-            yanitlar = dogrula_parti(grup,api_key,baslik,models)
+            yanitlar = dogrula_parti(grup,api_key,baslik,models,kararlar)
         except translate.TranslateError as exc:
             for k in hazir[i:]:
                 sonuc = _sonuc(k,'api_hatasi',{'sorun':str(exc)[:500]})
@@ -644,4 +682,7 @@ def durum(book_slug: str) -> dict:
     return {"calisiyor": book_slug in _CALISAN, "son": SON_DURUM.get(book_slug), "acik": acik_mi(),
             "ilerleme": ILERLEME.get(book_slug), "durduruluyor": book_slug in _DURDUR,
             "bekliyor": book_slug in _BEKLIYOR, "inceleme": inceleniyor(book_slug),
-            "otomatik": otomatik_acik()}
+            "otomatik": otomatik_acik(),
+            # Modelin hükmü okurun kararlarına ne kadar uyuyor; düşükse model onayı kural olmaz.
+            "uyum": glossary.uyum_orani(book_slug), "uyum_esigi": glossary.UYUM_ESIGI,
+            "uyum_en_az": glossary.UYUM_EN_AZ_KARAR}

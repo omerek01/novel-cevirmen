@@ -28,6 +28,15 @@ import { el } from "./temel.js";
 // Süzgeç için: incelenecek kayıtların anahtarları (yazım varyantından bağımsız).
 export let incelenecekler = new Set();
 
+/* Modelin kararlarınla uyumu: düşükse model onayı kendiliğinden kural olmaz (sunucu eşiği). */
+export function uyumMetni(v) {
+  const u = v && v.uyum;
+  if (!u || !u.n) return "";
+  const yuzde = Math.round(u.uyum * 100);
+  const oto = u.n < v.uyum_en_az || u.uyum >= v.uyum_esigi;
+  return `model uyumu %${yuzde} (${u.n} karar)` + (oto ? "" : " — model onayı senin onayını bekler");
+}
+
 const NEDEN_ETIKETI = {
   karsilik_cakismasi: "ÇAKIŞMA",
   yakin_yazim: "YAKIN YAZIM",
@@ -42,6 +51,7 @@ const NEDEN_ETIKETI = {
   ihlal_suphesi: "MODELLER UYMUYOR",
   karsilik_suphesi: "FARKLI KARŞILIK",
   dogrulama: "DOĞRULAMA",
+  model_uygun: "MODEL UYGUN",
   sozcuk_karismasi: "SINIF SÖZCÜĞÜ",
   ad_tutarliligi: "AD POLİTİKASI",
   cogul_bicim: "ÇOĞUL BİÇİM",
@@ -551,6 +561,8 @@ function izle(slug, satir, durumMetni, baslat, durdur, oto, elle = false) {
       } else {
         durumMetni.textContent = "";
       }
+      const uyum = uyumMetni(v);
+      if (uyum) durumMetni.textContent += (durumMetni.textContent ? " · " : "") + uyum;
       // Bitti: sonuçlar listeyi değiştirdi. Elle başlatılan iş listeyi tazeler; otomatik iş
       // inceleme modunda yalnız "Yenile" düğmesi çıkarır.
       if (sonCalisiyor === true && !v.calisiyor) {

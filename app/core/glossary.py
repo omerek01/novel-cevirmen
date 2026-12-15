@@ -171,6 +171,13 @@ def _connect() -> sqlite3.Connection:
         "source TEXT NOT NULL, target TEXT, zaman REAL NOT NULL, PRIMARY KEY (book_slug, anahtar))"
     )
     db.ensure_column(conn, "sozluk_red", "grup", "grup TEXT")
+    # OKUR KARARI (2026-12-15): model doğrulamasının hükmüne okurun verdiği karar. Uyum oranı
+    # (otomatik onayın koşulu) buradan ölçülür; kayıt başına son karar sayılır.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sozluk_karar (book_slug TEXT NOT NULL, kimlik TEXT NOT NULL, "
+        "source TEXT NOT NULL, target TEXT, model_karari TEXT NOT NULL, karar TEXT NOT NULL, "
+        "yeni_target TEXT, zaman REAL NOT NULL, PRIMARY KEY (book_slug, kimlik))"
+    )
     # ALTERNATİF YAZIM: aynı varlığın kullanıcı ONAYLI ikinci yazımı (`Orc Empire`
     # kayıtlıyken kaynak sitenin `Ore Empire` yazımı). Otomatik birleştirme YOK —
     # `Orc`/`Ore` farklı anlam da taşıyabilir. Anahtar kitapta tekildir.
@@ -376,11 +383,98 @@ def _ozet(satir: dict | None) -> str | None:
     )
 
 
+MODEL_HUKUMLERI = ("gecti", "sorunlu", "inceleme")
+
+
+def _okur_kararini_yaz(conn, book_slug, islem, onceki, sonraki, yol) -> None:
+    """Okur, modelin doğruladığı OTOMATİK bir kayıt hakkında karar verdiyse kaydet.
+
+    red = sildi/reddetti · duzeltme = karşılığı değiştirdi · onay = olduğu gibi kabul etti."""
+    if yol not in ("manual", "inceleme") or not onceki or onceki.get("origin") != "auto":
+        return
+    hukum = onceki.get("dogrulama")
+    if hukum not in MODEL_HUKUMLERI or not onceki.get("kimlik"):
+        return
+    if islem == "sil":
+        karar = "red"
+    elif sonraki and (sonraki.get("target") or "") != (onceki.get("target") or ""):
+        karar = "duzeltme"
+    elif sonraki and (sonraki.get("inceleme") == "onaylandi"
+                      or (onceki.get("durum") == TUTULDU and sonraki.get("durum") is None)):
+        karar = "onay"
+    else:
+        return
+    conn.execute(
+        "INSERT OR REPLACE INTO sozluk_karar (book_slug, kimlik, source, target, model_karari, karar,"
+        " yeni_target, zaman) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (book_slug, onceki["kimlik"], onceki["source"], onceki.get("target"), hukum, karar,
+         (sonraki or {}).get("target") if karar == "duzeltme" else None, time.time()))
+
+
+# OTOMATİK ONAY EŞİĞİ (2026-12-15, kullanıcı kararı): model "uygun" dediğinde aday ancak okurla uyumu
+# yüksekse kendiliğinden kural olur. Az karar varken (ilk 20) eski davranış sürer: ölçülen geçmişte
+# modelin kural yaptığı 620 kaydın 45'i sonradan silindi/değişti (~%93 kaldı).
+UYUM_ESIGI = 0.85
+UYUM_EN_AZ_KARAR = 20
+
+
+def otomatik_onay_uygun(book_slug: str) -> bool:
+    u = uyum_orani(book_slug)
+    return u["n"] < UYUM_EN_AZ_KARAR or u["uyum"] >= UYUM_ESIGI
+
+
+def uyum_orani(book_slug: str, son: int = 50) -> dict:
+    """Son `son` okur kararında modelin hükmü okura uydu mu: {"uyum": 0..1 | None, "n": int}.
+
+    Uyumlu: model geçirdi + okur onayladı; model sorunlu/inceleme dedi + okur sildi ya da düzeltti."""
+    conn = _connect()
+    try:
+        satirlar = conn.execute(
+            "SELECT model_karari, karar FROM sozluk_karar WHERE book_slug = ? ORDER BY zaman DESC LIMIT ?",
+            (book_slug, son)).fetchall()
+    finally:
+        conn.close()
+    if not satirlar:
+        return {"uyum": None, "n": 0}
+    uyan = sum(1 for hukum, karar in satirlar if (hukum == "gecti") == (karar == "onay"))
+    return {"uyum": round(uyan / len(satirlar), 3), "n": len(satirlar)}
+
+
+def okur_kararlari(book_slug: str, sinir: int = 300) -> dict:
+    """Okurun bu kitaptaki sözlük kararları (doğrulamaya örnek): reddedilen, onaylanan, düzeltilen."""
+    conn = _connect()
+    try:
+        red = conn.execute("SELECT source, target FROM sozluk_red WHERE book_slug = ? ORDER BY zaman DESC LIMIT ?",
+                           (book_slug, sinir)).fetchall()
+        onay = conn.execute(
+            "SELECT source, target FROM glossary WHERE book_slug = ? AND origin = 'auto' AND inceleme = 'onaylandi'"
+            " ORDER BY updated_at DESC LIMIT ?", (book_slug, sinir)).fetchall()
+        duz = conn.execute(
+            "SELECT source, onceki, sonraki FROM sozluk_gecmis WHERE book_slug = ? AND islem = 'guncelle'"
+            " AND yol IN ('manual', 'inceleme') ORDER BY id DESC LIMIT ?", (book_slug, sinir * 3)).fetchall()
+    finally:
+        conn.close()
+    duzeltilen, gorulen = [], set()
+    for source, onceki, sonraki in duz:
+        try:
+            a, b = json.loads(onceki or "{}"), json.loads(sonraki or "{}")
+        except ValueError:
+            continue
+        if a.get("origin") == "auto" and a.get("target") and b.get("target") and a["target"] != b["target"] \
+                and source not in gorulen:
+            gorulen.add(source)
+            duzeltilen.append({"source": source, "eski": a["target"], "yeni": b["target"]})
+    return {"reddedilen": [{"source": s_, "target": t} for s_, t in red],
+            "onaylanan": [{"source": s_, "target": t} for s_, t in onay],
+            "duzeltilen": duzeltilen[:sinir]}
+
+
 def _gecmise_yaz(conn, book_slug, islem, onceki, sonraki, yol, kitap_surumu, ek=None) -> None:
     """Değişikliği geçmişe yaz. Sözlüğe YAZAN her yol bunu çağırır
     (`tests/test_sozluk_surum.py` statik tel tuzağıyla tutar). `ek`: satır dışı
     değişiklik ayrıntısı (eklenen yazım, ek anlamlar) — sonraki özetine katılır."""
     satir = sonraki or onceki
+    _okur_kararini_yaz(conn, book_slug, islem, onceki, sonraki, yol)
     sonraki_ozet = _ozet(sonraki)
     if ek:
         sonraki_ozet = json.dumps({**json.loads(sonraki_ozet or "{}"), **ek}, ensure_ascii=False)
@@ -2117,6 +2211,8 @@ def onayla(book_slug: str, source: str) -> bool:
                 "UPDATE glossary SET inceleme = 'onaylandi' WHERE book_slug = ? AND source = ?",
                 (book_slug, satir["source"]),
             )
+            _okur_kararini_yaz(conn, book_slug, "guncelle", satir, {**satir, "inceleme": "onaylandi"},
+                               "inceleme")
         conn.execute("DELETE FROM sozluk_onceki_onay WHERE book_slug=? AND kimlik=?",
                      (book_slug, satir["kimlik"]))
         conn.commit()
@@ -2272,6 +2368,7 @@ def dogrulama_yaz(book_slug: str, source: str, sonuc: str, not_: dict,
 
     anahtar = normalize_source(source) or source
     genel = sozluk_kapi.genel_sozcukler(book_slug, [anahtar]).get(anahtar)  # kilitten önce
+    oto_onay = sonuc != "gecti" or otomatik_onay_uygun(book_slug)
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -2309,7 +2406,7 @@ def dogrulama_yaz(book_slug: str, source: str, sonuc: str, not_: dict,
             satir = _bul(conn, book_slug, satir["source"])
             inceleme = "bekliyor"
         if (sonuc == "gecti" and guvenilir and satir.get("durum") == TUTULDU
-                and not kapibulgu and not sakli_bulgular):
+                and not kapibulgu and not sakli_bulgular and oto_onay):
             _satiri_guncelle(conn, book_slug, satir, {"durum": None, "inceleme": None, "kapi": None}, "dogrulama",
                              lambda: _kitap_surumunu_artir(conn, book_slug))
             satir = _bul(conn, book_slug, satir["source"])
@@ -2790,6 +2887,9 @@ def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict
     for kaynak, r in satirlar.items():
         if r.get("inceleme") == "bekliyor" and r.get("origin") == "auto" and not r.get("kapi"):
             ekle(kaynak, "yeni_otomatik", "Çeviri sırasında otomatik eklendi, henüz incelenmedi.")
+        if r.get("dogrulama") == "gecti" and r.get("durum") == TUTULDU:
+            ekle(kaynak, "model_uygun", "Model doğrulaması uygun buldu; modelin senin kararlarınla uyumu "
+                 "düşük olduğu için kendiliğinden kural yapılmadı, onayını bekliyor.")
         # Kapının (ya da geriye dönük denetimin) yazdığı nedenler.
         try:
             for n in json.loads(r.get("kapi") or "[]"):

@@ -174,3 +174,49 @@ def test_talimat_degisince_onbellekteki_yargi_yeniden_kullanilmaz(monkeypatch):
     monkeypatch.setattr(dogrulama, 'TALIMAT_OZETI', 'yeni-politika')
     dogrulama.kitabi_dogrula(KITAP, 'hepsi', api_key='sahte')
     assert len(calls) == 2
+
+
+# ---- kararlardan öğrenme ve uyum eşiği (2026-12-15) ----
+def test_okur_karari_kaydedilir_ve_uyum_olculur():
+    for i, (ad, karar) in enumerate([('Red Hall', 'onay'), ('Blue Hall', 'sil'), ('Old Hall', 'duz')]):
+        glossary.merge_terms(KITAP, {ad: ad + ' TR'}, 'auto', 1)
+        glossary.dogrulama_yaz(KITAP, ad, 'gecti' if i != 1 else 'sorunlu', {'sorun': 'x'})
+        if karar == 'onay':
+            glossary.onayla(KITAP, ad)
+        elif karar == 'sil':
+            glossary.reddet(KITAP, ad)
+        else:
+            glossary.set_term(KITAP, ad, 'Eski Salon')
+    # gecti+onay uyumlu, sorunlu+red uyumlu, gecti+düzeltme uyumsuz
+    assert glossary.uyum_orani(KITAP) == {'uyum': round(2 / 3, 3), 'n': 3}
+    k = glossary.okur_kararlari(KITAP)
+    assert {'source': 'Blue Hall', 'target': 'Blue Hall TR'} in k['reddedilen']
+    assert {'source': 'Old Hall', 'eski': 'Old Hall TR', 'yeni': 'Eski Salon'} in k['duzeltilen']
+
+
+def test_uyum_dusukse_model_onayi_kural_olmaz_ve_kararlar_isteme_girer(monkeypatch):
+    kayit = hazirla(monkeypatch)
+    monkeypatch.setattr(glossary, 'uyum_orani', lambda _slug, son=50: {'uyum': 0.5, 'n': 30})
+    glossary.merge_terms(KITAP, {'Grey Gate': 'Gri Kapı'}, 'auto', 3)
+    glossary.reddet(KITAP, 'Grey Gate')
+    calls = sahte(monkeypatch, kayit)
+    dogrulama.kitabi_dogrula(KITAP, 'bekleyen', api_key='sahte')
+    assert json.loads(calls[0])['okur_kararlari']['reddedilen'][0]['source'] == 'Grey Gate'
+    assert 'Ash Gate' not in glossary.ceviri_sozlugu(KITAP)
+    r = satir()
+    assert r['durum'] == glossary.TUTULDU and r['dogrulama'] == 'gecti'
+    nedenler = {x['source']: [n['tur'] for n in x['nedenler']] for x in glossary.inceleme_listesi(KITAP)}
+    assert 'model_uygun' in nedenler['Ash Gate']
+    # Uyum yüksekse aynı onay kural olur.
+    monkeypatch.setattr(glossary, 'uyum_orani', lambda _slug, son=50: {'uyum': 0.95, 'n': 30})
+    glossary.dogrulama_yaz(KITAP, 'Ash Gate', 'gecti', json.loads(satir()['dogrulama_notu']),
+                           beklenen_surum=satir()['surum'], kimlik=satir()['kimlik'])
+    assert 'Ash Gate' in glossary.ceviri_sozlugu(KITAP)
+
+
+def test_benzer_kararlar_benzeri_one_alir():
+    kararlar = {'reddedilen': [{'source': f'Thing {i}', 'target': 'x'} for i in range(20)]
+                + [{'source': 'main keep', 'target': 'ana kale'}]}
+    secilen = dogrulama.benzer_kararlar(kararlar, ['outer keep'])['reddedilen']
+    assert secilen[0]['source'] == 'main keep' and len(secilen) == dogrulama.ORNEK_SINIRI['reddedilen']
+    assert dogrulama.benzer_kararlar({}, ['x']) == {}
