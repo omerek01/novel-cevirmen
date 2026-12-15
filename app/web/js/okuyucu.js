@@ -789,10 +789,16 @@ export function renderParagraphs(entry, query) {
   art.classList.toggle("golge", boy > 0 && !!settings.obekGolge);
   // Künyede şüphe bildirilen paragraflar metinde de işaretlenir: okur neyin konuşulduğunu görsün.
   const supheli = new Set((entry.ceviriKalitesi?.supheli || []).map((b) => b.paragraf));
+  // Kalite denetiminin kendiliğinden düzelttikleri de (kullanıcı isteği 2026-12-15); şüphe öncelikli.
+  const onarilan = new Set(entry.ceviriKalitesi?.onarilan || []);
   entry.paras.forEach((para, i) => {
     const p = document.createElement("p");
     p.dataset.idx = i;
     if (supheli.has(i)) p.classList.add("supheli-paragraf");
+    else if (onarilan.has(i)) {
+      p.classList.add("onarilan-paragraf");
+      p.title = "Kalite denetimi bu paragrafı kendiliğinden düzeltti";
+    }
     if (q || boy) paragrafCiz(p, para, boy ? sabitObekler(para, boy) : null, q);
     else p.textContent = para;
     art.appendChild(p);
@@ -975,7 +981,8 @@ export function sureBolumu(entry) {
     const n = (kalite.onarilan || []).length;
     k.textContent =
       `Kalite denetimi ${kalite.denetlenen} paragrafı kaynakla karşılaştırdı` +
-      (n ? `, ${n} paragrafı düzeltti.` : "; düzeltilecek bir şey bulmadı.");
+      (n ? `, ${n} paragrafı düzeltti (metinde kenarda düz çizgiyle işaretli).`
+         : "; düzeltilecek bir şey bulmadı.");
     bolum.appendChild(k);
   }
   if ((sure.kapali || []).length) {

@@ -3151,6 +3151,8 @@ body.obek-ayarliyor .yoklama-serit { bottom: calc(132px + env(safe-area-inset-bo
 .suphe-dugme { min-height: 44px; }
 .kaynak-yeniden-cevir { min-height: 44px; margin: 0 0 1rem; }
 #readerBody p.supheli-paragraf { border-left: 2px dotted var(--accent); padding-left: 0.6rem; margin-left: -0.8rem; }
+/* Kendiliğinden düzeltilen: düz pirinç çizgi; şüphenin noktalısından renk OLMADAN da ayrılır. */
+#readerBody p.onarilan-paragraf { border-left: 2px solid var(--brass); padding-left: 0.6rem; margin-left: -0.8rem; }
 #readerBody p.suphe-flas { animation: suphe-flas 2s ease-out; }
 @keyframes suphe-flas { 0%, 40% { background: var(--accent-soft, rgba(200, 160, 80, 0.25)); } 100% { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { #readerBody p.suphe-flas { animation: none; outline: 2px solid var(--accent); } }
