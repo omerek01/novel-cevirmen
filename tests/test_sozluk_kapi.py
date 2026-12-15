@@ -263,6 +263,7 @@ def test_politika_yazimi_ve_dogrulamasi():
 
 def test_inceleme_listesi_kapi_dogrulama_politika_nedenlerini_gosterir():
     glossary.merge_terms(KITAP, {"Weaver": "Weaver’s"}, "auto", 5)
+    glossary.merge_terms(KITAP, {"Weaver": "Weaver’s"}, "auto", 6)  # görülme eşiği: iki bölüm
     glossary.set_term(KITAP, "God of Death", "Savaş Tanrısı")
     glossary.dogrulama_yaz(KITAP, "God of Death", "sorunlu",
                            {"geri_ceviri": "God of War", "sorun": "Anlam kaymış.", "oneri": "Ölüm Tanrısı"})
@@ -490,3 +491,24 @@ def test_inceleme_ornekleri_turkce_tek_cumle():
     assert glossary.inceleme_ornekleri(satir, {379: ["x", "Sürü koştu."]}) == []
     # Başka bölümdeki geçiş alıntı olmaz: kayıt 379'da eklendi.
     assert glossary.inceleme_ornekleri(satir, {380: ["Bir Dehşet Kurdu geldi."]}) == []
+
+
+def test_gorulme_esigi_ikinci_bolume_kadar_aday_gizli(monkeypatch):
+    """2026-12-15: otomatik aday iki FARKLI bölümde önerilmeden incelemeye ve doğrulamaya girmez."""
+    monkeypatch.setattr(glossary, "bekleme_acik", lambda: True)
+    glossary.merge_terms(KITAP, {"Gloom Spire": "Kasvet Kulesi"}, chapter_no=5)
+    r = _satir("Gloom Spire")
+    assert r["durum"] == glossary.TUTULDU and json.loads(r["oneri_bolumleri"]) == [5]
+    assert glossary.esik_altinda(r)
+    assert "Gloom Spire" not in {x["source"] for x in glossary.inceleme_listesi(KITAP)}
+    glossary.merge_terms(KITAP, {"Gloom Spire": "Kasvet Kulesi"}, chapter_no=5)  # aynı bölüm sayılmaz
+    assert glossary.esik_altinda(_satir("Gloom Spire"))
+    glossary.merge_terms(KITAP, {"Gloom Spire": "Kasvet Kulesi"}, chapter_no=6)
+    r = _satir("Gloom Spire")
+    assert json.loads(r["oneri_bolumleri"]) == [5, 6] and not glossary.esik_altinda(r)
+    assert r["surum"] == 1  # sayım prompt alanı değil
+    assert "Gloom Spire" in {x["source"] for x in glossary.inceleme_listesi(KITAP)}
+    # Eşikten önceki eski kayıt (sayım yok) ve elle eklenen kayıt eşiğe tabi değil.
+    assert not glossary.esik_altinda({"origin": "auto", "durum": glossary.TUTULDU, "oneri_bolumleri": None})
+    glossary.merge_terms(KITAP, {"Ash Gate": "Kül Kapısı"}, origin="manual", chapter_no=7)
+    assert _satir("Ash Gate")["oneri_bolumleri"] is None

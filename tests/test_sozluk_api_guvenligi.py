@@ -19,6 +19,7 @@ def satir():
 def hazirla(monkeypatch):
     monkeypatch.setenv('SOZLUK_DOGRULAMA', '1')
     glossary.merge_terms(KITAP, {'Ash Gate': 'Kül Kapısı'}, 'auto', 1)
+    glossary.merge_terms(KITAP, {'Ash Gate': 'Kül Kapısı'}, 'auto', 2)  # görülme eşiği: iki bölüm
     cache.save_chapter('https://example.test/1', dict(book_slug=KITAP, chapter_no=1,
                        title='1', source=KAYNAK, translation='Mira Kül Kapısı’na girdi.'))
     monkeypatch.setattr(translate, 'ceviri_anahtari_var_mi', lambda *_: True)

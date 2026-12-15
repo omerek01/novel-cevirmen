@@ -444,6 +444,8 @@ def kitabi_dogrula(book_slug,kapsam='yeni',api_key='',parti=PARTI,sinir=None,yaz
         kapsam=='yeni' and not r.get('dogrulama') and r.get('durum')==glossary.TUTULDU or
         kapsam=='eksik' and not r.get('dogrulama') or
         kapsam=='bekleyen' and (r.get('inceleme')=='bekliyor' or r.get('durum')==glossary.TUTULDU)]
+    # Görülme eşiğinin altındaki aday sorulmaz: ikinci bölümde önerilene kadar API harcanmaz.
+    secilen = [r for r in secilen if not glossary.esik_altinda(r)]
     if sinir:
         secilen = secilen[:sinir]
     if not secilen:

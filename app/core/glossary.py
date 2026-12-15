@@ -112,6 +112,7 @@ def _connect() -> sqlite3.Connection:
     db.ensure_column(conn, "glossary", "tanim", "tanim TEXT")
     db.ensure_column(conn, "glossary", "dogrulama", "dogrulama TEXT")
     db.ensure_column(conn, "glossary", "dogrulama_notu", "dogrulama_notu TEXT")
+    db.ensure_column(conn, "glossary", "oneri_bolumleri", "oneri_bolumleri TEXT")
     # YASAK KARŞILIK: bu kavram için KULLANILMAMASI gereken Türkçe karşılıklar (TBX
     # "forbidden"). Sözlük yalnız "ne yazılacak"ı söylüyordu, "ne yazılmayacak"ı
     # söyleyemiyordu: `daemon` doğru karşılığa çekilse bile model "Şeytan" demeye
@@ -213,8 +214,25 @@ _SATIR_ALANLARI = (
     "source", "target", "created_at", "origin", "first_chapter", "kosul", "kaynak_cumle",
     "kimlik", "surum", "updated_at", "inceleme", "tur",
     "durum", "kapi", "tanim", "dogrulama", "dogrulama_notu", "kosul_koken", "tanim_koken",
+    "oneri_bolumleri",
 )
 _SATIR_SUTUNLARI = ", ".join(_SATIR_ALANLARI)
+
+# GÖRÜLME EŞİĞİ (2026-12-15, kullanıcı kararı; Smartcat'in "N kez önerilen terim" kuralı):
+# otomatik aday ancak bu kadar FARKLI bölümde önerilince incelemeye ve doğrulamaya girer.
+# Ölçüm: 1330 otomatik adayın 255'i silindi; çoğu tek bölümlük tarif (`hungry forest`, `main keep`).
+# `oneri_bolumleri` NULL = eşikten önceki eski kayıt, eşiğe tabi değil.
+GORULME_ESIGI = 2
+
+
+def esik_altinda(r: dict) -> bool:
+    """Tutulan otomatik aday henüz yeterince bölümde önerilmedi mi (listede ve doğrulamada görünmez)."""
+    if r.get("origin") != "auto" or r.get("durum") != TUTULDU or not r.get("oneri_bolumleri"):
+        return False
+    try:
+        return len(set(json.loads(r["oneri_bolumleri"]))) < GORULME_ESIGI
+    except (TypeError, ValueError):
+        return False
 # PROMPT'u etkileyen alanlar: yalnız bunlar değişince kayıt/kitap sürümü artar.
 # `durum` da girer: "tutuldu"dan kurala geçen kayıt prompt'a girmeye BAŞLAR.
 _PROMPT_ALANLARI = ("target", "kosul", "durum")
@@ -808,11 +826,14 @@ YEDEK_ALANLARI = (
     # Koşul/tanımın bölüm KÖKENİ de taşınır: köken düşerse spoiler süzgeci koşulu/tanımı gizler
     # (geri alınan silme koşulunu "kaybetmiş" görünüyordu — tarayıcı testi yakaladı).
     "tanim", "kosul_koken", "tanim_koken",
+    # Görülme eşiğinin sayımı: geri alınan silme adayı eşiğin altına düşürmesin.
+    "oneri_bolumleri",
 )
 IMPORT_STRATEJILERI = ("mevcut", "dosya")
 _METIN_SINIRI = {
     "source": 200, "target": 500, "kosul": 2000, "origin": 40, "kaynak_cumle": 2000,
     "inceleme": 20, "tur": 20, "tanim": 2000, "kosul_koken": 2000, "tanim_koken": 2000,
+    "oneri_bolumleri": 2000,
 }
 
 
@@ -848,7 +869,8 @@ def _yedek_kaydi(ham) -> dict | None:
     if not kaynak:
         return None
     kayit: dict = {"source": kaynak}
-    for alan in ("target", "kosul", "origin", "kaynak_cumle", "inceleme", "tur", "tanim", "kosul_koken", "tanim_koken"):
+    for alan in ("target", "kosul", "origin", "kaynak_cumle", "inceleme", "tur", "tanim", "kosul_koken",
+                 "tanim_koken", "oneri_bolumleri"):
         if alan in ham:
             deger = ham[alan]
             if deger is not None and (not isinstance(deger, str) or len(deger) > _METIN_SINIRI[alan]):
@@ -935,6 +957,7 @@ def ice_aktar(book_slug: str, kayitlar: list, strateji: str = "mevcut") -> dict:
                     "tanim": kayit.get("tanim") or None,
                     "kosul_koken": kayit.get("kosul_koken") or None,
                     "tanim_koken": kayit.get("tanim_koken") or None,
+                    "oneri_bolumleri": kayit.get("oneri_bolumleri") or None,
                     "kimlik": kayit.get("kimlik") if kayit.get("kimlik") not in kimlikler else None,
                     "surum": (kayit.get("surum") or 0) + 1,
                     "inceleme": kayit.get("inceleme") or None,  # içe aktarılan kayıt beklemez
@@ -952,7 +975,8 @@ def ice_aktar(book_slug: str, kayitlar: list, strateji: str = "mevcut") -> dict:
                     deger = kayit[a]
                     if a == "target":
                         deger = deger or kayitli["source"]
-                    elif a in ("kosul", "kaynak_cumle", "origin", "inceleme", "tanim", "kosul_koken", "tanim_koken"):
+                    elif a in ("kosul", "kaynak_cumle", "origin", "inceleme", "tanim", "kosul_koken", "tanim_koken",
+                               "oneri_bolumleri"):
                         deger = deger or None
                     elif a == "tur":
                         deger = _tur(deger, book_slug)
@@ -1180,6 +1204,25 @@ def normalize_source(name: str) -> str:
     return term
 
 
+def _oneri_bolumu_ekle(conn, book_slug: str, anahtarlar: set[str], chapter_no: int) -> None:
+    """Zaten tutulan otomatik aday başka bir bölümde yeniden önerildi: bölümü say (prompt alanı değil,
+    sürüm artmaz, geçmişe yazılmaz)."""
+    if not anahtarlar:
+        return
+    for source, liste in conn.execute(
+            "SELECT source, oneri_bolumleri FROM glossary WHERE book_slug = ? AND origin = 'auto'"
+            " AND durum = ? AND oneri_bolumleri IS NOT NULL", (book_slug, TUTULDU)).fetchall():
+        if fold_term(source) not in anahtarlar:
+            continue
+        try:
+            bolumler = json.loads(liste)
+        except (TypeError, ValueError):
+            continue
+        if chapter_no not in bolumler:
+            conn.execute("UPDATE glossary SET oneri_bolumleri = ? WHERE book_slug = ? AND source = ?",
+                         (json.dumps(sorted([*bolumler, chapter_no])), book_slug, source))
+
+
 def merge_terms(
     book_slug: str,
     mapping: dict[str, str] | None,
@@ -1254,6 +1297,8 @@ def merge_terms(
         eklenecek = {k: h for k, h in seen.items()
                      if fold_term(k) not in mevcut
                      and sozluk_kapi.varyant_anahtari(k) not in red_varyant}
+        if origin == "auto" and isinstance(chapter_no, int):
+            _oneri_bolumu_ekle(conn, book_slug, {fold_term(k) for k in seen if k not in eklenecek}, chapter_no)
         etkili: dict[str, str] = {}
         if eklenecek:
             simdi = time.time()
@@ -1289,6 +1334,8 @@ def merge_terms(
                     # da elle birleştirdiği kayıt onun iradesidir, bekletilmez.
                     "durum": TUTULDU if nedenler or (origin == "auto" and bekleme_acik()) else None,
                     "kapi": json.dumps(nedenler, ensure_ascii=False) if nedenler else None,
+                    "oneri_bolumleri": (json.dumps([chapter_no]) if origin == "auto"
+                                        and isinstance(chapter_no, int) else None),
                 })
                 _gecmise_yaz(conn, book_slug, "ekle", None, satir, origin, kitap_surumu)
                 if kapi is not None:
@@ -2727,7 +2774,8 @@ def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict
     """
     from . import sozluk_kapi
 
-    satir_listesi = get_glossary_rows(book_slug)
+    # Görülme eşiğinin altındaki aday listede görünmez (tek bölümlük tarifler okuru yormasın).
+    satir_listesi = [r for r in get_glossary_rows(book_slug) if not esik_altinda(r)]
     satirlar = {r["source"]: r for r in satir_listesi}
     nedenler: dict[str, list[dict]] = {}
 

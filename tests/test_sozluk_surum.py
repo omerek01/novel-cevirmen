@@ -180,6 +180,8 @@ _GECMISSIZ_YAZABILIR = {
     "tur_sil",
     # Koşul/tanım metninin BÖLÜM KÖKENİ (spoiler süzgeci için): prompt dışı.
     "alan_kokeni_yaz",
+    # Görülme eşiği sayımı (`oneri_bolumleri`): prompt dışı, yalnız inceleme görünürlüğü.
+    "_oneri_bolumu_ekle",
 }
 
 
