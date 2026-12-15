@@ -1625,7 +1625,7 @@ def kalip_otomatik(req: KuralOneriRequest) -> dict:
         with api_durum.islem("kural_onerisi", req.url):
             sonuc = translate_mod.kural_oner(
                 en[req.sira], req.eski, req.yeni, API_KEY,
-                models=(translate_mod.ONARIM_YEDEK_MODELI, *translate_mod.secili_zincir()))
+                models=(translate_mod.onarim_yedek_modeli(), *translate_mod.secili_zincir()))
     except (TranslateError, api_durum.Iptal) as exc:
         raise _pipeline_http_error(exc)
     kural = sonuc.get("kural")
@@ -1742,6 +1742,10 @@ def get_ceviri_modeli() -> dict:
         # (model kaldırıldı) ekran bunu söyler; sessizce çeviri modeline düşüldüğü görünür.
         "dogrulama_secili": settings.get(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "") or "",
         "dogrulama_secenekler": sozluk_dogrulama.dogrulama_secenekleri(),
+        # Onarılamayan şüphenin son turu ve kural önerisi; boş = varsayılan (Muse Ember).
+        "yedek_secili": settings.get(translate_mod.YEDEK_AYAR_ANAHTARI, "") or "",
+        "yedek_varsayilan": translate_mod.ONARIM_YEDEK_VARSAYILAN,
+        "yedek_secenekler": translate_mod.yedek_secenekleri(),
     }
 
 
@@ -1777,6 +1781,16 @@ def set_dogrulama_modeli(req: CeviriModeliRequest) -> dict:
     except ValueError:
         raise HTTPException(status_code=400, detail="Bilinmeyen doğrulama modeli.")
     return {"dogrulama_secili": req.model}
+
+
+@app.post("/api/settings/yedek-modeli")
+def set_yedek_modeli(req: CeviriModeliRequest) -> dict:
+    """Onarılamayan şüphenin son turunu yapan modeli seç; boş ad varsayılana döner."""
+    try:
+        translate_mod.yedek_modeli_ayarla(req.model)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Bilinmeyen yedek model.")
+    return {"yedek_secili": req.model}
 
 
 @app.get("/api/settings/aws-kredi")

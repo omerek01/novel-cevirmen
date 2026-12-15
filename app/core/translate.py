@@ -597,9 +597,37 @@ BEDROCK_MODELLER = {
 }
 
 
+# 2026-12-15, kullanıcı kararı: son turu varsayılan olarak Muse Ember yapar (Bedrock kapandı,
+# Kimi K2.5 ulaşılamıyor); ayarlar ekranından herhangi bir çeviri modeli, Kimi ya da Sonnet seçilebilir.
+YEDEK_AYAR_ANAHTARI = "onarim_yedek_modeli"
+ONARIM_YEDEK_VARSAYILAN = "openrouter/meta/muse-ember-1.1:free"
+
+
+def yedek_secenekleri() -> list[dict]:
+    return ([{"ad": m["ad"], "etiket": m["etiket"]} for m in SECILEBILIR_MODELLER]
+            + [{"ad": ONARIM_YEDEK_MODELI, "etiket": BEDROCK_MODELLER[ONARIM_YEDEK_MODELI]["etiket"]}]
+            + [{"ad": ad, "etiket": etiket} for ad, etiket in KALITE_MODELLERI.items()])
+
+
+def onarim_yedek_modeli() -> str:
+    """Kayıtlı yedek; boş ya da artık tanınmıyorsa varsayılan."""
+    try:
+        ad = (_ayarlar.get(YEDEK_AYAR_ANAHTARI, "") or "").strip()
+    except sqlite3.Error:
+        ad = ""
+    return ad if ad in {m["ad"] for m in yedek_secenekleri()} else ONARIM_YEDEK_VARSAYILAN
+
+
+def yedek_modeli_ayarla(ad: str) -> None:
+    if ad and ad not in {m["ad"] for m in yedek_secenekleri()}:
+        raise ValueError(ad)
+    _ayarlar.set(YEDEK_AYAR_ANAHTARI, ad)
+
+
 def yedek_zinciri(models) -> tuple | None:
     """Onarılamayanın son turu için zincir; zincirin başı zaten yedekse yok."""
-    return None if models and models[0] == ONARIM_YEDEK_MODELI else (ONARIM_YEDEK_MODELI,)
+    yedek = onarim_yedek_modeli()
+    return None if models and models[0] == yedek else (yedek,)
 
 
 def _bedrock_modeli(model: str | None) -> bool:

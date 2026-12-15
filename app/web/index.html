@@ -764,6 +764,10 @@
       <!-- Seçilmezse yeni sözlük adaylarını çeviri modeli doğrular; seçenekler sunucudan gelir. -->
       <select id="dogrulamaSecim" class="dogrulama-secim"></select>
       <p id="dogrulamaNotu" class="gloss-hint" hidden></p>
+      <label for="yedekSecim">Son onarım turu</label>
+      <!-- Kalite turları bitince onarılamayan şüpheyi ve kural önerisini bu model dener. -->
+      <select id="yedekSecim" class="dogrulama-secim"></select>
+      <p id="yedekNotu" class="gloss-hint" hidden></p>
       <!-- API durumu AYRI bir görünümde açılır (iç içe modal yok): anahtarların son
            gözlemi ve zincirin neden aşağı indiği. Kota TÜKETMEZ, yalnız kaydı okur. -->
       <button id="apiDurumAc" class="pill api-durum-ac">API durumu</button>

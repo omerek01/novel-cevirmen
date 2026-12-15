@@ -156,10 +156,22 @@ let kaliteSecenekleri = [];
 /* Sözlük doğrulama modeli: açılır liste (seçenek çok). Kayıtlı ad listede yoksa
    (model kaldırıldı) not görünür: doğrulama sessizce çeviri modeline düşmüş olur. */
 export function cizDogrulamaSecim(secenekler, secili) {
-  const kutu = el("dogrulamaSecim");
+  cizSecimListesi("dogrulamaSecim", "dogrulamaNotu", secenekler, secili, "Çeviri modeli",
+    `Kayıtlı doğrulama modeli (${secili}) artık yok; doğrulamayı çeviri modeli yapıyor.`);
+}
+
+/* Son onarım turu: boş seçenek varsayılan modeldir (sunucu adını verir). */
+export function cizYedekSecim(secenekler, secili, varsayilan) {
+  const etiket = secenekler.find((m) => m.ad === varsayilan)?.etiket || varsayilan;
+  cizSecimListesi("yedekSecim", "yedekNotu", secenekler, secili, `Varsayılan (${etiket})`,
+    `Kayıtlı yedek model (${secili}) artık yok; son turu varsayılan model yapıyor.`);
+}
+
+function cizSecimListesi(kutuId, notId, secenekler, secili, bosEtiket, eksikMetni) {
+  const kutu = el(kutuId);
   if (!kutu) return;
   kutu.innerHTML = "";
-  for (const m of [{ ad: "", etiket: "Çeviri modeli" }, ...secenekler]) {
+  for (const m of [{ ad: "", etiket: bosEtiket }, ...secenekler]) {
     const o = document.createElement("option");
     o.value = m.ad;
     o.textContent = m.etiket;
@@ -167,11 +179,10 @@ export function cizDogrulamaSecim(secenekler, secili) {
   }
   const bilinir = secenekler.some((m) => m.ad === secili);
   kutu.value = bilinir ? secili : "";
-  const notu = el("dogrulamaNotu");
+  const notu = el(notId);
   if (notu) {
     notu.hidden = !secili || bilinir;
-    notu.textContent = secili && !bilinir
-      ? `Kayıtlı doğrulama modeli (${secili}) artık yok; doğrulamayı çeviri modeli yapıyor.` : "";
+    notu.textContent = secili && !bilinir ? eksikMetni : "";
   }
 }
 
@@ -203,6 +214,7 @@ export async function loadModelSecim() {
     kaliteSecenekleri = data.kalite_secenekler || [];
     cizKaliteSecim(kaliteSecenekleri, data.kalite_secili || "");
     cizDogrulamaSecim(data.dogrulama_secenekler || [], data.dogrulama_secili || "");
+    cizYedekSecim(data.yedek_secenekler || [], data.yedek_secili || "", data.yedek_varsayilan || "");
   } catch {
     kutu.innerHTML = "";
     const notu = el("modelNotu");
@@ -525,6 +537,22 @@ export function kur() {
     } catch {
       setStatus("Doğrulama modeli kaydedilemedi — sunucuya ulaşılamadı.");
       loadModelSecim(); // yazılamadı: gerçeğe geri dön
+    }
+  });
+
+  el("yedekSecim")?.addEventListener("change", async (ev) => {
+    try {
+      const res = await fetch("/api/settings/yedek-modeli", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: ev.target.value }),
+      });
+      if (!res.ok) throw new Error(`sunucu ${res.status}`);
+      el("yedekNotu").hidden = true;
+      setStatus("Son onarım turu modeli seçildi — sonraki çeviride geçerli.");
+    } catch {
+      setStatus("Yedek model kaydedilemedi — sunucuya ulaşılamadı.");
+      loadModelSecim();
     }
   });
 

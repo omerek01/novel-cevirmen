@@ -1564,6 +1564,11 @@ mevcutları raporlar. Sıklık `sozluk_kapi.kitap_sayaci` sözcük sayacından o
 `sozluk_dogrulama.alinti_gecer` ile karşılaştırılır (tırnak/tire/boşluk/uç noktalama farkı
 katlanır; uydurma alıntı yine geçmez).
 
+**Son onarım turu modeli (2026-12-15):** kalite turları bitince onarılamayan şüpheyi ve kural önerisini
+`translate.onarim_yedek_modeli()` dener: `onarim_yedek_modeli` ayarı (ayarlar ekranı "Son onarım turu",
+`POST /api/settings/yedek-modeli`), boş ya da tanınmıyorsa `ONARIM_YEDEK_VARSAYILAN` = Muse Ember 1.1
+(OpenRouter `:free`). Bedrock kapandığı için Kimi K2.5 (`ONARIM_YEDEK_MODELI`) yalnız seçenek olarak kaldı.
+
 **2026-12-15 öğrenen ekleme düzeni** (canlı ölçüm: 1330 otomatik adayın 255'i silinmişti, otomatik
 doğrulama 12-07'den beri kapalıydı; araştırma: KeywordGacha/LinguaGacha, Smartcat, dinamik örnekleme).
 (1) **Görülme eşiği** `glossary.GORULME_ESIGI=2`: otomatik aday `oneri_bolumleri`nde önerildiği bölümleri

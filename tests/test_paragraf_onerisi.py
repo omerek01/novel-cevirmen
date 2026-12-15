@@ -259,9 +259,26 @@ def test_paragraf_onari_yedek_zincir_ve_kural_kipiyle_calisir(monkeypatch):
     kural = {"desen": __import__("re").compile("cult", 2), "gerekli": [],
              "yasak": [__import__("re").compile("kült")], "aciklama": "cult = tarikat"}
     translate.paragraf_onar(["The cult."], ["Kült."], 0, {}, {}, None, models=("m",), kurallar_=[kural])
-    assert zincirler == [(translate.ONARIM_YEDEK_MODELI,)]
+    assert zincirler == [(translate.ONARIM_YEDEK_VARSAYILAN,)]
     assert gelen["denetim"] is False and gelen["kural_denetimi"](0, "Kült.") == ["cult = tarikat"]
-    assert translate.yedek_zinciri((translate.ONARIM_YEDEK_MODELI,)) is None
+    assert translate.yedek_zinciri((translate.ONARIM_YEDEK_VARSAYILAN,)) is None
+
+
+def test_son_tur_modeli_ayardan_secilir_bilinmeyen_reddedilir():
+    from fastapi.testclient import TestClient
+
+    import server
+
+    c = TestClient(server.app)
+    veri = c.get("/api/settings/model").json()
+    adlar = {m["ad"] for m in veri["yedek_secenekler"]}
+    assert veri["yedek_secili"] == "" and veri["yedek_varsayilan"] in adlar
+    assert translate.ONARIM_YEDEK_MODELI in adlar and "claude-sonnet-5" in adlar
+    assert c.post("/api/settings/yedek-modeli", json={"model": "uydurma"}).status_code == 400
+    assert c.post("/api/settings/yedek-modeli", json={"model": translate.ONARIM_YEDEK_MODELI}).status_code == 200
+    assert translate.yedek_zinciri(("m",)) == (translate.ONARIM_YEDEK_MODELI,)
+    assert c.post("/api/settings/yedek-modeli", json={"model": ""}).json() == {"yedek_secili": ""}
+    assert translate.yedek_zinciri(("m",)) == (translate.ONARIM_YEDEK_VARSAYILAN,)
 
 
 def test_yanlis_alarm_supheyi_duser_ve_alintiyi_kitaba_yazar():
