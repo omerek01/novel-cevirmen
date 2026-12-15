@@ -81,6 +81,9 @@ VERTEX_ETIKETI = "Vertex"
 # (2026-12-14): yazılmayınca bölüm künyesinin süre dökümü ve model listesi boş kalıyordu.
 BEDROCK_KIMLIGI = "bedrock"
 BEDROCK_ETIKETI = "AWS Bedrock"
+# OpenRouter da aynı nedenle (2026-12-15): ücretli Gemma ile çevrilen bölümde süre dökümü boştu.
+OPENROUTER_KIMLIGI = "openrouter"
+OPENROUTER_ETIKETI = "OpenRouter"
 
 ETIKET = {
     BASARI: "başarılı",
@@ -938,6 +941,7 @@ def olaylari_disa_ver(
     etiket = {k: f"Anahtar {i + 1}" for i, k in enumerate(kimlikler)}
     etiket[VERTEX_KIMLIGI] = VERTEX_ETIKETI
     etiket[BEDROCK_KIMLIGI] = BEDROCK_ETIKETI
+    etiket[OPENROUTER_KIMLIGI] = OPENROUTER_ETIKETI
     bolumler = bolumler or {}
     cikti = []
     for o in olaylar:

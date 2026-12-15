@@ -53,7 +53,8 @@ def test_istek_gecit_ucuna_oneksiz_model_ile_gider(monkeypatch):
     assert url == translate.OPENROUTER_URL
     assert kw["headers"]["Authorization"] == "Bearer or_test"
     assert kw["json"]["model"] == "google/gemma-4-31b-it:free"
-    assert kayitlar == []  # Gemini anahtar x model tablosuna girmez
+    # Gemini anahtar satırına değil, kendi sabit kimliğiyle (sıra 0) girer: künye süresi için.
+    assert [k[:2] for k in kayitlar] == [(api_durum.OPENROUTER_KIMLIGI, 0)]
     assert kw["json"]["reasoning"] == {"enabled": False, "exclude": True}  # kullanıcı: düşünme kapalı
     assert kw["json"]["provider"] == {"max_price": {"prompt": 0, "completion": 0}}
 
@@ -86,7 +87,9 @@ def test_dusus_nedeni_gecis_kaydina_yazilir(monkeypatch):
         _fabrika_kullanilmamali, (GEMMA, "explabs/gpt-6-luna:free"), "p")
     assert model == "explabs/gpt-6-luna:free"
     [(tercih, kullanilan, denemeler)] = gecisler
-    assert denemeler == [{"model": GEMMA, "sira": 0, "kod": 429, "sonuc": api_durum.GECICI}]
+    # Her gerçek deneme kendi kaydından tek satır gelir (özet satırı artık eklenmez).
+    assert denemeler and all(d == {"model": GEMMA, "sira": 0, "kod": 429, "sonuc": api_durum.GECICI}
+                             for d in denemeler)
     assert "(HTTP 429)" in api_durum.gecis_ozeti(tercih, kullanilan, denemeler)
 
 

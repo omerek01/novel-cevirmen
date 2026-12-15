@@ -201,6 +201,19 @@ def test_bedrock_istegi_kunye_icin_kaydedilir(monkeypatch):
     assert a[:4] == (api_durum.BEDROCK_KIMLIGI, 0, "bedrock/google.gemma-4-31b", api_durum.BASARI)
 
 
+
+def test_openrouter_istegi_kunye_icin_kaydedilir(monkeypatch):
+    # 2026-12-15: OpenRouter istekleri yazılmadığından ücretli Gemma bölümlerinde süre dökümü boştu.
+    from core import api_durum
+    kayitlar = []
+    monkeypatch.setattr(api_durum, "istek_kaydet", lambda *a, **k: kayitlar.append((a, k)))
+    monkeypatch.setattr(translate, "_akisli_uret",
+                        lambda model, user, system, max_tokens: translate._MetinYanit("tamam", "STOP"))
+    model = "openrouter/google/gemma-4-31b-it"
+    translate._tek_anahtarla_uret(lambda i: None, 0, model, "u", "s", 100)
+    (a, k), = kayitlar
+    assert a[:4] == (api_durum.OPENROUTER_KIMLIGI, 0, model, api_durum.BASARI)
+
 def test_token_sayisi_ve_bitis_nedeni_istek_kaydina_yazilir(monkeypatch, temp_db):
     # 2167'deki 107 sn'lik doğrulama çağrısında token sayısı yoktu; sınıra mı dayandı,
     # Bedrock mu yavaşladı anlaşılamadı. Sayı yalnız `include_usage` istenince gelir.

@@ -5102,9 +5102,9 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         govde["reasoning_effort"] = bilgi["dusunme"]
     govde.update(bilgi.get("ek_govde", {}))
 
-    if saglayici == "bedrock":
-        # Akışlı yanıt token sayısını yalnız istenince son parçada verir (2026-12-14 yoklandı).
-        # Öteki sağlayıcılarda denenmedi; bilinmeyen alanı reddedebilirler.
+    if saglayici in ("bedrock", "openrouter"):
+        # Akışlı yanıt token sayısını yalnız istenince son parçada verir (Bedrock 2026-12-14,
+        # OpenRouter 2026-12-15 yoklandı). Öteki sağlayıcılarda denenmedi; reddedebilirler.
         govde["stream_options"] = {"include_usage": True}
     parcalar: list[str] = []
     bitis = None
@@ -5221,9 +5221,11 @@ def _generate_with_fallback(
             except _Retryable as exc:
                 last_exc = exc
                 dusenler.append(model)
-                if not (gemini_modeli(model) or _vertex_modeli(model)):
-                    # Google dışı halkanın çağrısı anahtar tablosuna yazılmaz; yazılmazsa
-                    # geçiş özeti "Gemma → 3.6" der ama NEDENİ boş kalır (2026-12-11 vakası).
+                if not (gemini_modeli(model) or _vertex_modeli(model)
+                        or _bedrock_modeli(model) or _openrouter_modeli(model)):
+                    # Kayda girmeyen halkanın denemesi burada yazılır; yazılmazsa geçiş özeti
+                    # "Gemma → 3.6" der ama NEDENİ boş kalır (2026-12-11 vakası). Kayda girenler
+                    # (Bedrock, OpenRouter) her isteği zaten yazar; yeniden yazmak çift satırdı.
                     denemeler.append({"model": model, "sira": 0, "kod": getattr(exc, "kod", None), "sonuc": (
                         "anahtar yok" if getattr(exc, "anahtarsiz", False)
                         else api_durum.ANAHTAR if getattr(exc, "anahtar_red", False)
@@ -5462,12 +5464,14 @@ def _tek_anahtarla_uret(
     # satırına karışmamalı ve panelde ayrı kart olarak durur.
     vertex = _vertex_modeli(model)
     bedrock = _bedrock_modeli(model)
+    openrouter = _openrouter_modeli(model)
     kaydet = gemini_modeli(model) or vertex
-    # Bedrock yalnız kayda girer; anahtar reddi dalı Gemini/Vertex'e özgü kalır.
-    kayit_acik = kaydet or bedrock
+    # Bedrock ve OpenRouter yalnız kayda girer; anahtar reddi dalı Gemini/Vertex'e özgü kalır.
+    kayit_acik = kaydet or bedrock or openrouter
     kimlik = (api_durum.VERTEX_KIMLIGI if vertex else api_durum.BEDROCK_KIMLIGI if bedrock
+              else api_durum.OPENROUTER_KIMLIGI if openrouter
               else _anahtar_kimligi(client_factory, indeks))
-    sira = 0 if vertex or bedrock else indeks + 1
+    sira = 0 if vertex or bedrock or openrouter else indeks + 1
 
     def _kayit(sonuc: str, bas: float, kod: int | None = None, **kw) -> None:
         if kayit_acik:
