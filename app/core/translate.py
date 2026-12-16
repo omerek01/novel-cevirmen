@@ -519,6 +519,28 @@ OPENROUTER_UCRETLI_MODELLER["openrouter/qwen/qwen4-35b-a3b"] = {
         },
     },
 }
+# DeepSeek V4.1 Flash'ın iki tarihli sürümü (2026-12-16, kullanıcı isteği): 1017 (17 Ekim) ve
+# 1214 (14 Aralık). İkisinin de `:free`i ve bf16 sağlayıcısı yok; yalnız fp8 sağlayıcılar, tavan
+# o fp8'lerin en ucuzlarını kapsar (0,10/0,30 $/1M), fp4 ve hassasiyetini açıklamayanlar dışarıda.
+for _surum, _saglayicilar in (("1017", ["tenstorrent", "cohere", "stepfun", "deepinfra"]),
+                              ("1214", ["tenstorrent", "stepfun", "pareto-inference", "deepinfra"])):
+    OPENROUTER_UCRETLI_MODELLER[f"openrouter/deepseek/deepseek-v4.1-flash-{_surum}"] = {
+        "etiket": f"DeepSeek V4.1 Flash {_surum} (OpenRouter)",
+        "kisa": f"DeepSeek 4.1 Flash {_surum}",
+        "not": "ÜCRETLİ, OpenRouter kredisinden ~0,005 $/bölüm; yalnız fp8 sağlayıcılar, "
+               "düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        "tekrar": 2,
+        "ek_govde": {
+            "reasoning": {"enabled": False, "exclude": True},
+            "provider": {
+                "order": _saglayicilar,
+                "only": _saglayicilar,
+                "quantizations": ["fp8"],
+                "allow_fallbacks": False,
+                "max_price": {"prompt": 0.10, "completion": 0.30},
+            },
+        },
+    }
 for _ad, _bilgi in OPENROUTER_UCRETLI_MODELLER.items():
     _p = _bilgi["ek_govde"]["provider"]
     assert _p.get("only") and _p.get("allow_fallbacks") is False and _p.get("max_price"), _ad
