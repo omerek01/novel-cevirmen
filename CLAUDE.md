@@ -524,7 +524,8 @@ Soğuma **MODEL BAŞINADIR**: günlük kota model başına ayrı tutulduğu içi
 
 **NVIDIA HALKASI: `z-ai/glm-5.3`, ÜCRETSİZ, ZİNCİRİN SONU — TARİHSEL** (2026-09-26, kullanıcı
 kararı; NVIDIA modeli 2026-10-28'de kaldırdı, 2026-12-11'de zincirden çıktı. NVIDIA bugün
-yalnız seçilebilir Kimi K3.1 Pro'yu taşır). build.nvidia.com'un OpenAI uyumlu ucu, `NVIDIA_API_KEY`. Gerekçe dayanıklılık:
+yalnız seçilebilir modelleri taşır: Kimi K3.1 Pro, 2026-12-17'den beri Nemotron 3 Ultra, GLM-5.3 Flash,
+Step 5 Preview, Qwen4 35B ve Inkling 2 Small). build.nvidia.com'un OpenAI uyumlu ucu, `NVIDIA_API_KEY`. Gerekçe dayanıklılık:
 3.x ile 2.5 ayrı nesil ama AYNI sağlayıcı, Google tarafındaki bir erişim/kota arızası
 hepsini birlikte düşürebilir. Aşağıdaki "Gemini dışı sağlayıcılar kaldırıldı" kararının
 TERSİNE bu halka önce ÖLÇÜLDÜ (`scratch/nvidia_kiyas.py`, 3 gerçek bölüm, tek geçiş,
@@ -1902,7 +1903,7 @@ kalır.
 | `GEMINI2_API_KEY` | Hayır | İKİNCİ anahtar: birincinin kotası dolunca (429) aynı MODELDE devralır. Yoksa sessizce atlanır. Ad esnek — `GEMINI_API_KEY_2` / `GEMINI3_API_KEY`… da tanınır, sıra addaki sayıdan gelir. **Kota PROJE başına olduğu için ayrı bir Google Cloud projesinden alınmadıkça hiçbir şey kazandırmaz** |
 | `SANDBASE_API_KEY` | Hayır | Seçilebilir `sandbase/deepseek/deepseek-v4.1-flash:free` (sandbase.ai, ÜCRETSİZ). Varsayılan zincirde yok, YALNIZ okuyucudan seçilince. Yoksa seçenek anahtarsız sayılıp atlanır |
 | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | Hayır | Seçilebilir Cloudflare Workers AI modelleri (Qwen 3.8 27B, Gemma 4 26B; ücretsiz günlük kota). İkisi birlikte gerekir; biri yoksa seçenekler anahtarsız sayılıp atlanır |
-| `NVIDIA_API_KEY` | Hayır | Seçilebilir Kimi K3.1 Pro (build.nvidia.com, ÜCRETSİZ, kartsız). Zincirde NVIDIA halkası yok (`z-ai/glm-5.3` 2026-12-11'de çıktı). Yoksa seçenek sessizce atlanır |
+| `NVIDIA_API_KEY` | Hayır | Seçilebilir NVIDIA modelleri: Kimi K3.1 Pro, Nemotron 3 Ultra, GLM-5.3 Flash, Step 5, Qwen4 35B, Inkling 2 Small (build.nvidia.com, ÜCRETSİZ, kartsız). Zincirde NVIDIA halkası yok (`z-ai/glm-5.3` 2026-12-11'de çıktı). Yoksa seçenek sessizce atlanır |
 | `VERTEX_PROJE` | Hayır | Vertex halkası (`vertex/gemini-3.6-flash`) için Google Cloud proje kimliği. **ÜCRETLİ** (deneme kredisinden düşer), YALNIZ okuyucudan seçilince. Sır değil — kimlik VM servis hesabı. `VERTEX_KONUM` boşsa `global`. Yoksa halka sessizce atlanır |
 | `CLAUDE_API_KEY` | Hayır | Claude halkaları (`claude-haiku-4-5` · `claude-sonnet-5`). **ÜCRETLİ** ve YALNIZ okuyucudan açıkça seçilince kullanılır — ücretsiz zincir asla buraya inmez. `ANTHROPIC_API_KEY` de tanınır (SDK'nın kanonik adı). Yoksa halka sessizce atlanır |
 | `FETCH_HTTP_FIRST` | Hayır | `0` → düz HTTP yolunu KAPAT, doğrudan tarayıcıya düş. **ACİL ÇIKIŞ**; varsayılan açık. Bölüm sayfalarında CF koruması yok, düz HTTP 1 sn'de çekiyor (tarayıcı yolu aynı bölümde 68 sn) |

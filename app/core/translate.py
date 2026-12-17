@@ -262,6 +262,44 @@ NVIDIA_MODELLER = {
         "not": "Ücretsiz, Google dışı, yavaş. Çeviri kalitesi ölçülmedi.",
         "dusunme": "low",
     },
+    # Kullanıcı kararı (2026-12-17, ücretsiz model araştırması): NVIDIA'nın ücretsiz kataloğundaki
+    # öteki büyük sohbet modelleri, aynı anahtarla. Yalnız seçilince; zincire girmez. Düşünme ayarı
+    # 2026-12-17 tek cümle yoklamasıyla seçildi (her biri üç ayarla denendi, hepsi doğru çevirdi).
+    "nvidia/nemotron-3-ultra-550b-a55b": {
+        "etiket": "Nemotron 3 Ultra 550B (NVIDIA)",
+        "kisa": "Nemotron 3 Ultra",
+        "not": "Ücretsiz, NVIDIA'nın en büyük açık modeli (550B, MoE), yavaş. 2026-09 ölçümünde 3 bölümün "
+               "3'ü hizalı, uzunluk oranı 0,933, bölüm ~200 sn. Düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        # Varsayılanda 150 sn'de yanıt vermedi; `enable_thinking: false` 0 düşünme tokeni.
+        "ek_govde": {"chat_template_kwargs": {"enable_thinking": False}},
+    },
+    "z-ai/glm-5.3-flash": {
+        "etiket": "GLM-5.3 Flash (NVIDIA)",
+        "kisa": "GLM-5.3 Flash",
+        "not": "Ücretsiz, Z.ai'nin hızlı modeli. 2026-09 ölçümünde 3 bölümün yalnız 1'ini 300 sn'de "
+               "çevirdi. Düşünme kapalı; yoğun saatte yavaş. Çeviri kalitesi ölçülmedi.",
+        # `low` 0 düşünme tokeni verdi; `enable_thinking: false` etkisizdi (123 token).
+        "dusunme": "low",
+    },
+    "stepfun-ai/step-5-preview": {
+        "etiket": "Step 5 Preview (NVIDIA)",
+        "kisa": "Step 5 Preview",
+        # Düşünme kapatılamıyor: üç ayarda da tek cümleye ~150 düşünme tokeni.
+        "not": "Ücretsiz, StepFun'un önizleme modeli, düşünmesi kapatılamıyor. Çeviri kalitesi ölçülmedi.",
+    },
+    "qwen/qwen4-35b-a3b": {
+        "etiket": "Qwen4 35B A3B (NVIDIA)",
+        "kisa": "Qwen4 35B",
+        "not": "Ücretsiz, Alibaba'nın hızlı (MoE) modeli; OpenRouter'daki ücretli sürümün aynısı, "
+               "düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        "ek_govde": {"chat_template_kwargs": {"enable_thinking": False}},  # yoklamada 0 düşünme tokeni
+    },
+    "thinkingmachines/inkling-2-small": {
+        "etiket": "Inkling 2 Small (NVIDIA)",
+        "kisa": "Inkling 2 Small",
+        # Düşünme kapatılamıyor: üç ayarda da tek cümleye ~80 düşünme tokeni.
+        "not": "Ücretsiz, Thinking Machines'in küçük modeli, düşünmesi kapatılamıyor. Çeviri kalitesi ölçülmedi.",
+    },
 }
 
 
@@ -383,12 +421,15 @@ EXPLABS_MODELLER = {
         "not": "Ücretsiz plan (günde 1M token), OpenAI'ın verimli modeli; veriler eğitimde kullanılır. "
                "Çeviri kalitesi ölçülmedi.",
     },
-    # Aynı ücretsiz kota. Yoklamada (2026-12-08) tek cümleye ~1.500 düşünme tokeni harcadı;
-    # geçit düşünme ayarını iletmediği için kapatılamıyor, kotayı Luna'dan hızlı tüketir.
-    "explabs/deepseek-v4.1-flash:free": {
-        "etiket": "DeepSeek V4.1 Flash (Experiential Labs)",
-        "kisa": "DeepSeek V4.1 Flash",
-        "not": "Ücretsiz plan (Luna ile ortak günde 1M token), düşünmesi uzun. Çeviri kalitesi ölçülmedi.",
+    # Aynı ücretsiz kota. Soneksiz `deepseek-v4.1-flash:free` 2026-12-17'de katalogdan kalktı
+    # (/v1/models); yerine tarihli 1017 sürümü (kullanıcı kararı). Eski kayıt 2026-12-08'de tek
+    # cümleye ~1.500 düşünme tokeni harcıyordu; 1017'de `reasoning_effort: none` düşünmeyi
+    # kapatıyor (2026-12-17 yoklaması: 0 düşünme tokeni, 2 sn).
+    "explabs/deepseek-v4.1-flash-1017:free": {
+        "etiket": "DeepSeek V4.1 Flash 1017 (Experiential Labs)",
+        "kisa": "DeepSeek V4.1 Flash 1017",
+        "not": "Ücretsiz plan (Luna ile ortak günde 1M token), düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "none",
     },
 }
 
@@ -505,6 +546,19 @@ OPENROUTER_MODELLER = {
         "tekrar": 3,
         "ek_govde": {
             "reasoning": {"effort": "low", "exclude": True},
+            "provider": {"max_price": {"prompt": 0, "completion": 0}},
+        },
+    },
+    # Nemotron 3 Ultra (2026-12-17, kullanıcı kararı): NVIDIA kaydındakinden ayrı ücretsiz kota.
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free": {
+        "etiket": "Nemotron 3 Ultra 550B (OpenRouter)",
+        "kisa": "Nemotron 3 Ultra",
+        "not": "Ücretsiz (günde 50 istek), NVIDIA'nın en büyük açık modeli, düşünme kapalı. "
+               "Çeviri kalitesi ölçülmedi.",
+        "tekrar": 3,
+        "ek_govde": {
+            # 2026-12-17 yoklaması: kapalıyken 0 düşünme tokeni, 1,4 sn.
+            "reasoning": {"enabled": False, "exclude": True},
             "provider": {"max_price": {"prompt": 0, "completion": 0}},
         },
     },

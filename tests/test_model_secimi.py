@@ -85,17 +85,23 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "gemini-3.5-flash",
         "gemini-2.5-flash",
         "moonshotai/kimi-k3.1-pro",  # 2026-12-08: ücretsiz, NVIDIA üzerinden
+        "nvidia/nemotron-3-ultra-550b-a55b",  # 2026-12-17: ücretsiz, NVIDIA kataloğundan
+        "z-ai/glm-5.3-flash",
+        "stepfun-ai/step-5-preview",
+        "qwen/qwen4-35b-a3b",
+        "thinkingmachines/inkling-2-small",
         "sandbase/deepseek/deepseek-v4.1-flash:free",  # 2026-12-07: ücretsiz, SandBase üzerinden
         "orca/tencent/hy4-preview-free",  # 2026-12-08: ücretsiz, OrcaRouter üzerinden
         "orca/tencent/hy3-free",
         "cohere/command-a-translate-08-2025",  # 2026-12-08: ücretsiz deneme anahtarı, Cohere
         "cohere/command-a-plus-05-2026",
         "explabs/gpt-6-luna:free",  # 2026-12-08: ücretsiz plan, Experiential Labs
-        "explabs/deepseek-v4.1-flash:free",
+        "explabs/deepseek-v4.1-flash-1017:free",  # 2026-12-17: soneksiz sürüm katalogdan kalktı
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "openrouter/google/gemma-4-26b-a4b-it:free",
         "openrouter/meta/muse-ember-1.1:free",  # 2026-12-15: ücretsiz, Meta, düşünme düşük
         "openrouter/z-ai/glm-5.3:free",  # 2026-12-15: ücretsiz, Z.ai, kalite denetimi için
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",  # 2026-12-17: ücretsiz, NVIDIA'dan ayrı kota
         "cloudflare/qwen3.8-27b",  # 2026-12-17: ücretsiz günlük kota, Cloudflare, düşünme kapalı
         "cloudflare/gemma-4-26b-a4b-it",
         "openrouter/google/gemma-4-31b-it",  # 2026-12-15: ÜCRETLİ, yalnız OpenInference (bf16)
