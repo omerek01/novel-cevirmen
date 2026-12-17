@@ -84,6 +84,9 @@ BEDROCK_ETIKETI = "AWS Bedrock"
 # OpenRouter da aynı nedenle (2026-12-15): ücretli Gemma ile çevrilen bölümde süre dökümü boştu.
 OPENROUTER_KIMLIGI = "openrouter"
 OPENROUTER_ETIKETI = "OpenRouter"
+# Cloudflare Workers AI da (2026-12-17); günlük ücretsiz kotanın bitişi (3036) burada görünür.
+CLOUDFLARE_KIMLIGI = "cloudflare"
+CLOUDFLARE_ETIKETI = "Cloudflare"
 
 ETIKET = {
     BASARI: "başarılı",
@@ -942,6 +945,7 @@ def olaylari_disa_ver(
     etiket[VERTEX_KIMLIGI] = VERTEX_ETIKETI
     etiket[BEDROCK_KIMLIGI] = BEDROCK_ETIKETI
     etiket[OPENROUTER_KIMLIGI] = OPENROUTER_ETIKETI
+    etiket[CLOUDFLARE_KIMLIGI] = CLOUDFLARE_ETIKETI
     bolumler = bolumler or {}
     cikti = []
     for o in olaylar:

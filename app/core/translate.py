@@ -398,6 +398,50 @@ def _explabs_modeli(model: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# CLOUDFLARE WORKERS AI — ÜCRETSİZ GÜNLÜK KOTA, GOOGLE DIŞI, YALNIZ SEÇİLİNCE (2026-12-17)
+# ---------------------------------------------------------------------------
+# Kullanıcı kararı. Ücretsiz plan: günde 10.000 Neuron, bütün modellerde ORTAK, 00:00 UTC'de
+# (03:00 TR) sıfırlanır; metin üretiminde dakikada 300 istek. Neuron = girdi + çıktı tokeni x
+# modelin milyon token fiyatı (1.000 Neuron = 0,011 $). Kota bitince 429 + iç kod 3036 döner ve
+# ücrete DÖNMEZ (ücretsiz planda fatura yok); 429 + 3040 ise geçici kapasite. Ücretli plan
+# isteyen modeller (Kimi, GLM-5.x, DeepSeek V4) ücretsiz hesapta 403 verir: listeye girmezler.
+# Workers AI içeriği eğitimde kullanmaz, standart istekte saklamaz (platform/data-usage).
+# Uç hesaba özgüdür: hesap kimliği URL'dedir. Çeviri kalitesi ÖLÇÜLMEDİ.
+# Yoklama (2026-12-17, tek cümle): akış + JSON kipi + `include_usage` çalışıyor, kullanımda
+# `neurons` alanı geliyor. İki model de varsayılanda düşünüyor; `reasoning_effort` kapatmıyor
+# (Qwen "none"a 400, Gemma yok sayıyor), `enable_thinking: false` kapatıyor: çıktı 105 -> 22
+# token, Neuron ~4 kat az. Düşünmesiz gönderilir. `@cf/cloudflare/clef-2` sohbet modeli
+# DEĞİL ("model, state, questions" ister, 400): çeviriye konmaz.
+CLOUDFLARE_ANAHTAR_ENVLERI = ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_KEY", "CF_API_TOKEN")
+CLOUDFLARE_HESAP_ENVLERI = ("CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID")
+CLOUDFLARE_URL = "https://api.cloudflare.com/client/v4/accounts/{hesap}/ai/v1/chat/completions"
+CLOUDFLARE_ONEKI = "cloudflare/"
+_CLOUDFLARE_DUSUNMESIZ = {"chat_template_kwargs": {"enable_thinking": False}}
+CLOUDFLARE_MODELLER = {
+    "cloudflare/qwen3.8-27b": {
+        "api_model": "@cf/qwen/qwen3.8-27b",
+        "etiket": "Qwen 3.8 27B (Cloudflare)",
+        "kisa": "Qwen 3.8 27B",
+        "not": "Ücretsiz günlük kota, düşünme kapalı; çıktısı pahalı, kota tek başına ~11 bölüme "
+               "yeter. Çeviri kalitesi ölçülmedi.",
+        "ek_govde": _CLOUDFLARE_DUSUNMESIZ,
+    },
+    "cloudflare/gemma-4-26b-a4b-it": {
+        "api_model": "@cf/google/gemma-4-26b-a4b-it",
+        "etiket": "Gemma 4 26B (Cloudflare)",
+        "kisa": "Gemma 4 26B",
+        "not": "Ücretsiz günlük kota (~88 bölüm), düşünme kapalı; Google ve OpenRouter'dan ayrı "
+               "havuz. Çeviri kalitesi ölçülmedi.",
+        "ek_govde": _CLOUDFLARE_DUSUNMESIZ,
+    },
+}
+
+
+def _cloudflare_modeli(model: str | None) -> bool:
+    return bool(model) and model in CLOUDFLARE_MODELLER
+
+
+# ---------------------------------------------------------------------------
 # OPENROUTER — YALNIZ `:free` MODELLER, GOOGLE DIŞI GEÇİT, YALNIZ SEÇİLİNCE (2026-12-11)
 # ---------------------------------------------------------------------------
 # Kullanıcı isteği: Gemma 4 31B'nin OpenRouter üzerinden ücretsiz sürümü (Gemini API'deki
@@ -886,6 +930,7 @@ def gemini_modeli(model: str | None) -> bool:
         and not _orca_modeli(model)
         and not _cohere_modeli(model)
         and not _explabs_modeli(model)
+        and not _cloudflare_modeli(model)
         and not _openrouter_modeli(model)
         and not _bedrock_modeli(model)
         and model != WAYFINDER_MODELI
@@ -927,6 +972,24 @@ def cohere_anahtari() -> str:
 
 def explabs_anahtari() -> str:
     for ad in EXPLABS_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger:
+            return deger
+    return ""
+
+
+def cloudflare_anahtari() -> str:
+    """Token YALNIZ hesap kimliğiyle işe yarar (uç hesaba özgü): biri eksikse ikisi de yok sayılır."""
+    hesap = cloudflare_hesabi()
+    for ad in CLOUDFLARE_ANAHTAR_ENVLERI:
+        deger = (os.getenv(ad) or "").strip()
+        if deger and hesap:
+            return deger
+    return ""
+
+
+def cloudflare_hesabi() -> str:
+    for ad in CLOUDFLARE_HESAP_ENVLERI:
         deger = (os.getenv(ad) or "").strip()
         if deger:
             return deger
@@ -1043,6 +1106,7 @@ GRUP_SANDBASE = "SandBase · ücretsiz"
 GRUP_ORCA = "OrcaRouter · ücretsiz"
 GRUP_COHERE = "Cohere · ücretsiz deneme"
 GRUP_EXPLABS = "Experiential Labs · ücretsiz"
+GRUP_CLOUDFLARE = "Cloudflare · ücretsiz (günlük kota)"
 GRUP_OPENROUTER = "OpenRouter · ücretsiz"
 GRUP_OPENROUTER_UCRETLI = "OpenRouter · kredi (ücretli)"
 GRUP_BEDROCK = "Bedrock · AWS kredisi (ücretli)"
@@ -1068,6 +1132,7 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_COHERE) for ad, b in COHERE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_EXPLABS) for ad, b in EXPLABS_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_OPENROUTER) for ad, b in OPENROUTER_MODELLER.items())
+    + tuple(_secenek(ad, b, GRUP_CLOUDFLARE) for ad, b in CLOUDFLARE_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_OPENROUTER_UCRETLI, True)
             for ad, b in OPENROUTER_UCRETLI_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_BEDROCK, True) for ad, b in BEDROCK_MODELLER.items()
@@ -1232,6 +1297,7 @@ def anahtar_degiskenleri() -> list[str]:
         for ad in CLAUDE_ANAHTAR_ENVLERI + NVIDIA_ANAHTAR_ENVLERI + SANDBASE_ANAHTAR_ENVLERI
         + ORCA_ANAHTAR_ENVLERI + COHERE_ANAHTAR_ENVLERI + EXPLABS_ANAHTAR_ENVLERI
         + OPENROUTER_ANAHTAR_ENVLERI + BEDROCK_ANAHTAR_ENVLERI
+        + CLOUDFLARE_ANAHTAR_ENVLERI + CLOUDFLARE_HESAP_ENVLERI
         + (VERTEX_PROJE_ENV,)
         if (os.getenv(ad) or "").strip()
     ]
@@ -1609,6 +1675,8 @@ def motor_adi(model: str | None) -> str | None:
             return "cohere"
         if _explabs_modeli(m):
             return "explabs"
+        if _cloudflare_modeli(m):
+            return "cloudflare"
         if _openrouter_modeli(m):
             return "openrouter"
         if _bedrock_modeli(m):
@@ -1635,6 +1703,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
         or bool(orca_anahtari())
         or bool(cohere_anahtari())
         or bool(explabs_anahtari())
+        or bool(cloudflare_anahtari())
         or bool(openrouter_anahtari())
         or bool(bedrock_anahtari())
         or bool(vertex_projesi())
@@ -5187,6 +5256,10 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     elif _explabs_modeli(model):
         saglayici, url, oneki, modeller = "explabs", EXPLABS_URL, EXPLABS_ONEKI, EXPLABS_MODELLER
         anahtar = explabs_anahtari()
+    elif _cloudflare_modeli(model):
+        saglayici, oneki, modeller = "cloudflare", CLOUDFLARE_ONEKI, CLOUDFLARE_MODELLER
+        url = CLOUDFLARE_URL.format(hesap=cloudflare_hesabi())
+        anahtar = cloudflare_anahtari()
     elif _openrouter_modeli(model):
         saglayici, url, oneki = "openrouter", OPENROUTER_URL, OPENROUTER_ONEKI
         modeller = {**OPENROUTER_MODELLER, **OPENROUTER_UCRETLI_MODELLER}
@@ -5224,9 +5297,10 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         govde["reasoning_effort"] = bilgi["dusunme"]
     govde.update(bilgi.get("ek_govde", {}))
 
-    if saglayici in ("bedrock", "openrouter"):
+    if saglayici in ("bedrock", "openrouter", "cloudflare"):
         # Akışlı yanıt token sayısını yalnız istenince son parçada verir (Bedrock 2026-12-14,
-        # OpenRouter 2026-12-15 yoklandı). Öteki sağlayıcılarda denenmedi; reddedebilirler.
+        # OpenRouter 2026-12-15, Cloudflare 2026-12-17 yoklandı). Öteki sağlayıcılarda
+        # denenmedi; reddedebilirler.
         govde["stream_options"] = {"include_usage": True}
     parcalar: list[str] = []
     bitis = None
@@ -5249,8 +5323,12 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
                     atla.detay = f"{model}: {saglayici} anahtarı reddedildi (HTTP {kod})"
                     raise atla
                 if kod == 429 or kod >= 500:
-                    hata = _KodluHata(503, f"{saglayici} {kod}")
+                    # Cloudflare 3036 = günlük ücretsiz kota bitti (3040 geçici kapasite): sebep söylensin.
+                    gunluk = saglayici == "cloudflare" and "3036" in yanit.text
+                    hata = _KodluHata(503, f"{saglayici} {kod}" + (
+                        ": günlük ücretsiz kota (10.000 Neuron) doldu, 03:00'te yenilenir" if gunluk else ""))
                     hata.asil_kod = kod  # geçiş özeti gerçek kodu söylesin (429 ≠ 503)
+                    hata.gunluk_kota = gunluk
                     raise hata
                 raise _KodluHata(404, f"{saglayici} {kod}: {yanit.text[:200]}")
             for satir in yanit.iter_lines():
@@ -5343,8 +5421,8 @@ def _generate_with_fallback(
             except _Retryable as exc:
                 last_exc = exc
                 dusenler.append(model)
-                if not (gemini_modeli(model) or _vertex_modeli(model)
-                        or _bedrock_modeli(model) or _openrouter_modeli(model)):
+                if not (gemini_modeli(model) or _vertex_modeli(model) or _bedrock_modeli(model)
+                        or _openrouter_modeli(model) or _cloudflare_modeli(model)):
                     # Kayda girmeyen halkanın denemesi burada yazılır; yazılmazsa geçiş özeti
                     # "Gemma → 3.6" der ama NEDENİ boş kalır (2026-12-11 vakası). Kayda girenler
                     # (Bedrock, OpenRouter) her isteği zaten yazar; yeniden yazmak çift satırdı.
@@ -5460,7 +5538,7 @@ def _generate_once_with_retry(
         return _tek_anahtarla_uret(
             client_factory, 0, model, user, system, max_tokens
         )
-    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model) or _openrouter_modeli(model) or _bedrock_modeli(model):
+    if _nvidia_modeli(model) or _sandbase_modeli(model) or _orca_modeli(model) or _cohere_modeli(model) or _explabs_modeli(model) or _openrouter_modeli(model) or _bedrock_modeli(model) or _cloudflare_modeli(model):
         # Tek anahtar, TEK deneme: başarısız bir NVIDIA denemesi dakikalar
         # sürebiliyor (ölçüm: 600 sn zaman aşımları). Toplu çeviri kendi
         # geri-çekilmeli tekrarını zaten yapıyor. İstisna: modeli `tekrar` diyen sağlayıcı.
@@ -5587,13 +5665,15 @@ def _tek_anahtarla_uret(
     vertex = _vertex_modeli(model)
     bedrock = _bedrock_modeli(model)
     openrouter = _openrouter_modeli(model)
+    cloudflare = _cloudflare_modeli(model)
     kaydet = gemini_modeli(model) or vertex
-    # Bedrock ve OpenRouter yalnız kayda girer; anahtar reddi dalı Gemini/Vertex'e özgü kalır.
-    kayit_acik = kaydet or bedrock or openrouter
+    # Bedrock, OpenRouter ve Cloudflare yalnız kayda girer; anahtar reddi dalı Gemini/Vertex'e özgü kalır.
+    kayit_acik = kaydet or bedrock or openrouter or cloudflare
     kimlik = (api_durum.VERTEX_KIMLIGI if vertex else api_durum.BEDROCK_KIMLIGI if bedrock
               else api_durum.OPENROUTER_KIMLIGI if openrouter
+              else api_durum.CLOUDFLARE_KIMLIGI if cloudflare
               else _anahtar_kimligi(client_factory, indeks))
-    sira = 0 if vertex or bedrock or openrouter else indeks + 1
+    sira = 0 if vertex or bedrock or openrouter or cloudflare else indeks + 1
 
     def _kayit(sonuc: str, bas: float, kod: int | None = None, **kw) -> None:
         if kayit_acik:
@@ -5677,7 +5757,8 @@ def _tek_anahtarla_uret(
                 atla.detay = f"{model} (anahtar #{indeks + 1}): {exc}"
                 raise atla from exc
             if code in RETRY_CODES:
-                _kayit(api_durum.GECICI, bas, kayit_kodu)
+                _kayit(api_durum.KOTA_GUNLUK if getattr(exc, "gunluk_kota", False) else api_durum.GECICI,
+                       bas, kayit_kodu)
                 # Süre aşımı (Vertex 504) aynı modelde tekrarlanmaz: model o isteği o
                 # sürede bitiremiyor; argonda 3 deneme ~15 dk ve 3 ücretli çağrıydı.
                 if attempt < tekrar_sayisi - 1 and kayit_kodu != 504:

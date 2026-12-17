@@ -96,6 +96,8 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "openrouter/google/gemma-4-26b-a4b-it:free",
         "openrouter/meta/muse-ember-1.1:free",  # 2026-12-15: ücretsiz, Meta, düşünme düşük
         "openrouter/z-ai/glm-5.3:free",  # 2026-12-15: ücretsiz, Z.ai, kalite denetimi için
+        "cloudflare/qwen3.8-27b",  # 2026-12-17: ücretsiz günlük kota, Cloudflare, düşünme kapalı
+        "cloudflare/gemma-4-26b-a4b-it",
         "openrouter/google/gemma-4-31b-it",  # 2026-12-15: ÜCRETLİ, yalnız OpenInference (bf16)
         "openrouter/qwen/qwen4-35b-a3b",  # 2026-12-15: ÜCRETLİ, önce bf16 (Featherless), sonra fp8
         "openrouter/deepseek/deepseek-v4.1-flash-1017",  # 2026-12-16: ÜCRETLİ, yalnız fp8

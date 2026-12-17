@@ -20,6 +20,8 @@ test("ham model kimliği okunur ada döner, ücretli olan işaretlenir", () => {
   assert.equal(modelAdi("gemma-4-26b-a4b-it"), "Gemma 4 26B");
   assert.equal(modelAdi("openrouter/google/gemma-4-26b-a4b-it:free"), "Gemma 4 26B (OpenRouter)");
   assert.equal(modelAdi("openrouter/meta/muse-ember-1.1:free"), "Muse Ember 1.1 (OpenRouter)");
+  assert.equal(modelAdi("cloudflare/gemma-4-26b-a4b-it"), "Gemma 4 26B (Cloudflare)");
+  assert.equal(modelAdi("cloudflare/qwen3.8-27b"), "Qwen3.8 27B (Cloudflare)");
   assert.equal(modelAdi("bedrock/google.gemma-4-31b"), "Gemma 4 31B (Bedrock)");
   assert.equal(modelAdi("bedrock/google.gemma-4-26b-a4b"), "Gemma 4 26B (Bedrock)");
   assert.equal(modelAdi("bedrock/google.gemma-4-e2b"), "Gemma 4 E2B (Bedrock)");

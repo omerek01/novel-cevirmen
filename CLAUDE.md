@@ -555,6 +555,16 @@ fiyat 0/0. Düşünme KAPALI gönderilir (`thinking: {"type": "disabled"}`): aç
 bölümün analiz adımı 480 sn tavanını aştı (aynı model NVIDIA'da da 150 sn'de içerik
 üretmemişti, yukarıda); `reasoning_effort` ve `reasoning.enabled=false` etkisiz. Künyede motor `sandbase`. Testler `tests/test_sandbase.py`.
 
+**CLOUDFLARE WORKERS AI: `cloudflare/qwen3.8-27b`, `cloudflare/gemma-4-26b-a4b-it`, ÜCRETSİZ GÜNLÜK KOTA, YALNIZ SEÇİLİNCE**
+(2026-12-17, kullanıcı isteği; çeviri, kalite denetimi ve sözlük doğrulaması listelerinin üçünde).
+Uç hesaba özgü (`CLOUDFLARE_URL`, hesap kimliği URL'de): `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`,
+biri eksikse ikisi de yok sayılır. Kota günde 10.000 Neuron, iki modelde ORTAK, 00:00 UTC'de yenilenir;
+bitince 429 + iç kod 3036 döner (ücrete dönmez) ve `api_durum`'a "günlük kota" diye, 3040 (kapasite)
+"geçici hata" diye yazılır. Kendi kimliğiyle (`cloudflare`, sıra 0) ve token sayısıyla kaydedilir.
+Düşünme `chat_template_kwargs.enable_thinking=false` ile KAPALI (`reasoning_effort` kapatmıyor);
+`@cf/cloudflare/clef-2` sohbet modeli değil (400), ücretli plan isteyen modeller (Kimi, GLM-5.x,
+DeepSeek V4) ücretsiz hesapta 403 verir: ikisi de listeye konmaz. Testler `tests/test_cloudflare.py`.
+
 **VERTEX HALKASI: `vertex/gemini-3.6-flash`, ÜCRETLİ, YALNIZ SEÇİLİNCE** (2026-09-26,
 kullanıcı kararı). Google Cloud deneme kredisi (~300 $ / 14.440 ₺, 90 gün, hesap
 2026-09-11'de açıldı → ~2026-12-10'a kadar) AI Studio anahtarlarına HARCANAMIYOR: 2 Mart
@@ -1882,6 +1892,7 @@ kalır.
 | `GEMINI_API_KEY` | Evet | Zincirin BİRİNCİ anahtarı (yalnız yeni çeviri için; cache isabeti gerektirmez) |
 | `GEMINI2_API_KEY` | Hayır | İKİNCİ anahtar: birincinin kotası dolunca (429) aynı MODELDE devralır. Yoksa sessizce atlanır. Ad esnek — `GEMINI_API_KEY_2` / `GEMINI3_API_KEY`… da tanınır, sıra addaki sayıdan gelir. **Kota PROJE başına olduğu için ayrı bir Google Cloud projesinden alınmadıkça hiçbir şey kazandırmaz** |
 | `SANDBASE_API_KEY` | Hayır | Seçilebilir `sandbase/deepseek/deepseek-v4.1-flash:free` (sandbase.ai, ÜCRETSİZ). Varsayılan zincirde yok, YALNIZ okuyucudan seçilince. Yoksa seçenek anahtarsız sayılıp atlanır |
+| `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` | Hayır | Seçilebilir Cloudflare Workers AI modelleri (Qwen 3.8 27B, Gemma 4 26B; ücretsiz günlük kota). İkisi birlikte gerekir; biri yoksa seçenekler anahtarsız sayılıp atlanır |
 | `NVIDIA_API_KEY` | Hayır | Seçilebilir Kimi K3.1 Pro (build.nvidia.com, ÜCRETSİZ, kartsız). Zincirde NVIDIA halkası yok (`z-ai/glm-5.3` 2026-12-11'de çıktı). Yoksa seçenek sessizce atlanır |
 | `VERTEX_PROJE` | Hayır | Vertex halkası (`vertex/gemini-3.6-flash`) için Google Cloud proje kimliği. **ÜCRETLİ** (deneme kredisinden düşer), YALNIZ okuyucudan seçilince. Sır değil — kimlik VM servis hesabı. `VERTEX_KONUM` boşsa `global`. Yoksa halka sessizce atlanır |
 | `CLAUDE_API_KEY` | Hayır | Claude halkaları (`claude-haiku-4-5` · `claude-sonnet-5`). **ÜCRETLİ** ve YALNIZ okuyucudan açıkça seçilince kullanılır — ücretsiz zincir asla buraya inmez. `ANTHROPIC_API_KEY` de tanınır (SDK'nın kanonik adı). Yoksa halka sessizce atlanır |

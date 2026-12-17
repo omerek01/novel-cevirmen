@@ -27,6 +27,7 @@ export function modelAdi(ham) {
     .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
     .join(" ");
   if (ad.startsWith("openrouter/")) return `${kisa} (OpenRouter)`; // aynı model Gemini'de de var
+  if (ad.startsWith("cloudflare/")) return `${kisa} (Cloudflare)`; // Gemma 4 26B üç yoldan da var
   if (ad.startsWith("bedrock/")) return `${kisa} (Bedrock${onarimli ? ", Gemma onarımlı" : ""})`; // AWS kredisinden
   return ucretli ? `${kisa} (ücretli)` : kisa;
 }
