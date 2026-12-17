@@ -1579,6 +1579,15 @@ katlanır; uydurma alıntı yine geçmez).
 `POST /api/settings/yedek-modeli`), boş ya da tanınmıyorsa `ONARIM_YEDEK_VARSAYILAN` = Muse Ember 1.1
 (OpenRouter `:free`). Bedrock kapandığı için Kimi K2.5 (`ONARIM_YEDEK_MODELI`) yalnız seçenek olarak kaldı.
 
+**Paragraf onarım modeli (2026-12-17, kullanıcı isteği):** paragrafı yeniden yazan her yol
+`translate.paragraf_onarim_zinciri(zincir)` ile seçili modeli öne alır: kalite onarımı (`kalite_onarimi`
+aşaması; denetim, doğrulama ve karşılaştırma kalite zincirinde kalır), kalıntı/alfabe/sözlük/karşılık/sayı
+ve anlam onarımı, okurun paragraf önerisi (`yeniden` kipi zinciri, `onar` kipinin onarım aşaması) ve kuralın
+eski bölümlere uygulanması. Ayar `paragraf_onarim_modeli` (ayarlar ekranı "Paragraf onarımı",
+`POST /api/settings/onarim-modeli`, seçenekler `kalite_secenekleri()`); boş ya da tanınmıyorsa zincir aynen
+kalır (kalite onarımını kalite modeli, ötekileri çeviri modeli yapar). Seçili model önde, eski zincir yedekte.
+Son tur ayrı (`yedek_zinciri`), terim çıkarma (`_terimleri_ayri_cikar`) etkilenmez. Testler `tests/test_paragraf_onerisi.py`.
+
 **2026-12-15 öğrenen ekleme düzeni** (canlı ölçüm: 1330 otomatik adayın 255'i silinmişti, otomatik
 doğrulama 12-07'den beri kapalıydı; araştırma: KeywordGacha/LinguaGacha, Smartcat, dinamik örnekleme).
 (1) **Görülme eşiği** `glossary.GORULME_ESIGI=2`: otomatik aday `oneri_bolumleri`nde önerildiği bölümleri

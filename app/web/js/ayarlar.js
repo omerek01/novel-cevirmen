@@ -143,6 +143,12 @@ export function cizKaliteSecim(secenekler, secili) {
     `Kayıtlı kalite modeli (${secili}) artık yok; denetimi çeviri modeli yapıyor.`);
 }
 
+/* Paragraf onarımı: boşsa kalite onarımını kalite modeli, ötekileri çeviri modeli yapar. */
+export function cizOnarimSecim(secenekler, secili) {
+  cizSecimListesi("onarimSecim", "onarimNotu", secenekler, secili, "Kalite / çeviri modeli",
+    `Kayıtlı onarım modeli (${secili}) artık yok; onarımı kalite ya da çeviri modeli yapıyor.`);
+}
+
 /* Sözlük doğrulama modeli: açılır liste (seçenek çok). Kayıtlı ad listede yoksa
    (model kaldırıldı) not görünür: doğrulama sessizce çeviri modeline düşmüş olur. */
 export function cizDogrulamaSecim(secenekler, secili) {
@@ -202,6 +208,7 @@ export async function loadModelSecim() {
     modelSecenekleri = data.secenekler || [];
     cizModelSecim(data.secili);
     cizKaliteSecim(data.kalite_secenekler || [], data.kalite_secili || "");
+    cizOnarimSecim(data.kalite_secenekler || [], data.onarim_secili || ""); // aynı liste
     cizDogrulamaSecim(data.dogrulama_secenekler || [], data.dogrulama_secili || "");
     cizYedekSecim(data.yedek_secenekler || [], data.yedek_secili || "", data.yedek_varsayilan || "");
   } catch {
@@ -505,6 +512,22 @@ export function kur() {
       setStatus("Kalite denetimi modeli seçildi — yeni çevrilen bölümlerde geçerli.");
     } catch {
       setStatus("Kalite modeli kaydedilemedi — sunucuya ulaşılamadı.");
+      loadModelSecim(); // yazılamadı: gerçeğe geri dön
+    }
+  });
+
+  el("onarimSecim")?.addEventListener("change", async (ev) => {
+    try {
+      const res = await fetch("/api/settings/onarim-modeli", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: ev.target.value }),
+      });
+      if (!res.ok) throw new Error(`sunucu ${res.status}`);
+      el("onarimNotu").hidden = true;
+      setStatus("Paragraf onarımı modeli seçildi — sonraki onarımda geçerli.");
+    } catch {
+      setStatus("Onarım modeli kaydedilemedi — sunucuya ulaşılamadı.");
       loadModelSecim(); // yazılamadı: gerçeğe geri dön
     }
   });

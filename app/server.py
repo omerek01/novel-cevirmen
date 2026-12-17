@@ -1523,6 +1523,7 @@ def paragraf_onerisi(req: ParagrafOneriRequest) -> dict:
                 # Önceki iki Türkçe paragraf bağlam olur (bölüm ortasında sahne kopmasın).
                 sonuc = translate_mod.translate_chapter(
                     en[req.sira], API_KEY, glossary=sozluk, kosullar=kosullar,
+                    models=translate_mod.paragraf_onarim_zinciri(translate_mod.secili_zincir()),
                     prev_context="\n\n".join(tr[max(0, req.sira - 2):req.sira]),
                     bolum_no=bolum.get("chapter_no"), book_slug=slug, bolum_url=req.url,
                     hafif=True)
@@ -1737,6 +1738,8 @@ def get_ceviri_modeli() -> dict:
         # Boş = denetimi çeviri modeli yapar.
         "kalite_secili": settings.get(translate_mod.KALITE_AYAR_ANAHTARI, "") or "",
         "kalite_secenekler": translate_mod.kalite_secenekleri(),
+        # Paragrafı yeniden yazan model; seçenekler kalite listesiyle aynı. Boş = eski düzen.
+        "onarim_secili": settings.get(translate_mod.PARAGRAF_ONARIM_AYAR_ANAHTARI, "") or "",
         # Boş = sözlük doğrulamasını çeviri modeli yapar. Kayıtlı ad artık tanınmıyorsa
         # (model kaldırıldı) ekran bunu söyler; sessizce çeviri modeline düşüldüğü görünür.
         "dogrulama_secili": settings.get(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "") or "",
@@ -1770,6 +1773,16 @@ def set_kalite_modeli(req: CeviriModeliRequest) -> dict:
         raise HTTPException(status_code=400, detail="Bilinmeyen kalite modeli.")
     settings.set(translate_mod.KALITE_AYAR_ANAHTARI, req.model)
     return {"kalite_secili": req.model}
+
+
+@app.post("/api/settings/onarim-modeli")
+def set_onarim_modeli(req: CeviriModeliRequest) -> dict:
+    """Paragrafları yeniden yazan modeli seç; boş ad eski düzene döner."""
+    try:
+        translate_mod.paragraf_onarim_modeli_ayarla(req.model)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Bilinmeyen onarım modeli.")
+    return {"onarim_secili": req.model}
 
 
 @app.post("/api/settings/dogrulama-modeli")

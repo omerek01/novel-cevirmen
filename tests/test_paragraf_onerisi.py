@@ -379,3 +379,76 @@ def test_kural_listesi_ve_silme():
     alarm = v["yanlis_alarmlar"][0]["id"]
     assert _client().delete(f"/api/book/paragraf-kitap/kurallar/{alarm}").status_code == 200
     assert kalip_kurali.geri_bildirim("paragraf-kitap")["yanlis_alarmlar"] == []
+
+
+# --- Paragraf onarım modeli (2026-12-17, kullanıcı isteği: kalite ve doğrulama gibi ayrı seçilsin) ---
+SONNET, SONNET_AWS = "claude-sonnet-5", "bedrock/anthropic.claude-sonnet-5"
+
+
+def test_paragraf_onarim_modeli_secilince_onde_eski_zincir_yedekte():
+    z = ("m1", "m2")
+    assert translate.paragraf_onarim_zinciri(z) == z  # seçim yok: eski düzen
+    translate._ayarlar.set(translate.PARAGRAF_ONARIM_AYAR_ANAHTARI, "uydurma")
+    assert translate.paragraf_onarim_zinciri(z) == z  # tanınmayan kayıt yok sayılır
+    translate.paragraf_onarim_modeli_ayarla(SONNET)
+    assert translate.paragraf_onarim_zinciri(z) == (SONNET, "m1", "m2")
+    assert translate.paragraf_onarim_zinciri((SONNET, "m1")) == (SONNET, "m1")  # tekrar yok
+    with pytest.raises(ValueError):
+        translate.paragraf_onarim_modeli_ayarla("uydurma")
+
+
+def test_onarim_modeli_ucu_kaydeder_bilinmeyeni_reddeder():
+    c = _client()
+    assert c.get("/api/settings/model").json()["onarim_secili"] == ""
+    assert c.post("/api/settings/onarim-modeli", json={"model": "uydurma"}).status_code == 400
+    assert c.post("/api/settings/onarim-modeli", json={"model": SONNET}).json() == {"onarim_secili": SONNET}
+    assert c.get("/api/settings/model").json()["onarim_secili"] == SONNET
+    assert c.post("/api/settings/onarim-modeli", json={"model": ""}).status_code == 200
+    assert translate.paragraf_onarim_zinciri(("m",)) == ("m",)
+
+
+def test_yeniden_oneri_secili_onarim_modeliyle_cevirir(monkeypatch):
+    _bolum()
+    gorulen = {}
+    monkeypatch.setattr(translate, "translate_chapter", lambda text, k, **kw: gorulen.update(
+        models=kw.get("models")) or {"translation": "X", "model": "m"})
+    translate.paragraf_onarim_modeli_ayarla(SONNET)
+    _client().post("/api/chapter/paragraf/oneri", json={"url": URL, "sira": 1})
+    assert gorulen["models"] == tuple(dict.fromkeys((SONNET, *translate.secili_zincir())))
+
+
+def test_paragraf_onarinda_yalniz_onarim_secili_modele_gider(monkeypatch):
+    from core import ceviri_kalite
+    zincirler = []
+
+    def sahte(tr, en, sozluk, kosul, uret, kabul, **k):
+        for asama in ("kalite_denetimi", "kalite_onarimi", "kalite_dogrulama"):
+            uret("{}", "s", asama)
+        return {"supheli": [], "onarim_modeli": None, "durum": "denetlendi"}
+    monkeypatch.setattr(ceviri_kalite, "denetle_ve_onar", sahte)
+    monkeypatch.setattr(translate, "_gemini_fabrikasi", lambda k: None)
+    monkeypatch.setattr(translate, "_izli_uret", lambda f, z, *a, **k: zincirler.append(z) or ("{}", "m"))
+    translate.paragraf_onarim_modeli_ayarla(SONNET)
+    translate.paragraf_onar(["One."], ["Bir."], 0, {}, {}, None, models=("m",))
+    assert zincirler == [("m",), (SONNET, "m"), ("m",)]
+
+
+def test_bolum_cevirisinde_onarimlar_secili_modelle_denetim_kalite_modeliyle(monkeypatch):
+    from core import ceviri_kalite
+    _Tur(monkeypatch)
+    monkeypatch.setenv("CEVIRI_ANALIZ", "0")
+    kalite_zincirleri, kalinti_zincirleri = [], []
+
+    def kalite(tr, en, sozluk, kosul, uret, kabul, **k):
+        for asama in ("kalite_denetimi", "kalite_onarimi"):
+            uret("{}", "s", asama)
+        return {"durum": "temiz", "supheli": [], "onarim_modelleri": []}
+    monkeypatch.setattr(ceviri_kalite, "denetle_ve_onar", kalite)
+    monkeypatch.setattr(translate, "_izli_uret", lambda f, z, *a, **k: kalite_zincirleri.append(z) or ("{}", "m"))
+    monkeypatch.setattr(translate, "ingilizce_kalinti", lambda *a, **k: {0: ["friend"]})
+    monkeypatch.setattr(translate, "_kalintiyi_onar", lambda f, z, *a, **k: kalinti_zincirleri.append(z) or {})
+    translate._ayarlar.set(translate.KALITE_AYAR_ANAHTARI, SONNET)
+    translate.paragraf_onarim_modeli_ayarla(SONNET_AWS)
+    translate.translate_chapter("Hello my friend, how are you.", "anahtar", models=("m",))
+    assert kalinti_zincirleri == [(SONNET_AWS, "m")]
+    assert kalite_zincirleri == [(SONNET, "m"), (SONNET_AWS, SONNET, "m")]

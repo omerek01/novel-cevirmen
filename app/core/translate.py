@@ -1231,13 +1231,36 @@ def kalite_secenekleri() -> list[dict]:
             + [{"ad": m["ad"], "etiket": m["etiket"]} for m in SECILEBILIR_MODELLER])
 
 
-def kalite_zinciri(models: tuple[str, ...]) -> tuple[str, ...]:
+def _secimli_zincir(anahtar: str, models) -> tuple[str, ...]:
+    """Ayarda seçili ayrı model önde, verilen zincir yedekte; boş ya da tanınmayan seçim zinciri değiştirmez."""
     try:
-        ayri = (_ayarlar.get(KALITE_AYAR_ANAHTARI, "") or "").strip()
+        ayri = (_ayarlar.get(anahtar, "") or "").strip()
     except sqlite3.Error:
         ayri = ""
     bilinen = {m["ad"] for m in kalite_secenekleri()}
     return tuple(dict.fromkeys((ayri, *models))) if ayri in bilinen else tuple(models)
+
+
+def kalite_zinciri(models: tuple[str, ...]) -> tuple[str, ...]:
+    return _secimli_zincir(KALITE_AYAR_ANAHTARI, models)
+
+
+# Paragraf onarım modeli (2026-12-17, kullanıcı isteği): kalite denetimi ve sözlük doğrulaması
+# gibi ayrı seçilir. Paragrafı yeniden yazan her yol bunu kullanır: kalite onarımı; kalıntı,
+# alfabe, sözlük, karşılık, sayı ve anlam onarımı; okurun paragraf önerisi (yeniden çevir, onar)
+# ve kuralın eski bölümlere uygulanması. Denetim ve onarımın doğrulaması kalite modelinde kalır,
+# son tur `YEDEK_AYAR_ANAHTARI`. Boşsa eski düzen; seçiliyse önde durur, eski zincir yedek kalır.
+PARAGRAF_ONARIM_AYAR_ANAHTARI = "paragraf_onarim_modeli"
+
+
+def paragraf_onarim_zinciri(models) -> tuple[str, ...]:
+    return _secimli_zincir(PARAGRAF_ONARIM_AYAR_ANAHTARI, models)
+
+
+def paragraf_onarim_modeli_ayarla(ad: str) -> None:
+    if ad and ad not in {m["ad"] for m in kalite_secenekleri()}:
+        raise ValueError(ad)
+    _ayarlar.set(PARAGRAF_ONARIM_AYAR_ANAHTARI, ad)
 
 # Anahtar yokluğu TEK yerden anlatılır: mesaj beş ayrı çağrı yerinde kopyalanmıştı ve
 # sağlayıcılar kaldırılınca hepsi "ya da MISTRAL_API_KEY ekleyin" demeye devam ederdi.
@@ -2440,6 +2463,8 @@ def _translate_chapter_impl(
     # yinelemesin diye seçenek isterse başka zincirle koşar (bkz. `onarim_modeli`).
     onarim = _onarim_modeli(models)
     onarim_zinciri = zincir_kur(onarim) if onarim else models
+    # Paragrafı yeniden yazan turlar; ayarda seçili onarım modeli önde (terim çıkarma değil).
+    paragraf_zinciri = paragraf_onarim_zinciri(onarim_zinciri)
     chunks = _split_paragraphs(text)
 
     client_factory = _gemini_fabrikasi(api_key)
@@ -2704,7 +2729,7 @@ def _translate_chapter_impl(
             # sorusu ancak böyle cevaplanır (onarım da kotadan düşer).
             with api_durum.baglam(asama="kalinti_onarimi"):
                 kalinti = _kalintiyi_onar(
-                    client_factory, onarim_zinciri, tr_paras, en_paras, kalinti,
+                    client_factory, paragraf_zinciri, tr_paras, en_paras, kalinti,
                     glossary, used_models, new_names, new_terms, kosullar,
                 )
         # YABANCI ALFABEYE kayan sözcükleri onar (bkz. ALFABE DENETİMİ). Kalıntı
@@ -2715,7 +2740,7 @@ def _translate_chapter_impl(
         if alfabe:
             with api_durum.baglam(asama="alfabe_onarimi"):
                 alfabe = _alfabeyi_onar(
-                    client_factory, onarim_zinciri, tr_paras, en_paras, alfabe,
+                    client_factory, paragraf_zinciri, tr_paras, en_paras, alfabe,
                     glossary, used_models, new_names, new_terms, kosullar,
                 )
         # SÖZLÜK ihlalini de onar. Tespit tek başına yetmiyordu: bayrak künyeye
@@ -2728,7 +2753,7 @@ def _translate_chapter_impl(
         if ihlalli:
             with api_durum.baglam(asama="sozluk_onarimi"):
                 _paragraflari_yeniden_cevir(
-                    client_factory, onarim_zinciri, tr_paras, en_paras, sorted(ihlalli),
+                    client_factory, paragraf_zinciri, tr_paras, en_paras, sorted(ihlalli),
                     glossary, used_models, new_names, new_terms, kosullar,
                 )
         # KARŞILIK SAPMASI (Faz A2): terim çevrilmiş ama kayıttan FARKLI karşılıkla.
@@ -2740,7 +2765,7 @@ def _translate_chapter_impl(
         sapmali = karsilik_sapmasi_paragraflari(glossary, tr_paras, en_paras, kosullar)
         if sapmali and os.getenv("CEVIRI_KARSILIK_ONARIM", "0") == "1":
             with api_durum.baglam(asama="karsilik_onarimi"):
-                _sapmayi_onar(client_factory, onarim_zinciri, tr_paras, en_paras, sapmali,
+                _sapmayi_onar(client_factory, paragraf_zinciri, tr_paras, en_paras, sapmali,
                               glossary, used_models, new_names, new_terms, kosullar)
         # SAYI/ÖLÇEK (Faz A3): "two thousand" -> "iki yüz". Onarım VARSAYILAN AÇIK
         # (`CEVIRI_SAYI_ONARIM=0` kapatır): sözlüğe kural yazmaz ve kabul kapısı katı —
@@ -2750,14 +2775,14 @@ def _translate_chapter_impl(
         sayisiz = sayi_denetimi.paragraf_uyumsuzluklari(tr_paras, en_paras)
         if sayisiz and os.getenv("CEVIRI_SAYI_ONARIM", "1") != "0":
             with api_durum.baglam(asama="sayi_onarimi"):
-                _sayiyi_onar(client_factory, onarim_zinciri, tr_paras, en_paras, sayisiz,
+                _sayiyi_onar(client_factory, paragraf_zinciri, tr_paras, en_paras, sayisiz,
                              glossary, used_models, new_names, new_terms, kosullar)
     # ÇİFT ANLAMLI AD denetimi (Saint gölge/rütbe, Faz 1H). Terminoloji onarımından
     # SONRA: o tur paragrafı zaten yenilemiş olabilir. Hizalama şart (paragraf eşlemesi).
     anlam_metrik = None
     if aligned and anlam_denetimi:
         anlam_metrik = _anlam_denetle_ve_onar(
-            client_factory, models, tr_paras, en_paras, anlam_denetimi, bolum_no,
+            client_factory, paragraf_onarim_zinciri(models), tr_paras, en_paras, anlam_denetimi, bolum_no,
             kosullar, used_models,
         )
 
@@ -2806,7 +2831,10 @@ def _translate_chapter_impl(
         # Aynı seçilmiş zincir kullanılır: ücretsiz seçim ücretli modele geçmez.
         ilgili = _relevant_glossary(glossary, text)
         kalite_models = kalite_zinciri(models)
-        def kalite_uret(user, system, asama, zincir=kalite_models):
+        kalite_onarim_models = paragraf_onarim_zinciri(kalite_models)
+        def kalite_uret(user, system, asama, zincir=None):
+            if zincir is None:  # yedek tur kendi zincirini verir
+                zincir = kalite_onarim_models if asama == "kalite_onarimi" else kalite_models
             from contextlib import nullcontext
             sema_baglami = yanit_semasi(None) if "_YANIT_SEMASI" in globals() else nullcontext()
             # Paket denetimi/doğrulama/karşılaştırma yanıtı kısa bir JSON'dur; Gemma döngüye girince
@@ -6080,7 +6108,11 @@ def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=
     ilgili = _relevant_glossary(glossary, en_paras[sira])
     kosul = {k: v for k, v in (kosullar or {}).items() if k in ilgili}
 
-    def uret(user, system, asama, zincir=models):
+    onarim = paragraf_onarim_zinciri(models)
+
+    def uret(user, system, asama, zincir=None):
+        if zincir is None:  # yedek tur kendi zincirini verir
+            zincir = onarim if asama == "kalite_onarimi" else models
         with api_durum.baglam(asama=asama):
             return _izli_uret(client_factory, zincir, user, system=system,
                               max_tokens=MAX_OUTPUT_TOKENS)
