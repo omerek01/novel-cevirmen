@@ -452,3 +452,29 @@ def test_bolum_cevirisinde_onarimlar_secili_modelle_denetim_kalite_modeliyle(mon
     translate.translate_chapter("Hello my friend, how are you.", "anahtar", models=("m",))
     assert kalinti_zincirleri == [(SONNET_AWS, "m")]
     assert kalite_zincirleri == [(SONNET, "m"), (SONNET_AWS, SONNET, "m")]
+
+
+def test_kalite_modeli_son_turla_ayniyken_onarim_baska_modelse_son_tur_calisir(monkeypatch):
+    """2026-12-18 canlı ayar: kalite denetimi ve son tur aynı model, paragraf onarımı başka model.
+    Son tur, onarımı yapan zincirle karşılaştırılmalı; denetim zinciriyle karşılaştırılınca hiç koşmuyordu."""
+    from core import ceviri_kalite
+    _Tur(monkeypatch)
+    monkeypatch.setenv("CEVIRI_ANALIZ", "0")
+    zincirler, gelen = [], {}
+
+    def kalite(tr, en, sozluk, kosul, uret, kabul, **k):
+        gelen.update(k)
+        if k.get("yedek_uret"):
+            k["yedek_uret"]("{}", "s", "kalite_onarimi")
+        return {"durum": "temiz", "supheli": [], "onarim_modelleri": []}
+    monkeypatch.setattr(ceviri_kalite, "denetle_ve_onar", kalite)
+    monkeypatch.setattr(translate, "_izli_uret", lambda f, z, *a, **k: zincirler.append(z) or ("{}", "m"))
+    translate._ayarlar.set(translate.KALITE_AYAR_ANAHTARI, SONNET)
+    translate.yedek_modeli_ayarla(SONNET)
+    translate.paragraf_onarim_modeli_ayarla(SONNET_AWS)
+    translate.translate_chapter("Hello my friend, how are you.", "anahtar", models=("m",))
+    assert gelen["yedek_uret"] is not None and zincirler == [(SONNET,)]
+    # Onarımı zaten son tur modeli yapıyorsa aynı modelle bir tur daha anlamsız: son tur yok.
+    translate.paragraf_onarim_modeli_ayarla(SONNET)
+    translate.translate_chapter("Hello my friend, how are you, again.", "anahtar", models=("m",))
+    assert gelen["yedek_uret"] is None

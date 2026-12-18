@@ -2957,7 +2957,9 @@ def _translate_chapter_impl(
             sinir = KALITE_DENETIM_TOKEN if asama != "kalite_onarimi" else MAX_OUTPUT_TOKENS
             with api_durum.baglam(asama=asama), sema_baglami:
                 return _izli_uret(client_factory, zincir, user, system=system, max_tokens=sinir)
-        yedek_models = yedek_zinciri(kalite_models)
+        # Son tur onarımı yapan zincirle kıyaslanır: kalite modeli son turla aynı, paragraf onarımı
+        # başka modelken (2026-12-18 canlı ayarı) denetim zinciriyle kıyas son turu hiç koşturmuyordu.
+        yedek_models = yedek_zinciri(kalite_onarim_models)
         def kabul_kontrolu(yeni):
             # Kabul edilen her onarım, kendi paragrafındaki bütün eski
             # kontrollerden geçmeli; başka paragraftaki ihlal onu maskelemez.
@@ -6260,7 +6262,7 @@ def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=
         with api_durum.baglam(asama=asama):
             return _izli_uret(client_factory, zincir, user, system=system,
                               max_tokens=MAX_OUTPUT_TOKENS)
-    yedek = yedek_zinciri(models)
+    yedek = yedek_zinciri(onarim)  # son tur, onarımı yapan zincirle kıyaslanır
 
     en, tr = [en_paras[sira]], [tr_paras[sira]]
 
