@@ -87,6 +87,9 @@ OPENROUTER_ETIKETI = "OpenRouter"
 # Cloudflare Workers AI da (2026-12-17); günlük ücretsiz kotanın bitişi (3036) burada görünür.
 CLOUDFLARE_KIMLIGI = "cloudflare"
 CLOUDFLARE_ETIKETI = "Cloudflare"
+# OpenAI da (2026-12-18); yerel kota sayacının durdurduğu istek "günlük kota" diye görünür.
+OPENAI_KIMLIGI = "openai"
+OPENAI_ETIKETI = "OpenAI"
 
 ETIKET = {
     BASARI: "başarılı",
@@ -946,6 +949,7 @@ def olaylari_disa_ver(
     etiket[BEDROCK_KIMLIGI] = BEDROCK_ETIKETI
     etiket[OPENROUTER_KIMLIGI] = OPENROUTER_ETIKETI
     etiket[CLOUDFLARE_KIMLIGI] = CLOUDFLARE_ETIKETI
+    etiket[OPENAI_KIMLIGI] = OPENAI_ETIKETI
     bolumler = bolumler or {}
     cikti = []
     for o in olaylar:

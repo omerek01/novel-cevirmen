@@ -104,6 +104,11 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",  # 2026-12-17: ücretsiz, NVIDIA'dan ayrı kota
         "cloudflare/qwen3.8-27b",  # 2026-12-17: ücretsiz günlük kota, Cloudflare, düşünme kapalı
         "cloudflare/gemma-4-26b-a4b-it",
+        "openai/gpt-5.4",  # 2026-12-18: veri paylaşımı karşılığı ücretsiz günlük kota, düşünme kapalı
+        "openai/gpt-5.2",
+        "openai/gpt-5.1",
+        "openai/gpt-5.4-mini",
+        "openai/gpt-5.4-nano",
         "openrouter/google/gemma-4-31b-it",  # 2026-12-15: ÜCRETLİ, yalnız OpenInference (bf16)
         "openrouter/qwen/qwen4-35b-a3b",  # 2026-12-15: ÜCRETLİ, önce bf16 (Featherless), sonra fp8
         "openrouter/deepseek/deepseek-v4.1-flash-1017",  # 2026-12-16: ÜCRETLİ, yalnız fp8

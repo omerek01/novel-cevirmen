@@ -566,6 +566,21 @@ Düşünme `chat_template_kwargs.enable_thinking=false` ile KAPALI (`reasoning_e
 `@cf/cloudflare/clef-2` sohbet modeli değil (400), ücretli plan isteyen modeller (Kimi, GLM-5.x,
 DeepSeek V4) ücretsiz hesapta 403 verir: ikisi de listeye konmaz. Testler `tests/test_cloudflare.py`.
 
+**OPENAI: `openai/gpt-5.4`, `gpt-5.2`, `gpt-5.1`, `gpt-5.4-mini`, `gpt-5.4-nano`, VERİ PAYLAŞIMI KARŞILIĞI ÜCRETSİZ GÜNLÜK KOTA, YALNIZ SEÇİLİNCE**
+(2026-12-18, kullanıcı kararı; çeviri, kalite denetimi ve sözlük doğrulaması listelerinin üçünde, hangi rolde
+hangisinin kullanılacağına kullanıcı karar verir). Anahtar `NOVELLINK_OPENAI_API_KEY`: bilerek `OPENAI_API_KEY`
+DEĞİL, kabukta başka bir aracın ücretli anahtarı durabilir. Build seviyesi: 5.4/5.2/5.1 günde 250 bin, mini/nano
+2,5 milyon token, grup içinde ortak, 00:00 UTC'de yenilenir. **Kota dolunca OpenAI hata vermez, fatura keser**
+(aşan isteğin tamamı ücretli): `app/core/openai_kota.py` her istekten önce en kötü durumu (karakter/3 +
+`max_completion_tokens`) `openai_kota` tablosuna ayırır; kotanın %90'ına sığmıyorsa istek ATILMAZ, "günlük kota"
+diye kaydedilir ve sıradaki ücretsiz modele düşülür. Yanıt gelince sayaç gerçek `usage`a çekilir; HTTP ≠ 200
+payı iade eder, kopan akış etmez, sayaç yazılamazsa istek atılmaz. Gövde: `reasoning_effort: "none"`,
+`service_tier: "default"`, `max_completion_tokens` (GPT-5.x `max_tokens`ı reddeder), araç yok. Liste kullanıcının
+panelinden: panelde olmayan gpt-6.x/5.6/5.5 ücretli sayılır; kapanmışlar ve Ocak 2027'de kapanan gpt-4.1/4o konmadı.
+Aynı kuruluştan başka bir aracın kullanımı sayaçta görünmez (%10 pay). Platform tarafı (kullanıcı): otomatik
+yükleme kapalı, projede "Model usage" izin listesi, sert harcama sınırı. Kendi kimliğiyle (`openai`, sıra 0)
+kaydedilir; künyede "Gpt 5.4". Testler `tests/test_openai.py`.
+
 **VERTEX HALKASI: `vertex/gemini-3.6-flash`, ÜCRETLİ, YALNIZ SEÇİLİNCE** (2026-09-26,
 kullanıcı kararı). Google Cloud deneme kredisi (~300 $ / 14.440 ₺, 90 gün, hesap
 2026-09-11'de açıldı → ~2026-12-10'a kadar) AI Studio anahtarlarına HARCANAMIYOR: 2 Mart
