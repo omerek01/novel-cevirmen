@@ -575,7 +575,9 @@ DEĞİL, kabukta başka bir aracın ücretli anahtarı durabilir. Build seviyesi
 `max_completion_tokens`) `openai_kota` tablosuna ayırır; kotanın %90'ına sığmıyorsa istek ATILMAZ, "günlük kota"
 diye kaydedilir ve sıradaki ücretsiz modele düşülür. Yanıt gelince sayaç gerçek `usage`a çekilir; HTTP ≠ 200
 payı iade eder, kopan akış etmez, sayaç yazılamazsa istek atılmaz. Gövde: `reasoning_effort: "none"`,
-`service_tier: "default"`, `max_completion_tokens` (GPT-5.x `max_tokens`ı reddeder), araç yok. Liste kullanıcının
+`service_tier: "default"`, `max_completion_tokens` (GPT-5.x `max_tokens`ı reddeder; istenen sınır ile
+2×giriş+1024'ün küçüğü: düşünme kapalı yanıt girişin iki katını geçmez, 32K tavan tek paragraflık onarımı ~35K
+ayırtıp günün son kotasını kullanılmaz kılıyordu, 2026-12-18), araç yok. Liste kullanıcının
 panelinden: panelde olmayan gpt-6.x/5.6/5.5 ücretli sayılır; kapanmışlar ve Ocak 2027'de kapanan gpt-4.1/4o konmadı.
 Aynı kuruluştan başka bir aracın kullanımı sayaçta görünmez (%10 pay). Platform tarafı (kullanıcı): otomatik
 yükleme kapalı, projede "Model usage" izin listesi, sert harcama sınırı. Kendi kimliğiyle (`openai`, sıra 0)

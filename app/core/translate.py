@@ -5451,9 +5451,14 @@ def _akisli_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         govde["stream_options"] = {"include_usage": True}
     kota_gunu, ayrilan = None, 0
     if saglayici == "openai":
-        # GPT-5.x `max_tokens`ı reddeder. Bu tavan düşünmeyi de kapsar; kotadan ayrılan payın üst sınırıdır.
-        govde["max_completion_tokens"] = govde.pop("max_tokens")
-        ayrilan = (len(system) + len(user)) // 3 + max_tokens  # ~3 karakter/token: girişi büyük tahmin eder
+        giris = (len(system) + len(user)) // 3  # ~3 karakter/token: girişi büyük tahmin eder
+        # Düşünme kapalı: yanıt yalnız görünen metindir ve bu işlerin hiçbiri (çeviri, denetim, onarım)
+        # girişinin iki katını yazmaz. 32K tavan tek paragraflık onarımı ~35K ayırtıyordu; 2191'de
+        # (2026-12-18) günün 25K boş kotası varken GPT-5.2 reddedildi. Ayrılan pay bu tavanı izler.
+        tavan = min(max_tokens, 2 * giris + 1024)
+        govde.pop("max_tokens")
+        govde["max_completion_tokens"] = tavan  # GPT-5.x `max_tokens`ı reddeder; tavan düşünmeyi de kapsar
+        ayrilan = giris + tavan
         kota_gunu = openai_kota.ayir(bilgi["kota"], ayrilan)
         if not kota_gunu:
             hata = _KodluHata(503, "openai: günlük ücretsiz kota dolmak üzere, istek atılmadı (03:00'te yenilenir)")

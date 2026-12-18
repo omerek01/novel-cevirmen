@@ -92,7 +92,7 @@ def test_govde_dusunmesiz_standart_aracsiz_gider_sayac_gercege_cekilir(monkeypat
     govde = kw["json"]
     assert govde["model"] == "gpt-5.4-mini" and govde["reasoning_effort"] == "none"
     assert govde["service_tier"] == "default" and "tools" not in govde
-    assert govde["max_completion_tokens"] == translate.MAX_OUTPUT_TOKENS and "max_tokens" not in govde
+    assert 0 < govde["max_completion_tokens"] <= translate.MAX_OUTPUT_TOKENS and "max_tokens" not in govde
     assert govde["stream_options"] == {"include_usage": True}
     assert [a[:4] for a, _ in kayitlar] == [(api_durum.OPENAI_KIMLIGI, 0, KUCUK, api_durum.BASARI)]
     assert (kayitlar[0][1]["giris"], kayitlar[0][1]["cikis"]) == (120, 30)
@@ -114,6 +114,25 @@ def test_kota_dolacaksa_istek_atilmaz_siradaki_modele_dusulur(monkeypatch):
     assert kayitlar[0][:4] == (api_durum.OPENAI_KIMLIGI, 0, "openai/gpt-5.2", api_durum.KOTA_GUNLUK)
     assert _sayac("buyuk") == sinir - 1000  # reddedilen istek pay ayırmadı
     assert openai_kota.ayir("kucuk", 1000)  # öteki grubun kotası ayrı
+
+
+def test_cikis_tavani_girisle_olceklenir_kucuk_onarim_gunun_sonunda_da_gider(monkeypatch):
+    """32K tavan tek paragraflık onarımı ~35K ayırtıyordu: 2191'de (2026-12-18) günün 25K boş
+    kotası varken GPT-5.2 reddedildi. Düşünme kapalı yanıt girişin iki katını geçmez."""
+    _anahtarli(monkeypatch)
+    sinir = int(openai_kota.KOTA["buyuk"] * openai_kota.PAY)
+    assert openai_kota.ayir("buyuk", sinir - 25_000)
+    gorulen = []
+
+    def stream(method, url, **kw):
+        gorulen.append((kw["json"]["max_completion_tokens"], _sayac("buyuk")))
+        return _SahteAkis(satirlar=_akis_satirlari('{"ceviri": ', '"tamam"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    translate._akisli_uret("openai/gpt-5.2", "u" * 4500, "s" * 1500, translate.MAX_OUTPUT_TOKENS)
+    assert gorulen[0] == (2 * 2000 + 1024, sinir - 25_000 + 2000 + 5024)  # ~7K ayrıldı, 35K değil
+    translate._akisli_uret(KUCUK, "u" * 60_000, "", translate.KALITE_DENETIM_TOKEN)
+    assert gorulen[1][0] == translate.KALITE_DENETIM_TOKEN  # tavan istenen sınırı aşmaz
 
 
 def test_reddedilen_istek_payi_iade_eder_kopan_akis_etmez(monkeypatch):
