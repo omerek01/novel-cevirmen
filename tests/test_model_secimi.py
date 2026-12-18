@@ -96,7 +96,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "cohere/command-a-translate-08-2025",  # 2026-12-08: ücretsiz deneme anahtarı, Cohere
         "cohere/command-a-plus-05-2026",
         "explabs/gpt-6-luna:free",  # 2026-12-08: ücretsiz plan, Experiential Labs
-        "explabs/deepseek-v4.1-flash-1017:free",  # 2026-12-17: soneksiz sürüm katalogdan kalktı
+        "explabs/deepseek-v4.1-flash-1214-uncensored:free",  # 2026-12-18: 1017/1214 ücretsizi hesaba kapalı (403)
         "openrouter/google/gemma-4-31b-it:free",  # 2026-12-11: ücretsiz, OpenRouter, düşünme kapalı
         "openrouter/google/gemma-4-26b-a4b-it:free",
         "openrouter/meta/muse-ember-1.1:free",  # 2026-12-15: ücretsiz, Meta, düşünme düşük

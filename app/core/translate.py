@@ -421,14 +421,15 @@ EXPLABS_MODELLER = {
         "not": "Ücretsiz plan (günde 1M token), OpenAI'ın verimli modeli; veriler eğitimde kullanılır. "
                "Çeviri kalitesi ölçülmedi.",
     },
-    # Aynı ücretsiz kota. Soneksiz `deepseek-v4.1-flash:free` 2026-12-17'de katalogdan kalktı
-    # (/v1/models); yerine tarihli 1017 sürümü (kullanıcı kararı). Eski kayıt 2026-12-08'de tek
-    # cümleye ~1.500 düşünme tokeni harcıyordu; 1017'de `reasoning_effort: none` düşünmeyi
-    # kapatıyor (2026-12-17 yoklaması: 0 düşünme tokeni, 2 sn).
-    "explabs/deepseek-v4.1-flash-1017:free": {
-        "etiket": "DeepSeek V4.1 Flash 1017 (Experiential Labs)",
-        "kisa": "DeepSeek V4.1 Flash 1017",
-        "not": "Ücretsiz plan (Luna ile ortak günde 1M token), düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+    # Aynı ücretsiz kota. Tarihli 1017 ve 1214'ün ücretsiz sürümleri bu hesaba KAPALI (2026-12-18
+    # yoklaması: 403 "offered to a selected audience that doesn't include your organization");
+    # 1017 bu yüzden kaldırıldı. Açık olan 1214'ün sansürsüz kopyası (kullanıcı kararı): yoklamada
+    # 200, `reasoning_effort: none` ile 0 düşünme tokeni, `cost` 0.
+    "explabs/deepseek-v4.1-flash-1214-uncensored:free": {
+        "etiket": "DeepSeek V4.1 Flash 1214 sansürsüz (Experiential Labs)",
+        "kisa": "DeepSeek V4.1 Flash 1214 sansürsüz",
+        "not": "Ücretsiz plan (Luna ile ortak günde 1M token), düşünme kapalı; 1214'ün sansürsüz "
+               "kopyası. Çeviri kalitesi ölçülmedi.",
         "dusunme": "none",
     },
 }
