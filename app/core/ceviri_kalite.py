@@ -491,7 +491,10 @@ yeni kuralı uygulama).
                 "sonraki": [en[k] for k in range(b + 1, min(len(en), b + 1 + BAGLAM_PARAGRAF))]}
             for deneme in (1, 2):  # tek bozuk yanıt bir kez yeniden sorulur
                 try:
-                    return sor(veri, PARAGRAF_DENETIM_TALIMATI + okur_ek, asama)
+                    yanit = sor(veri, PARAGRAF_DENETIM_TALIMATI + okur_ek, asama)
+                    # Kapsamı eksik yanıt da bozuktur: denetim_ayir aşağıda bütün denetimi düşürürdü (2189 vakası).
+                    denetim_ayir(yanit, kaynak[bas:son], ceviri[bas:son])
+                    return yanit
                 except KaliteHatasi:
                     if deneme == 2:
                         return None  # paket düşer; bütün paketler düşerse denetim yapılamadı sayılır

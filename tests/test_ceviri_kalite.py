@@ -627,6 +627,18 @@ def test_paragraf_denetiminde_tek_bozuk_yanit_bir_kez_yeniden_sorulur():
     assert rapor["durum"] == "denetlendi" and rapor["cagri_sayisi"] == 2
 
 
+
+def test_paragraf_denetiminde_kapsami_eksik_yanit_da_yeniden_sorulur():
+    # 2189 (GPT-5.4): tek paketin `denetlenen` listesi eksik geldi ve bütün bölümün denetimi
+    # "bütün hedef paragrafları kapsamadı" diye düştü. Bozuk JSON gibi bir kez yeniden sorulur.
+    q = kalite(); sayac = {"n": 0}
+    def uret(user, system, asama):
+        sayac["n"] += 1
+        return cevap({"denetlenen": [] if sayac["n"] == 1 else [0], "hatalar": []}), "model"
+    rapor = q.denetle_ve_onar(["Sunny kıyıya çıktı."], ["Sunny reached shore."], {}, {}, uret,
+                              paragraf_denetimi=True)
+    assert rapor["durum"] == "denetlendi" and rapor["cagri_sayisi"] == 2
+
 def test_karsilastirmada_eski_secilen_onarim_reddedilir_yeni_secilen_kabul_edilir():
     # 2165'te doğrulamadan geçen "güç abideleri" (uydurma sözcük) gibi onarımlar için
     # paragraf denetiminde eski/yeni sürüm kaynakla yan yana tartılır.
