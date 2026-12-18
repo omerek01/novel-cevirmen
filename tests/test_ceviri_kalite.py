@@ -797,3 +797,29 @@ def test_denetimsiz_kipte_yalniz_kural_ihlali_onarilir():
                           kural_denetimi=lambda i, m: ["cult = tarikat"] if "Kült" in m else [])
     assert tr == ["Tarikat büyüdü."] and r["onarilan"] == [0]
     assert "kalite_denetimi" not in [a for a, _ in uret.cagrilar]
+
+
+def test_hata_yok_notu_onarilmaz_ve_isaretlenmez():
+    # 2193 (gpt-5.4-mini): model doğru bulduğu cümleyi güven 0-0.2 ile hatalar'a yazıyordu;
+    # 29 bulgunun 19'u buydu ve doğru paragraflar turlarca yeniden yazdırılıp doğrulanıyordu.
+    q = kalite()
+    tr = ["Kraliçe başını salladı."]
+    not_ = {"paragraf": 0, "tur": "anlam", "kaynak": "The Queen nodded.", "ceviri": "Kraliçe başını salladı.",
+            "aciklama": "Doğru. Hata yok.", "guven": 0.2}
+    uret = asamali(kalite_denetimi=[{"denetlenen": [0], "hatalar": [not_]}])
+    r = q.denetle_ve_onar(tr, ["The Queen nodded."], {}, {}, uret, paragraf_denetimi=True)
+    assert r["durum"] == "denetlendi" and r["bulgu_sayisi"] == 0 and r["cagri_sayisi"] == 1
+
+
+def test_dogru_hukmu_tasiyan_kayit_bulgu_sayilmaz():
+    # 2026-12-18 paket deneyi: gpt-5.4-mini bir pakette 10 doğru paragrafa 0.7 güvenle "Doğru." yazdı.
+    q = kalite()
+    en, tr = ["The Queen nodded."], ["Kraliçe başını salladı."]
+    def kayit(aciklama):
+        return {"paragraf": 0, "tur": "anlam", "kaynak": "The Queen nodded.", "ceviri": "Kraliçe başını salladı.",
+                "aciklama": aciklama, "guven": 0.7}
+    notlar = ["Doğru.", "Anlam doğru aktarılmış.", "Yakın ve doğal bir karşılık. Belirgin hata yok",
+              "Bu cümlede anlam korunmuş; sorunu yok."]
+    gercek = "Hata yok gibi görünse de 'nodded' baş sallamaktır, eğmek değil; anlam eksik."
+    ayrim = q.denetim_ayir({"denetlenen": [0], "hatalar": [kayit(a) for a in notlar + [gercek]]}, en, tr)
+    assert [x["aciklama"] for x in ayrim["zayif"]] == [gercek] and not ayrim["kabul"]

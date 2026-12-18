@@ -19,6 +19,15 @@ from . import kalip_kurali
 from .ceviri_dili import ROMAN_DILI
 
 MIN_GUVEN = 0.90
+# Bunun altı "hata yok" notudur (2026-12-18, shadow-slave 2193): gpt-5.4-mini cümle cümle
+# kontrolünü hatalar'a yazıyor, doğru bulduğu cümleye 0-0.2 veriyordu; 29 bulgunun 19'u
+# buydu ve doğru paragraflar turlarca yeniden yazdırılıp doğrulanıyordu. İstem 0.7 / 0.95 ister.
+ALT_GUVEN = 0.5
+# Aynı not 0.7 güvenle de geliyor ("Doğru.", "Anlam doğru aktarılmış.", 2026-12-18 paket deneyi):
+# açıklaması itirazsız bir "doğru / hata yok" hükmü olan kayıt da bulgu sayılmaz.
+_HATASIZ = re.compile(r"\b(?:hata|sorun)\w{0,2} (?:yok|bulunmuyor|görünmüyor)\b"
+                      r"|^(?:anlam |çeviri )?(?:doğru|uygun)(?: aktarılmış| çevrilmiş)?$")
+_ITIRAZ = re.compile(r"\b(?:ama|ancak|fakat|yanlış|bozuk|hatalı|eksik|olmalı)\b")
 # Tek onarım isteğindeki en çok hedef; fazlası ayrı isteklere bölünür.
 MAX_ONARIM_PARAGRAF = 8
 # Onarım + doğrulama turu üst sınırı. Canlıda (shadow-slave 961-971) onarımdan
@@ -136,6 +145,8 @@ Kaynağı CÜMLE CÜMLE çevirideki karşılığıyla eşle ve her cümlede şun
 8. Türkçe ek, yazım ve cümle kuruluşu bozuk mu? Hedefte yazim_suphesi varsa o sözcükler
    Türkçe yazım sözlüğünde bulunamadı: Türkçede olmayan, uydurma ya da eki bozuk sözcükse
    dilbilgisi hatası yaz; sözlüğün tanımadığı doğru bir sözcükse yok say.
+Bu soruları kendi içinde sor; hatalar'a YALNIZ bulduğun hatayı yaz. Doğru bulduğun cümle
+için kayıt açma, "hata yok" notu yazma.
 Doğru ve doğal başka bir anlatım hata DEĞİLDİR; zevk tercihi yazma. Kişi adlarını,
 sözlük karşılıklarını, koşullarını ve dünya terimlerini doğru say.
 tur: anlam (kaynak sadakati: 1-7) ya da dilbilgisi (8). Kaynak ve çeviriden BİREBİR kısa
@@ -204,13 +215,20 @@ def yanit_coz(yanit) -> dict:
     return veri
 
 
+def _hata_yok_hukmu(aciklama: str) -> bool:
+    a = _tr_kucuk(aciklama).strip().rstrip(".! ")
+    return bool(_HATASIZ.search(a)) and not _ITIRAZ.search(a)
+
+
 def denetim_ayir(veri: dict, en: list[str], tr: list[str]) -> dict:
     """Denetim yanıtını maddelere ayırır; tek kusurlu bulgu bütün denetimi DÜŞÜRMEZ.
 
     Kapsam eksikse ya da `hatalar` liste değilse denetim kullanılamaz (KaliteHatasi).
     Bulgu bazında: biçimi bozuk olan `gecersiz` sayılır; alıntısı kaynakta/çeviride
     birebir bulunamayan `kanitsiz` olur (onarılmaz, paragraf şüpheli işaretlenir);
-    düşük güvenli ya da üslup bulgusu `zayif`tır; kalanlar onarıma gider (`kabul`)."""
+    düşük güvenli ya da üslup bulgusu `zayif`tır; kalanlar onarıma gider (`kabul`).
+    Güveni ALT_GUVEN'in altındaki ya da açıklaması "doğru / hata yok" hükmü olan kayıt hata
+    iddiası değildir: sessizce düşer."""
     kapsam = veri.get("denetlenen")
     if (not isinstance(kapsam, list) or any(type(i) is not int for i in kapsam)
             or sorted(kapsam) != list(range(len(en))) or len(tr) != len(en)):
@@ -229,6 +247,8 @@ def denetim_ayir(veri: dict, en: list[str], tr: list[str]) -> dict:
                 or type(guven) not in (float, int) or not math.isfinite(guven) or not 0 <= guven <= 1
                 or not isinstance(x.get("aciklama"), str) or not x["aciklama"].strip()):
             sonuc["gecersiz"] += 1
+            continue
+        if guven < ALT_GUVEN or _hata_yok_hukmu(x["aciklama"]):
             continue
         if any(not isinstance(x.get(alan), str) or not x[alan].strip() or x[alan] not in metin
                for alan, metin in (("kaynak", en[i]), ("ceviri", tr[i]))):
