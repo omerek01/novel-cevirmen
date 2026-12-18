@@ -2944,6 +2944,7 @@ def _translate_chapter_impl(
         # Denetim bütün bölümü görür; onarım yalnız kanıtlı hatalı paragrafları.
         # Aynı seçilmiş zincir kullanılır: ücretsiz seçim ücretli modele geçmez.
         ilgili = _relevant_glossary(glossary, text)
+        tekili = _tekili_kayitli_cogullar(glossary)
         kalite_models = kalite_zinciri(models)
         kalite_onarim_models = paragraf_onarim_zinciri(kalite_models)
         def kalite_uret(user, system, asama, zincir=None):
@@ -2999,6 +3000,7 @@ def _translate_chapter_impl(
                     yazim=lambda p, k: yazim_denetimi.supheler(p, k, ilgili),
                     okur=kalip_kurali.geri_bildirim(book_slug),
                     yedek_uret=(lambda u, s_, a: kalite_uret(u, s_, a, yedek_models)) if yedek_models else None,
+                    sozluk_suz=lambda metin: _relevant_glossary(glossary, metin, tekili),
                 )
             except ceviri_kalite.KaliteHatasi as exc:
                 kalite_metrik = denetlenemedi(str(exc))
