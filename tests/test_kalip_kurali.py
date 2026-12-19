@@ -132,6 +132,7 @@ def test_denetciye_yalniz_paketin_metnine_dokunan_yanlis_alarm_gider():
     assert [a["kaynak"] for a in gb["yanlis_alarmlar"]] == ["Anvil of Valor", "He smiled."]
     assert gb["dersler"] == ["Unvanlar çevrilmez."]
     assert system == q.PARAGRAF_DENETIM_TALIMATI + q.OKUR_DENETIM_KURALI
+    assert user == json.dumps(json.loads(user), ensure_ascii=False, separators=(",", ":"))  # sıkı JSON
     # İlgili alarm ve ders yoksa ne geri bildirim ne de onun kuralı gider.
     q.denetle_ve_onar(list(tr), en, {}, {}, uret, paragraf_denetimi=True, okur={"yanlis_alarmlar": alarmlar[2:]})
     system, user = cagrilar[-1]

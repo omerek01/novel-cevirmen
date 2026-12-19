@@ -227,6 +227,8 @@ def test_dusuk_guvenli_uslup_notu_da_onarilir():
     assert r["onarilan"] == [0] and r["supheli"] == [] and r["durum"] == "denetlendi"
     hedef = [v for a, v in uret.cagrilar if a == "kalite_onarimi"][0]["hedefler"][0]
     assert hedef["hatalar"][0]["tur"] == "uslup"
+    # Hedefin numarası bulguda yinelenmez, boş alfabe listesi gönderilmez (2026-12-19 token tasarrufu).
+    assert "paragraf" not in hedef["hatalar"][0] and "yabanci_alfabe" not in hedef
 
 
 def test_dogrulamanin_dusuk_guvenli_notu_da_sonraki_turda_onarilir():
@@ -612,7 +614,10 @@ def test_paragraf_denetimi_kelime_paketli_ve_tek_cumle_baglamli(yuz_kelime):
     rapor = q.denetle_ve_onar(tr, en, {}, {}, uret, paragraf_denetimi=True)
     denetim = [v for a, _, v in cagrilar if a == "kalite_denetimi"]
     assert sorted(len(v["hedefler"]) for v in denetim) == [1, 2, 2]
-    assert all(s == q.PARAGRAF_DENETIM_TALIMATI for a, s, _ in cagrilar if a in ("kalite_denetimi", "kalite_dogrulama"))
+    # Önceki çeviri kuralı yalnız onceki_ceviri taşıyan pakete gider: cilalama yokken ilk denetime değil,
+    # doğrulamaya (2026-12-19, token tasarrufu).
+    assert all(s == q.PARAGRAF_DENETIM_TALIMATI for a, s, _ in cagrilar if a == "kalite_denetimi")
+    assert {s for a, s, _ in cagrilar if a == "kalite_dogrulama"} == {q.PARAGRAF_DENETIM_TALIMATI + q.ONCEKI_CEVIRI_KURALI}
     orta = next(v for v in denetim if v["hedefler"][0]["kaynak"] == en[2])
     assert "baglam" not in orta
     assert orta["hedefler"][0]["onceki_cumle"] == {"kaynak": "He looked back.", "ceviri": "Geriye baktı."}

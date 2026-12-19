@@ -52,6 +52,8 @@ _CUMLE_SONU = re.compile(r"[.!?…]+[\"'”’»)\]]*\s+")
 
 _SAPKA_DUZ = str.maketrans("âîûÂÎÛ", "aiuAIU")  # yazım ipucundaki sözcükler şapkasız döner
 
+# Denetim talimatına yalnız pakette onceki_ceviri taşıyan hedef varsa eklenir (doğrulama, cilalama
+# sonrası denetim). 2026-12-19: cilalama kapalıyken ilk denetimin her paketine boşuna ~200 token gidiyordu.
 ONCEKI_CEVIRI_KURALI = """Bir hedefte onceki_ceviri varsa düzenleme öncesi metindir, doğru olduğu varsayılmaz.
 Kaynak, önceki çeviri ve mevcut çeviriyi birlikte karşılaştır: değişirken kaybolan
 niteleme, anlam ayrıntısı, sayı ölçeği veya ağırlaşan dil var mı? Önceki metnin
@@ -112,7 +114,7 @@ tur dilbilgisi, anlam veya uslup olabilir. Hata yoksa hatalar:[]; numara atlama.
 last straw -> bardakları taşıran son damla: deyim bardağı taşıran son damla.
 got a reaction -> tepki verdi: eylem bir tepki almayı sağladı, tepki veren eylem değil.
 Örnekleri yalnız gerçekten aynı hata varsa kullan; metne otomatik dayatma.
-""" + ONCEKI_CEVIRI_KURALI + ROMAN_DILI
+""" + ROMAN_DILI
 
 
 ONARIM_TALIMATI = """İngilizce romanın Türkçe çevirisindeki belirtilen hataları düzelt.
@@ -162,7 +164,7 @@ Her hedef paragrafın yerel numarasını denetlenen'e yaz, numara atlama.
 Yalnız JSON döndür: {"denetlenen":[0,1],"hatalar":[{"paragraf":0,"tur":"anlam",
 "kaynak":"exact source quote","ceviri":"birebir çeviri alıntısı","aciklama":"Somut hata ve neden",
 "guven":0.95}]}. Hata yoksa hatalar:[].
-""" + ONCEKI_CEVIRI_KURALI + ROMAN_DILI
+""" + ROMAN_DILI
 
 
 def kelime_paketleri(en: list[str]) -> list[tuple[int, int]]:
@@ -484,7 +486,8 @@ onların koşullarını taşır (2193: 46 kayıt ve 4 koşul ~100 kelimelik her 
         with kilit:
             cagrilar += 1
         try:
-            yanit, model = aktif["uret"](json.dumps(veri, ensure_ascii=False), talimat, asama)
+            # Boşluksuz ayırıcı: aynı JSON, kullanıcı kısmı ~%6 kısa (2026-12-19, 2193 ölçümü).
+            yanit, model = aktif["uret"](json.dumps(veri, ensure_ascii=False, separators=(",", ":")), talimat, asama)
         except Exception as exc:
             raise KaliteHatasi("Kalite kontrolüne erişilemedi.") from exc
         with kilit:
@@ -543,7 +546,9 @@ onların koşullarını taşır (2193: 46 kayıt ve 4 koşul ~100 kelimelik her 
             veri["sozluk"], veri["kosullar"] = paket_sozlugu(kaynak[bas:son] + baglam_kaynak)
             if gb := okur_paketi(kaynak[bas:son], ceviri[bas:son]):
                 veri["okur_geri_bildirimi"] = gb
-            talimat = (PARAGRAF_DENETIM_TALIMATI if tek_tek else DENETIM_TALIMATI) + (OKUR_DENETIM_KURALI if gb else "")
+            talimat = ((PARAGRAF_DENETIM_TALIMATI if tek_tek else DENETIM_TALIMATI)
+                       + (ONCEKI_CEVIRI_KURALI if any("onceki_ceviri" in h for h in veri["hedefler"]) else "")
+                       + (OKUR_DENETIM_KURALI if gb else ""))
             if not tek_tek:
                 return sor(veri, talimat, asama)
             for deneme in (1, 2):  # tek bozuk yanıt bir kez yeniden sorulur
@@ -658,8 +663,10 @@ onların koşullarını taşır (2193: 46 kayıt ve 4 koşul ~100 kelimelik her 
             s, ks = paket_sozlugu([t for i in grup for t in (komsu[i][0], en[i], komsu[i][1])])
             veri = {"hedefler": [{"paragraf": i, "kaynak": en[i], "ceviri": guncel[i],
                                   "onceki": komsu[i][0], "sonraki": komsu[i][1],
-                                  "hatalar": acik.get(i, []) + yayilan.get(i, []),
-                                  "yabanci_alfabe": alfabe_acik.get(i, []),
+                                  # Hedefin numarası bulguda yinelenmez, boş alfabe listesi gitmez (~%3).
+                                  "hatalar": [{k: v for k, v in x.items() if k != "paragraf"}
+                                              for x in acik.get(i, []) + yayilan.get(i, [])],
+                                  **({"yabanci_alfabe": alfabe_acik[i]} if alfabe_acik.get(i) else {}),
                                   **({"kural_ihlali": kural_acik[i]} if i in kural_acik else {}),
                                   **({"reddedilen_onarim": geri_bildirim[i]} if i in geri_bildirim else {}),
                                   **({"okurun_reddettigi_oneriler": red}
