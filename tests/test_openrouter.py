@@ -104,9 +104,17 @@ def test_ucretli_bf16_secenegi_isaretli_ve_zincirde_yok():
     assert translate._ucretli_modeli(UCRETLI) and translate.motor_adi(UCRETLI) == "openrouter"
 
 
-def test_helium_yalniz_googleun_uclarina_en_dusuk_dusunmeyle_gider(monkeypatch):
-    # 2026-12-19: `reasoning.enabled=false` 400 ("Reasoning is mandatory"); `minimal` 0 düşünme tokeni.
-    # Google nicemlemeyi açıklamıyor: bf16/fp8 süzgeci bu kayıtta yok, yoksa her uç düşerdi.
+_GOOGLE = ["google-vertex", "google-ai-studio"]
+
+
+@pytest.mark.parametrize("ad, saglayicilar, tavan", [
+    ("openrouter/google/gemini-helium", _GOOGLE, {"prompt": 1.5, "completion": 7.5}),
+    ("openrouter/google/gemini-4-neon", _GOOGLE, {"prompt": 3, "completion": 15}),
+    ("openrouter/mistralai/mistral-5-flash", ["mistral"], {"prompt": 0.105, "completion": 0.30}),
+])
+def test_sahibinin_ucuna_giden_ucretliler_en_dusuk_dusunmeyle_gider(monkeypatch, ad, saglayicilar, tavan):
+    # 2026-12-19: üçünde de `reasoning.enabled=false` 400 ("Reasoning is mandatory"); en düşüğü `minimal`.
+    # Modelin sahibi nicemlemeyi açıklamıyor: bf16/fp8 süzgeci bu kayıtlarda yok, yoksa her uç düşerdi.
     monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
     istekler = []
 
@@ -115,16 +123,14 @@ def test_helium_yalniz_googleun_uclarina_en_dusuk_dusunmeyle_gider(monkeypatch):
         return _SahteAkis(satirlar=_akis_satirlari('{"translation": "merhaba"}'))
 
     monkeypatch.setattr(translate.httpx, "stream", stream)
-    helium = "openrouter/google/gemini-helium"
-    yanit, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (helium,), "p")
-    assert model == helium and yanit.text == '{"translation": "merhaba"}'
+    yanit, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (ad,), "p")
+    assert model == ad and yanit.text == '{"translation": "merhaba"}'
     [govde] = istekler
-    assert govde["model"] == "google/gemini-helium"
-    assert govde["provider"] == {
-        "order": ["google-vertex", "google-ai-studio"], "only": ["google-vertex", "google-ai-studio"],
-        "allow_fallbacks": False, "max_price": {"prompt": 1.5, "completion": 7.5}}
+    assert govde["model"] == ad.removeprefix("openrouter/")
+    assert govde["provider"] == {"order": saglayicilar, "only": saglayicilar,
+                                 "allow_fallbacks": False, "max_price": tavan}
     assert govde["reasoning"] == {"effort": "minimal", "exclude": True}
-    assert helium not in translate.DEFAULT_MODELS and translate._ucretli_modeli(helium)
+    assert ad not in translate.DEFAULT_MODELS and translate._ucretli_modeli(ad)
 
 
 def test_ucretli_istek_tek_saglayiciya_fiyat_tavaniyla_gider(monkeypatch):

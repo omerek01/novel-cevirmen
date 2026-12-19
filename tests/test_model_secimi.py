@@ -103,6 +103,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "openrouter/meta/muse-ember-1.1:free",  # 2026-12-15: ücretsiz, Meta, düşünme düşük
         "openrouter/z-ai/glm-5.3:free",  # 2026-12-15: ücretsiz, Z.ai, kalite denetimi için
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",  # 2026-12-17: ücretsiz, NVIDIA'dan ayrı kota
+        "openrouter/prime-intellect/intellect-4:free",  # 2026-12-19: ücretsiz, Prime Intellect, düşünme minimal
         "cloudflare/qwen3.8-27b",  # 2026-12-17: ücretsiz günlük kota, Cloudflare, düşünme kapalı
         "cloudflare/gemma-4-26b-a4b-it",
         "openai/gpt-5.4",  # 2026-12-18: veri paylaşımı karşılığı ücretsiz günlük kota, düşünme kapalı
@@ -115,6 +116,8 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "openrouter/deepseek/deepseek-v4.1-flash-1017",  # 2026-12-16: ÜCRETLİ, yalnız fp8
         "openrouter/deepseek/deepseek-v4.1-flash-1214",
         "openrouter/google/gemini-helium",  # 2026-12-19: ÜCRETLİ, yalnız Google'ın uçları, düşünme minimal
+        "openrouter/google/gemini-4-neon",
+        "openrouter/mistralai/mistral-5-flash",  # 2026-12-19: ÜCRETLİ, yalnız Mistral'in API'si
         "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta
         "bedrock/google.gemma-4-26b-a4b",
         "bedrock/google.gemma-4-e2b",

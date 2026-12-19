@@ -608,6 +608,20 @@ OPENROUTER_MODELLER = {
             "provider": {"max_price": {"prompt": 0, "completion": 0}},
         },
     },
+    # INTELLECT-4 (Prime Intellect, 2026-12-19, kullanıcı isteği). Ücretsiz sürümün tek sağlayıcısı
+    # Prime Intellect (mxfp8). Düşünme kapatılamıyor (400); `minimal` kısa cümlede 3 düşünme tokeni,
+    # 1,6 sn. İlk yoklama 429 "rate-limited upstream" aldı, bir dakika sonra geçti.
+    "openrouter/prime-intellect/intellect-4:free": {
+        "etiket": "INTELLECT-4 (OpenRouter)",
+        "kisa": "INTELLECT-4",
+        "not": "Ücretsiz (günde 50 istek), Prime Intellect'in modeli, düşünme en düşük (minimal); "
+               "ücretsiz havuzu zaman zaman meşgul (429). Çeviri kalitesi ölçülmedi.",
+        "tekrar": 3,
+        "ek_govde": {
+            "reasoning": {"effort": "minimal", "exclude": True},
+            "provider": {"max_price": {"prompt": 0, "completion": 0}},
+        },
+    },
 }
 
 # ÜCRETLİ, KİLİTLİ OpenRouter kayıtları (2026-12-15, kullanıcı isteği; 5 $ kredi yükledi).
@@ -706,13 +720,53 @@ OPENROUTER_UCRETLI_MODELLER["openrouter/google/gemini-helium"] = {
         },
     },
 }
+# Gemini 4 Neon (2026-12-19, kullanıcı isteği): `vertex/gemini-4-neon` kaydındaki modelin OpenRouter
+# kredisinden yolu, yalnız Google'ın kendi uçları. Düşünme kapatılamıyor (400); OpenRouter `minimal`i
+# kabul ediyor ama Neon'un kendi en düşük düzeyi LOW: kısa cümlede 592 düşünme tokeni, 9 sn, 0,01 $.
+# Tavan standart fiyat (3/15 $/1M): öncelikli (priority) uçlar dışarıda.
+OPENROUTER_UCRETLI_MODELLER["openrouter/google/gemini-4-neon"] = {
+    "etiket": "Gemini 4 Neon (OpenRouter)",
+    "kisa": "Gemini 4 Neon",
+    "not": "ÜCRETLİ, OpenRouter kredisinden ~0,25 $/bölüm; yalnız Google'ın kendi uçları, "
+           "düşünme en düşük (kapatılamıyor). Çeviri kalitesi ölçülmedi.",
+    "tekrar": 2,
+    "ek_govde": {
+        "reasoning": {"effort": "minimal", "exclude": True},
+        "provider": {
+            "order": _GOOGLE_UCLARI,
+            "only": _GOOGLE_UCLARI,
+            "allow_fallbacks": False,
+            "max_price": {"prompt": 3, "completion": 15},
+        },
+    },
+}
+# Mistral 5 Flash (2026-12-19, kullanıcı isteği). Yalnız Mistral'in kendi API'si sunuyor; iki ucu var
+# (0,084/0,24 ve veri saklamayan "zdr" 0,105/0,30 $/1M), tavan ikisini de kapsar. Düşünme
+# kapatılamıyor (400); `minimal` kısa cümlede 66 düşünme tokeni, 0,9 sn.
+OPENROUTER_UCRETLI_MODELLER["openrouter/mistralai/mistral-5-flash"] = {
+    "etiket": "Mistral 5 Flash (OpenRouter)",
+    "kisa": "Mistral 5 Flash",
+    "not": "ÜCRETLİ, OpenRouter kredisinden ~0,005 $/bölüm; yalnız Mistral'in kendi API'si, "
+           "düşünme en düşük (minimal). Çeviri kalitesi ölçülmedi.",
+    "tekrar": 2,
+    "ek_govde": {
+        "reasoning": {"effort": "minimal", "exclude": True},
+        "provider": {
+            "order": ["mistral"],
+            "only": ["mistral"],
+            "allow_fallbacks": False,
+            "max_price": {"prompt": 0.105, "completion": 0.30},
+        },
+    },
+}
+# Kullanıcı kararı (2026-12-15): ücretli yolda yalnız bf16/fp8. Kural açık modeli sunan üçüncü taraflar
+# içindi; modelin sahibi (Google, Mistral) kendi ucunda nicemlemeyi açıklamıyor ("unknown"), süzgeç
+# onun bütün uçlarını düşürürdü.
+_SAHIBININ_UCLARI = {*_GOOGLE_UCLARI, "mistral"}
 for _ad, _bilgi in OPENROUTER_UCRETLI_MODELLER.items():
     _p = _bilgi["ek_govde"]["provider"]
     assert _p.get("only") and _p.get("allow_fallbacks") is False and _p.get("max_price"), _ad
-    # Kullanıcı kararı (2026-12-15): ücretli yolda yalnız bf16/fp8. Kural açık modeli sunan üçüncü
-    # taraflar içindi; Google kendi kapalı modelinin nicemlemesini açıklamıyor ("unknown"), süzgeç
-    # onun bütün uçlarını düşürürdü.
-    if not set(_p["only"]) <= set(_GOOGLE_UCLARI):
+    if not set(_p["only"]) <= _SAHIBININ_UCLARI:
         assert set(_p.get("quantizations", [])) <= {"bf16", "fp8"} and _p.get("quantizations"), _ad
 
 
