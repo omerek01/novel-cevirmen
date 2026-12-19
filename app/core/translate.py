@@ -2238,6 +2238,17 @@ def sistem_talimati() -> str | None:
     return metin
 
 
+def _terimsiz_talimat(system: str | None) -> str:
+    """Ad/terim listesi istemeyen çeviri talimatı: çıktı satırı ve terim çıkarma maddeleri düşer.
+
+    Dil düzeyi (`ROMAN_DILI`) terim maddelerinden SONRA gelir ve korunur; eski kesim onu da
+    atıyordu (`c47db65` ekledi, analiz yolu kaybediyordu)."""
+    from . import ceviri_baglam
+    bas = (system or SYSTEM_INSTRUCTION).split(_JSON_CAPASI, 1)[0]
+    return (bas.replace(" ve detected_terms'te sözlükteki yazımı kullan", "")
+            + ceviri_baglam.CEVIRI_CIKTI_TALIMATI + ROMAN_DILI)
+
+
 def _ret_notu(sebep: str) -> str:
     """Yeniden denemede modele reddin sebebi (yalnız `CEVIRI_ISTEM_KURALLARI`); kapalıyken boş."""
     return sebep if istem_kurallari_acik() else ""
@@ -2295,6 +2306,8 @@ _TERIM_ORNEKLERI = ContextVar("terim_ornekleri", default=None)
 # Okurun sözlük kararları (2026-12-15): terim çıkaran üç yola (çevirmenin listesi, ayrı çıkarma,
 # bölüm analizi) aynı not gider. Karar yoksa None: istemler bayt bayt aynı.
 _OKUR_TERIM_NOTU = ContextVar("okur_terim_notu", default=None)
+# Okurun tek paragraf önerisi (`translate_chapter(hafif=True)`): sözlüğe yazmaz, ad/terim listesi istenmez.
+_HAFIF = ContextVar("hafif", default=False)
 
 
 def _izli_uret(*args, **kwargs):
@@ -2366,6 +2379,7 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
         from . import glossary as _sozluk
         notu = _sozluk.cikarma_notu(book_slug, text) or None
     not_token = _OKUR_TERIM_NOTU.set(notu)
+    hafif_token = _HAFIF.set(hafif)
     try:
         sonuc = _translate_chapter_impl(text, api_key, glossary, models, prev_context,
                     kosullar, anlamlar, bolum_no, anlam_denetimi,
@@ -2382,6 +2396,7 @@ def translate_chapter(text: str, api_key: str, glossary=None, models=None, prev_
             raise KaliteKontrolHatasi(str(exc)) from exc
         raise
     finally:
+        _HAFIF.reset(hafif_token)
         _OKUR_TERIM_NOTU.reset(not_token)
         _SOZLUK_TURLERI.reset(tur_token)
         _TERIM_ORNEKLERI.reset(ornek_token)
@@ -4803,11 +4818,12 @@ def _translate_chunk(
     for onek in (okur, bellek, ozet):
         if onek:
             user, kartsiz = onek + "\n\n" + user, onek + "\n\n" + kartsiz
+    # Ad/terim listesini kullanan yoksa istenmez: analizde terimler analizden gelir, paragraf
+    # önerisi sözlüğe yazmaz. 2026-12-19 canlı: tek paragrafta girişin ~%90'ı bölüm talimatıydı.
+    terimsiz = baglam is not None or _HAFIF.get()
+    if terimsiz:
+        system = _terimsiz_talimat(system)
     if baglam is not None:
-        from . import ceviri_baglam
-        system = ((system or SYSTEM_INSTRUCTION).split('- Yanıtı SADECE şu JSON ile ver:', 1)[0]
-                  .replace(" ve detected_terms'te sözlükteki yazımı kullan", "")
-                  + ceviri_baglam.CEVIRI_CIKTI_TALIMATI)
         user, kartsiz = baglam + "\n\n" + user, baglam + "\n\n" + kartsiz
     response, model = (_izli_uret(client_factory, models, user, system=system)
                        if system else _izli_uret(client_factory, models, user))
@@ -4821,9 +4837,9 @@ def _translate_chunk(
             logging.getLogger(__name__).info("örnekli istem ret aldı (%s); parça örneksiz deneniyor", model)
         out, model = (_reti_asarak_uret(client_factory, models, model, kartsiz, [ret], system=system)
                       if system else _reti_asarak_uret(client_factory, models, model, kartsiz, [ret]))
-    if baglam is not None:
-        # Analiz yolunun çıktı talimatı terim listesini YASAKLAR (terimler analizden
-        # gelir); orada alanın olmaması kusur değildir, onarım tetiklenmemeli.
+    if terimsiz:
+        # Terimsiz talimat ad/terim listesini YASAKLAR; alanın olmaması kusur değildir,
+        # onarım tetiklenmemeli.
         out.pop("alan_eksik", None)
     out["model"] = model
     return out

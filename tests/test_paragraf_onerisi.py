@@ -478,3 +478,25 @@ def test_kalite_modeli_son_turla_ayniyken_onarim_baska_modelse_son_tur_calisir(m
     translate.paragraf_onarim_modeli_ayarla(SONNET)
     translate.translate_chapter("Hello my friend, how are you, again.", "anahtar", models=("m",))
     assert gelen["yedek_uret"] is None
+
+
+def test_paragraf_onerisi_ad_terim_listesi_istemez_ceviri_kurallari_kalir(monkeypatch):
+    """Öneri sözlüğe yazmaz: ad/terim çıkarma maddeleri gitmez, çeviri kuralları ve dil düzeyi kalır.
+    2026-12-19 canlı: tek paragraf isteğinin ~5.200 token girişinin ~%90'ı bölüm talimatıydı."""
+    from types import SimpleNamespace
+    from core.ceviri_dili import ROMAN_DILI
+    giden = []
+
+    def uret(f, z, user, system=None, **k):
+        giden.append(system)
+        return SimpleNamespace(text='{"translation": "[[1]] Merhaba dostum, nasılsın."}'), "m"
+    monkeypatch.setattr(translate, "_izli_uret", uret)
+    sonuc = translate.translate_chapter("Hello my friend, how are you.", "anahtar",
+                                        models=("m",), hafif=True)
+    assert sonuc["translation"] == "Merhaba dostum, nasılsın."
+    s, = giden
+    assert "detected_" not in s and "LAKAP ÖLÇÜTÜ" in s and s.endswith(ROMAN_DILI)
+    # Bölüm çevirisinin istemi değişmez: ad/terim listesi sözlüğe oradan girer.
+    giden.clear()
+    translate._translate_chunk(None, ("m",), ["Hello my friend, how are you."], {}, "")
+    assert giden == [translate.sistem_talimati()]
