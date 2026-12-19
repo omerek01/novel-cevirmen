@@ -183,6 +183,24 @@ def alarm_mi(bulgu: dict, alarmlar: list[dict]) -> bool:
     return bool(k and c) and any(_normal(a["kaynak"]) == k and _normal(a["ceviri"]) == c for a in alarmlar)
 
 
+_ALINTI_KENARI = " \"'“”‘’«».,;:!?…—-"
+
+
+def ilgili_alarmlar(alarmlar: list[dict], kaynak: str, ceviri: str) -> list[dict]:
+    """Bu metne dokunan yanlış alarmlar: kaynak alıntısı kaynakta ya da çeviri alıntısı çeviride geçen.
+
+    2026-12-19: denetçiye alarm listesinin tamamı her pakette gidiyordu (2193: paket başına ~620 token,
+    6 paketin 5'inde ilgili alarm yoktu). Aynı alıntı çiftinin kesin eşleşmesini `alarm_mi` zaten düşürür."""
+    def n(metin):
+        return _normal(metin).replace("’", "'")
+    k, c = n(kaynak), n(ceviri)
+
+    def gecer(alinti, metin):
+        a = n(alinti).strip(_ALINTI_KENARI)
+        return bool(a) and a in metin
+    return [a for a in alarmlar if gecer(a.get("kaynak"), k) or gecer(a.get("ceviri"), c)]
+
+
 def reddedilenler(gb: dict | None, kaynak_paragraf: str) -> list[str]:
     return ((gb or {}).get("reddedilen") or {}).get(_normal(kaynak_paragraf), [])
 

@@ -1,6 +1,8 @@
 """Kalıp kuralları: ihlal sayımı, istem notu ve kalite katmanında onarım/ret."""
+import json
+
 from core import kalip_kurali
-from test_ceviri_kalite import asamali, kalite, temiz
+from test_ceviri_kalite import asamali, cevap, kalite, temiz
 
 
 def kurallar(tmp_path, monkeypatch):
@@ -107,3 +109,34 @@ def test_yanlis_alarm_bulgusu_denetimde_dusulur_ve_dersler_istemde(tmp_path, mon
     assert r["durum"] == "denetlendi" and r["supheli"] == []
     veri = uret.cagrilar[0][1]
     assert veri["okur_geri_bildirimi"]["dersler"] == ["Unvanlar çevrilmez."]
+
+
+def test_denetciye_yalniz_paketin_metnine_dokunan_yanlis_alarm_gider():
+    # 2026-12-19 token tasarrufu: alarm listesinin tamamı her pakete gidiyordu (2193: paket başına
+    # ~620 token, 6 paketin 5'inde ilgili alarm yoktu). Ders her pakete gider.
+    q = kalite(); cagrilar = []
+    en = ["Anvil of Valor opened his eyes.", "Sunny left the hall."]
+    tr = ["Valor'un Anvil'i gözlerini açtı.", "Sunny salondan çıktı."]
+    alarm = lambda k, c: {"kaynak": k, "ceviri": c, "aciklama": "x"}
+    alarmlar = [alarm("Anvil of Valor", "Valor'un Anvil'i"),  # kaynak alıntısı pakette
+                alarm("He smiled.", "salondan"),                # çeviri alıntısı pakette
+                alarm("Master Wake", "Efendi Yıkım")]           # pakette yok
+
+    def uret(user, system, asama):
+        cagrilar.append((system, user))
+        return cevap(temiz(2)), "model"
+    q.denetle_ve_onar(list(tr), en, {}, {}, uret, paragraf_denetimi=True,
+                      okur={"yanlis_alarmlar": alarmlar, "dersler": ["Unvanlar çevrilmez."]})
+    system, user = cagrilar[-1]
+    gb = json.loads(user)["okur_geri_bildirimi"]
+    assert [a["kaynak"] for a in gb["yanlis_alarmlar"]] == ["Anvil of Valor", "He smiled."]
+    assert gb["dersler"] == ["Unvanlar çevrilmez."]
+    assert system == q.PARAGRAF_DENETIM_TALIMATI + q.OKUR_DENETIM_KURALI
+    # İlgili alarm ve ders yoksa ne geri bildirim ne de onun kuralı gider.
+    q.denetle_ve_onar(list(tr), en, {}, {}, uret, paragraf_denetimi=True, okur={"yanlis_alarmlar": alarmlar[2:]})
+    system, user = cagrilar[-1]
+    assert "okur_geri_bildirimi" not in json.loads(user) and system == q.PARAGRAF_DENETIM_TALIMATI
+    # Alıntının kenarındaki noktalama eşleşmeyi bozmaz; boş kalan alıntı her yere uymaz.
+    assert kalip_kurali.ilgili_alarmlar([alarm("And she was merely a Saint...", "Aziz")],
+                                        "And she was merely a Saint.", "")
+    assert not kalip_kurali.ilgili_alarmlar([alarm("...", "“”")], "Wait...", "“Bekle”")

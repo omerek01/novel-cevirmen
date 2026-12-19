@@ -452,8 +452,8 @@ yazim(paragraflar, kaynaklar) -> [[sözcük]]: yazım sözlüğünde bulunmayan 
 (`yazim_denetimi.supheler`). Yalnız paragraf denetiminde, denetçiye ve karşılaştırmaya ipucu.
 
 okur: `kalip_kurali.geri_bildirim` sonucu. Okurun yanlış alarm saydığı alıntı çiftinin aynısı
-bulgu sayılmaz; yanlış alarmlar ve dersler denetçiye, dersler ve aynı paragraf için reddedilen
-öneriler onarıma gider.
+bulgu sayılmaz; dersler ve yalnız paketin metnine dokunan yanlış alarmlar denetçiye, dersler ve
+aynı paragraf için reddedilen öneriler onarıma gider.
 
 yedek_uret: turlar bitince onarılamayan kalırsa SON bir tur bu üreticiyle yapılır (onarım,
 doğrulama, karşılaştırma). 2026-12-14, kullanıcı kararı: aynı zayıf model kendi hatasını
@@ -500,8 +500,11 @@ onların koşullarını taşır (2193: 46 kayıt ve 4 koşul ~100 kelimelik her 
     okur = okur or {}
     alarmlar = okur.get("yanlis_alarmlar") or []
     dersler = okur.get("dersler") or []
-    okur_verisi = {k: v for k, v in (("yanlis_alarmlar", alarmlar), ("dersler", dersler)) if v}
-    okur_ek = OKUR_DENETIM_KURALI if okur_verisi else ""
+
+    def okur_paketi(kaynaklar, ceviriler):
+        """Denetçiye giden geri bildirim: dersler her pakete, yanlış alarm yalnız metnine dokunduğu pakete."""
+        ilgili = kalip_kurali.ilgili_alarmlar(alarmlar, " ".join(kaynaklar), " ".join(ceviriler))
+        return {k: v for k, v in (("yanlis_alarmlar", ilgili), ("dersler", dersler)) if v}
 
     def not_dus(x, ek=""):
         # Alıntılar okurun "Yanlış alarm" düğmesine taşınır (aynı çift bir daha bulgu sayılmasın).
@@ -538,13 +541,14 @@ onların koşullarını taşır (2193: 46 kayıt ve 4 koşul ~100 kelimelik her 
                     if yazim_ipucu and yazim_ipucu[bas + k]:
                         h["yazim_suphesi"] = yazim_ipucu[bas + k]
             veri["sozluk"], veri["kosullar"] = paket_sozlugu(kaynak[bas:son] + baglam_kaynak)
-            if okur_verisi:
-                veri["okur_geri_bildirimi"] = okur_verisi
+            if gb := okur_paketi(kaynak[bas:son], ceviri[bas:son]):
+                veri["okur_geri_bildirimi"] = gb
+            talimat = (PARAGRAF_DENETIM_TALIMATI if tek_tek else DENETIM_TALIMATI) + (OKUR_DENETIM_KURALI if gb else "")
             if not tek_tek:
-                return sor(veri, DENETIM_TALIMATI + okur_ek, asama)
+                return sor(veri, talimat, asama)
             for deneme in (1, 2):  # tek bozuk yanıt bir kez yeniden sorulur
                 try:
-                    yanit = sor(veri, PARAGRAF_DENETIM_TALIMATI + okur_ek, asama)
+                    yanit = sor(veri, talimat, asama)
                     # Kapsamı eksik yanıt da bozuktur: denetim_ayir aşağıda bütün denetimi düşürürdü (2189 vakası).
                     denetim_ayir(yanit, kaynak[bas:son], ceviri[bas:son])
                     return yanit
