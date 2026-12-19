@@ -828,16 +828,6 @@ def test_kisa_sozcuk_degisimi_kok_sayilmaz():
     assert kalite()._yanlis_kokler("Ve o gitti.", "İle o gitti.") == []
 
 
-def test_denetimsiz_kipte_yalniz_kural_ihlali_onarilir():
-    q = kalite(); tr = ["Kült büyüdü."]
-    uret = asamali(kalite_onarimi=[{"duzeltmeler": [{"paragraf": 0, "ceviri": "Tarikat büyüdü."}]}],
-                   kalite_dogrulama=[temiz()])
-    r = q.denetle_ve_onar(tr, ["The cult grew."], {}, {}, uret, denetim=False,
-                          kural_denetimi=lambda i, m: ["cult = tarikat"] if "Kült" in m else [])
-    assert tr == ["Tarikat büyüdü."] and r["onarilan"] == [0]
-    assert "kalite_denetimi" not in [a for a, _ in uret.cagrilar]
-
-
 def test_hata_yok_notu_onarilmaz_ve_isaretlenmez():
     # 2193 (gpt-5.4-mini): model doğru bulduğu cümleyi güven 0-0.2 ile hatalar'a yazıyordu;
     # 29 bulgunun 19'u buydu ve doğru paragraflar turlarca yeniden yazdırılıp doğrulanıyordu.

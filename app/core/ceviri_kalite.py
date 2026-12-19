@@ -418,7 +418,7 @@ def _yanlis_kokler(once: str, sonra: str) -> list[tuple[str, str, str]]:
 def denetle_ve_onar(tr: list[str], en: list[str], sozluk: dict, kosullar: dict, uret,
                    ek_kontrol=None, *, iz=None, onceki_tr: list[str] | None = None,
                    paragraf_denetimi: bool = False, kural_denetimi=None, yazim=None,
-                   okur: dict | None = None, yedek_uret=None, denetim: bool = True,
+                   okur: dict | None = None, yedek_uret=None,
                    sozluk_suz=None) -> dict:
     """Tüm kapsam denetlenir; hatalı paragraflar en çok MAX_ONARIM_TURU tur onarılıp doğrulanır.
 
@@ -463,9 +463,6 @@ Aynı hata bölümde yayılır: kabul edilen onarım bir sözcüğün yanlış k
 ("lahut" -> "lahit"), aynı kaynak sözcüğü geçen öteki paragraflarda o kökle başlayan sözcük
 onarıma ipucu olarak gider (2168: "lahut" onarıldı, yanındaki "lahuda" kaldı). Model
 değiştirmeye gerek görmezse ipucu sessizce düşer.
-
-denetim=False: ilk denetim atlanır, yalnız kural/alfabe ihlalleri onarılır (eski bölümlere
-yeni kuralı uygulama).
 
 sozluk_suz(metin) -> dict: sözlüğün metinde geçen kayıtları. Verilirse denetim/onarım isteği
 bölümün bütün sözlüğünü değil, yalnız kendi paketinde (hedefler + bağlam) geçen terimleri ve
@@ -590,8 +587,8 @@ onların koşullarını taşır (2193: 46 kayıt ve 4 koşul ~100 kelimelik her 
             zayif += [gercek(x) for x in ayrim["zayif"]]
         return kesin, zayif, notlar
 
-    kesin, zayif, ilk_notlar = (denetle(en, tr, "kalite_denetimi", onceki=onceki_tr,
-                                        tek_tek=paragraf_denetimi) if denetim else ([], [], []))
+    kesin, zayif, ilk_notlar = denetle(en, tr, "kalite_denetimi", onceki=onceki_tr,
+                                       tek_tek=paragraf_denetimi)
     bulgular = kesin + zayif
     alfabe = yabanci_alfabe(tr, en, sozluk)
     guncel = list(tr)

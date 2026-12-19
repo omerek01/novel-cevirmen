@@ -6250,11 +6250,8 @@ def kural_oner(kaynak: str, eski: str, yeni: str, api_key: str | None = None, mo
 
 def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=None,
                   kosullar=None, api_key: str | None = None, models=None,
-                  book_slug: str | None = None, kurallar_: list[dict] | None = None) -> dict:
+                  book_slug: str | None = None) -> dict:
     """Okuyucunun istediği TEK paragrafın hedefli onarım önerisi (Ö4, kabul/atla).
-
-    `kurallar_` (derlenmiş kalıp kuralları) verilirse denetim yapılmaz, yalnız bu kuralların
-    ihlali onarılır: yeni kuralı kitabın eski bölümlerine uygulama yolu.
 
     Çeviri yolundaki kalite katmanının aynısı (`ceviri_kalite.denetle_ve_onar`, aynı
     kabul denetimleri: sözlük ihlali, İngilizce kalıntı, yeni karşılık sapması) yalnız bu
@@ -6290,9 +6287,7 @@ def paragraf_onar(en_paras: list[str], tr_paras: list[str], sira: int, glossary=
     calisma = list(tr)
     ozet = ceviri_kalite.denetle_ve_onar(
         calisma, en, ilgili, kosul, uret, kabul, okur=kalip_kurali.geri_bildirim(book_slug),
-        yedek_uret=(lambda u, s_, a: uret(u, s_, a, yedek)) if yedek else None,
-        **({"denetim": False, "kural_denetimi": lambda i, m: kalip_kurali.ihlaller(en[0], m, kurallar_)}
-           if kurallar_ else {}))
+        yedek_uret=(lambda u, s_, a: uret(u, s_, a, yedek)) if yedek else None)
     aday = calisma[0] if calisma[0].strip() != tr[0].strip() else None
     return {"aday": aday, "kalan": ozet.get("supheli") or [],
             "model": ozet.get("onarim_modeli"), "durum": ozet.get("durum")}

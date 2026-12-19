@@ -1604,18 +1604,19 @@ class KuralOneriRequest(BaseModel):
     yeni: str
 
 
-# Kitapta bundan çok eski paragrafa dokunan kural kendiliğinden kaydedilmez: bu kadar geniş
-# bir kural büyük olasılıkla yanlış genelleme, eski bölümleri toptan değiştirirdi.
+# Kitapta bundan çok eski paragrafa uyan kural kendiliğinden kaydedilmez: bu kadar geniş bir kural
+# büyük olasılıkla yanlış genelleme, yeni bölümlerin kalite turunda da sık sık onarım zorlardı.
 OTOMATIK_KURAL_SINIRI = 30
 
 
 @app.post("/api/kalip/otomatik")
 def kalip_otomatik(req: KuralOneriRequest) -> dict:
-    """Kabul edilen düzeltmeden kural çıkar, kitapta sına, kaydet; eski yerleri arka planda onar.
+    """Kabul edilen düzeltmeden kural çıkar, kitapta sına, kaydet; kural yalnız yeni çevirilerde geçer.
 
     2026-12-14, kullanıcı kararı: okurun onayladığı düzeltme kalıcı ilerleme olmalı; "Kural yap"
-    düğmesi kısa bir bildirimde kalıyor, görülmüyordu. Geri almak: Çeviri kuralları ekranı ya da
-    yanıttaki `id` ile DELETE (arka plandaki uygulama kural silinince durur)."""
+    düğmesi kısa bir bildirimde kalıyor, görülmüyordu. 2026-12-19, kullanıcı kararı: eski bölümler
+    düzeltilmez (okunmuştur); geriye uygulama son 24 saatte 34 bölümde ~214K token harcamıştı.
+    Geri almak: Çeviri kuralları ekranı ya da yanıttaki `id` ile DELETE."""
     bolum, en, _ = _hizali_bolum(req.url)
     if not (0 <= req.sira < len(en)):
         raise HTTPException(status_code=400, detail="Paragraf sırası geçersiz.")
@@ -1639,34 +1640,7 @@ def kalip_otomatik(req: KuralOneriRequest) -> dict:
         return {"kaydedildi": False, "kural": kural,
                 "neden": f"kural kitapta {len(yerler)} paragrafa dokunuyor, fazla geniş"}
     kimlik = kalip_kurali.kural_kaydet(slug, kural)
-    threading.Thread(target=_kurali_geriye_uygula, args=(slug, kimlik, yerler),
-                     name="kural-uygulama", daemon=True).start()
-    return {"kaydedildi": True, "id": kimlik, "slug": slug, "kural": kural, "duzeltilecek": len(yerler)}
-
-
-def _kurali_geriye_uygula(slug: str, kimlik: int, yerler: list[tuple[str, int]]) -> int:
-    """Yeni kuralı kitabın eski paragraflarına uygula; eski metin arşive düşer. Kural silinirse durur."""
-    sozluk, kosullar = glossary.ceviri_sozlugu(slug), glossary.ceviri_kosullari(slug)
-    duzelen = 0
-    for url, sira in yerler:
-        kural = [k for k in kalip_kurali.kurallar(slug) if k["id"] == kimlik]
-        if not kural:
-            break
-        bolum = cache.get_chapter(url) or {}
-        en = (bolum.get("source") or "").split("\n\n")
-        tr = (bolum.get("translation") or "").split("\n\n")
-        if len(en) != len(tr) or sira >= len(tr) or not kalip_kurali.ihlaller(en[sira], tr[sira], kural):
-            continue
-        try:
-            with api_durum.islem("kural_uygulama", url):
-                aday = translate_mod.paragraf_onar(en, tr, sira, sozluk, kosullar, API_KEY,
-                                                   book_slug=slug, kurallar_=kural)["aday"]
-            if aday and "\n\n" not in aday and not kalip_kurali.ihlaller(en[sira], aday, kural):
-                cache.paragraf_degistir(url, sira, tr[sira], aday)
-                duzelen += 1
-        except Exception:
-            continue  # en iyi çaba: tek paragrafın arızası ötekileri durdurmaz
-    return duzelen
+    return {"kaydedildi": True, "id": kimlik, "slug": slug, "kural": kural}
 
 
 @app.get("/api/book/{slug}/kurallar")

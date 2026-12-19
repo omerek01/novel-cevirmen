@@ -246,9 +246,9 @@ export function yanlisAlarmDugmesi(url, bulgu) {
 }
 
 /* Kabul edilen düzeltme kendiliğinden kurala döner (2026-12-14, kullanıcı kararı; eski "Kural yap"
-   düğmesi kısa bildirimde kalıp görülmüyordu). Sunucu kuralı çıkarır, kitapta sınar, kaydeder ve
-   aynı hatanın eski yerlerini arka planda düzeltir. Kural çıkmazsa sessiz (tek seferlik düzeltme).
-   GERİ AL kuralı siler; eski yerlere uygulama da durur. */
+   düğmesi kısa bildirimde kalıp görülmüyordu). Sunucu kuralı çıkarır, kitapta sınar ve kaydeder;
+   eski bölümlere dokunmaz (2026-12-19, kullanıcı kararı). Kural çıkmazsa sessiz (tek seferlik
+   düzeltme). GERİ AL kuralı siler. */
 async function kuralOtomatik(url, sira, eski, yeni) {
   const r = await postJson("/api/kalip/otomatik", { url, sira, eski, yeni });
   const v = r.ok ? r.veri : null;
@@ -257,8 +257,7 @@ async function kuralOtomatik(url, sira, eski, yeni) {
     bildir(`Kural kaydedilmedi: ${v.neden}.`);
     return;
   }
-  const ek = v.duzeltilecek ? ` · ${v.duzeltilecek} eski yer düzeltiliyor` : "";
-  bildir(`Kural eklendi: ${v.kural.aciklama}${ek}`, {
+  bildir(`Kural eklendi: ${v.kural.aciklama}`, {
     sure: 12000,
     eylem: {
       etiket: "GERİ AL",

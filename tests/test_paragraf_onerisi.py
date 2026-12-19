@@ -243,24 +243,19 @@ def test_paragraf_onar_degismeyen_metinde_oneri_vermez(monkeypatch):
     assert json.dumps(sonuc)
 
 
-def test_paragraf_onari_yedek_zincir_ve_kural_kipiyle_calisir(monkeypatch):
-    # Yedek tur Kimi zincirine gider; kural verilince denetim atlanır, yalnız kural onarılır.
+def test_paragraf_onari_yedek_zincirle_calisir(monkeypatch):
+    # Yedek tur son tur zincirine gider.
     from core import ceviri_kalite
-    gelen = {}
     zincirler = []
 
     def sahte(tr, en, sozluk, kosul, uret, kabul, **k):
-        gelen.update(k)
         k["yedek_uret"]("{}", "s", "kalite_onarimi")
         return {"supheli": [], "onarim_modeli": None, "durum": "denetlendi"}
     monkeypatch.setattr(ceviri_kalite, "denetle_ve_onar", sahte)
     monkeypatch.setattr(translate, "_gemini_fabrikasi", lambda k: None)
     monkeypatch.setattr(translate, "_izli_uret", lambda f, z, *a, **k: zincirler.append(z) or ("{}", "m"))
-    kural = {"desen": __import__("re").compile("cult", 2), "gerekli": [],
-             "yasak": [__import__("re").compile("kült")], "aciklama": "cult = tarikat"}
-    translate.paragraf_onar(["The cult."], ["Kült."], 0, {}, {}, None, models=("m",), kurallar_=[kural])
+    translate.paragraf_onar(["The cult."], ["Kült."], 0, {}, {}, None, models=("m",))
     assert zincirler == [(translate.ONARIM_YEDEK_VARSAYILAN,)]
-    assert gelen["denetim"] is False and gelen["kural_denetimi"](0, "Kült.") == ["cult = tarikat"]
     assert translate.yedek_zinciri((translate.ONARIM_YEDEK_VARSAYILAN,)) is None
 
 
@@ -312,33 +307,24 @@ KULT = {"desen": r"\bcult\b", "gerekli": [], "yasak": [r"\bkült(?!ür)"], "acik
 URL2 = URL + "-2"
 
 
-class _Hemen:
-    """Arka plan iş parçacığını testte eşzamanlı çalıştırır."""
-    def __init__(self, target, args=(), **_):
-        self.target, self.args = target, args
-
-    def start(self):
-        self.target(*self.args)
-
-
 def _kult_bolumleri(monkeypatch, oner=None):
-    import server
     _bolum(kaynak="One.\n\nThe cult grew.\n\nThree.")
     cache.save_chapter(URL2, {"book_slug": "paragraf-kitap", "book_title": "P", "title": "4", "chapter_no": 4,
                               "translation": "Kült büyüdü.\n\nSon.", "source": "The cult grew.\n\nEnd."})
     monkeypatch.setattr(translate, "kural_oner", oner or (lambda *a, **k: {"kural": KULT, "neden": None}))
-    monkeypatch.setattr(server.threading, "Thread", _Hemen)
-    monkeypatch.setattr(translate, "paragraf_onar", lambda en, tr, sira, *a, **k: {"aday": "Tarikat büyüdü."})
+    monkeypatch.setattr(translate, "paragraf_onar", lambda *a, **k: pytest.fail("eski paragraf onarıldı"))
     return {"url": URL, "sira": 1, "eski": "Kült büyüdü.", "yeni": "Tarikat büyüdü."}
 
 
-def test_kabul_edilen_duzeltme_kendiliginden_kural_olur_eski_yerler_duzelir(monkeypatch):
+def test_kabul_edilen_duzeltme_kural_olur_eski_bolumlere_dokunmaz(monkeypatch):
+    # 2026-12-19, kullanıcı kararı: okunmuş bölümler düzeltilmez, kural yalnız yeni çevirilerde geçerli.
+    # Geriye uygulama son 24 saatte 34 bölümde 102 istek, ~214K token harcamıştı.
     from core import kalip_kurali
     govde = _kult_bolumleri(monkeypatch)
     r = _client().post("/api/kalip/otomatik", json=govde).json()
-    assert r["kaydedildi"] and r["duzeltilecek"] == 1
+    assert r["kaydedildi"] and "duzeltilecek" not in r
     assert any(k["id"] == r["id"] for k in kalip_kurali.kurallar("paragraf-kitap"))
-    assert cache.get_chapter(URL2)["translation"] == "Tarikat büyüdü.\n\nSon."
+    assert cache.get_chapter(URL2)["translation"] == "Kült büyüdü.\n\nSon."
     # Aynı hata yeniden kabul edilirse ikinci kural yazılmaz, model de çağrılmaz.
     monkeypatch.setattr(translate, "kural_oner", lambda *a, **k: pytest.fail("model çağrıldı"))
     assert _client().post("/api/kalip/otomatik", json=govde).json()["neden"] == "bu hata için kural zaten var"
@@ -354,16 +340,6 @@ def test_genellesmeyen_ya_da_fazla_genis_kural_kaydedilmez(monkeypatch):
     r = _client().post("/api/kalip/otomatik", json=govde).json()
     assert not r["kaydedildi"] and "fazla geniş" in r["neden"]
     assert not any(k["aciklama"] == "cult = tarikat" for k in kalip_kurali.kurallar("paragraf-kitap"))
-
-
-def test_kural_silinince_eski_yerlere_uygulama_durur(monkeypatch):
-    import server
-    from core import kalip_kurali
-    _kult_bolumleri(monkeypatch)
-    kimlik = kalip_kurali.kural_kaydet("paragraf-kitap", KULT)
-    kalip_kurali.sil("paragraf-kitap", kimlik)
-    assert server._kurali_geriye_uygula("paragraf-kitap", kimlik, [(URL2, 0)]) == 0
-    assert cache.get_chapter(URL2)["translation"].startswith("Kült")
 
 
 def test_kural_listesi_ve_silme():

@@ -180,7 +180,7 @@ def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kendiliginden_kural(sa
 
     sayfa.route("**/api/kalip/otomatik", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps({
-            "kaydedildi": True, "id": 77, "slug": slug, "duzeltilecek": 2,
+            "kaydedildi": True, "id": 77, "slug": slug,
             "kural": {"desen": "x", "gerekli": ["y"], "yasak": [], "aciklama": "Deneme kuralı."}})))
     silinen = []
     sayfa.route("**/kurallar/77", lambda route: (silinen.append(route.request.method),
@@ -188,7 +188,7 @@ def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kendiliginden_kural(sa
     kart.get_by_role("button", name="Onarım önerisi al").click()
     kart.locator(".paragraf-oneri-panel").get_by_role("button", name="Kabul et").click()
     bildirim = sayfa.locator("#bildirim")
-    expect(bildirim).to_contain_text("Kural eklendi: Deneme kuralı. · 2 eski yer düzeltiliyor")
+    expect(bildirim).to_contain_text("Kural eklendi: Deneme kuralı.")
     bildirim.get_by_role("button", name="GERİ AL").click()
     expect(bildirim).to_contain_text("Kural kaldırıldı.")
     assert silinen == ["DELETE"]
