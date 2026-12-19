@@ -1,8 +1,9 @@
-"""Okuyucuda paragraf önerisi (Ö2/Ö4, kabul/atla) ve künyede sözlük damgası (Ö3).
+"""Okuyucuda kaynak satırından paragraf önerisi (Ö2, kabul/atla/yanlış) ve künyede sözlük damgası (Ö3).
 
 Öneri ucu model çağırdığı için `page.route` ile taklit edilir; kaydetme GERÇEK uçtur
 (sunucu metni değiştirir, okuyucu bölümü tazeler)."""
 import json
+import re
 import sqlite3
 
 from core import db, glossary
@@ -41,7 +42,7 @@ def _bolumu_ac(sayfa):
     expect(sayfa.locator("#readerBody p[data-idx='0']")).to_be_visible()
 
 
-def test_kunyeden_onarim_onerisi_kabul_edilince_paragraf_degisir(sayfa):
+def test_kaynak_satirindan_oneri_kabul_edilince_paragraf_degisir_ve_isaret_kalkar(sayfa):
     url, tr = _hazirla(sayfa)
     _oneri_taklidi(sayfa, tr, "Onarılmış deneme paragrafı.")
     _bolumu_ac(sayfa)
@@ -50,37 +51,22 @@ def test_kunyeden_onarim_onerisi_kabul_edilince_paragraf_degisir(sayfa):
     kart.locator("summary").click()
     expect(kart.locator(".kunye-damga-liste li")).to_have_text(
         "Silver Tower: “Eski Kule” → “Gümüş Kule”")
-    kart.get_by_role("button", name="Onarım önerisi al").click()
-    panel = kart.locator(".paragraf-oneri-panel")
+    p = sayfa.locator("#readerBody p[data-idx='0']")
+    expect(p).to_have_class("supheli-paragraf")
+    p.dblclick()
+    kaynak = sayfa.locator("#readerBody .paragraf-oneri-kaynak").first
+    kaynak.get_by_role("button", name="Bu paragrafı yeniden çevir").click()
+    panel = kaynak.locator(".paragraf-oneri-panel")
     expect(panel.locator(".aday p")).to_have_text("Onarılmış deneme paragrafı.")
-    expect(panel.locator(".mevcut p")).to_have_text(tr[0])
     panel.get_by_role("button", name="Kabul et").click()
-    expect(sayfa.locator("#readerBody p[data-idx='0']")).to_contain_text(
-        "Onarılmış deneme paragrafı.")
+    expect(p).to_contain_text("Onarılmış deneme paragrafı.")
+    # Şüphe eski metne aitti: kabulden sonra işaret kalkar.
+    expect(p).not_to_have_class(re.compile("supheli-paragraf"))
     with sqlite3.connect(db.db_path()) as c:
         yeni = c.execute("SELECT translation FROM chapters WHERE url=?", (url,)).fetchone()[0]
     assert yeni.split("\n\n")[0] == "Onarılmış deneme paragrafı."
     assert sayfa.evaluate("document.documentElement.scrollWidth") <= 390
 
-
-
-def test_kunyedeki_suphe_paragrafi_gosterir_ve_metne_goturur(sayfa):
-    # 2026-12-14: okur önerinin hangi paragrafta olduğunu görmeden doğruluğunu anlayamıyordu.
-    url, tr = _hazirla(sayfa)
-    with sqlite3.connect(db.db_path()) as c:
-        en = c.execute("SELECT source_text FROM chapters WHERE url=?", (url,)).fetchone()[0]
-    _bolumu_ac(sayfa)
-    expect(sayfa.locator("#readerBody p[data-idx='0']")).to_have_class("supheli-paragraf")
-    expect(sayfa.locator("#readerBody p[data-idx='1']")).not_to_have_class("supheli-paragraf")
-    kart = sayfa.locator("#readerBody .kunye").first
-    kart.locator("summary").click()
-    kutu = kart.locator(".suphe-paragraf")
-    expect(kutu.locator(".suphe-tr")).to_have_text(tr[0])
-    kutu.get_by_role("button", name="İngilizcesi").click()
-    expect(kutu.locator(".suphe-en")).to_have_text(en.split("\n\n")[0].strip())
-    kutu.get_by_role("button", name="Metinde göster").click()
-    expect(sayfa.locator("#readerBody p[data-idx='0']")).to_have_class("supheli-paragraf suphe-flas")
-    assert sayfa.evaluate("document.documentElement.scrollWidth") <= 390
 
 def test_onay_bekleyen_terim_soylenir_ve_onaylaninca_yeniden_istenir(sayfa):
     # Tutulan kayıt prompt'a girmez (canlı vaka 1978: Pièce de Résistance → "Başyapıt");
@@ -139,41 +125,20 @@ def test_kaynak_satirindan_yeniden_ceviri_atlaninca_metin_degismez(sayfa):
                          (url,)).fetchone()[0].split("\n\n")[1] == tr[1]
 
 
-def test_yanlis_alarm_supheyi_kunyeden_dusurur(sayfa):
-    from core import kalip_kurali
-    url, _ = _hazirla(sayfa)
-    _bolumu_ac(sayfa)
-    kart = sayfa.locator("#readerBody .kunye").first
-    kart.locator("summary").click()
-    dugme = kart.get_by_role("button", name="Yanlış alarm")
-    expect(dugme).to_be_visible()
-    assert dugme.bounding_box()["height"] >= 44
-    dugme.click()
-    expect(sayfa.locator("#bildirim")).to_contain_text("Yanlış alarm kaydedildi")
-    expect(sayfa.locator("#readerBody .kunye").first.get_by_role("button", name="Yanlış alarm")).to_have_count(0)
-    # Düğmenin "Kaydediliyor…" olması yetmez: künye yeniden çizilmeli, şüphe metni gitmeli (2170 vakası).
-    expect(sayfa.locator("#readerBody .kunye").first).not_to_contain_text("deneme şüphesi")
-    with sqlite3.connect(db.db_path()) as c:
-        kalite = json.loads(c.execute("SELECT ceviri_kalitesi FROM chapters WHERE url=?", (url,)).fetchone()[0])
-        slug = c.execute("SELECT book_slug FROM chapters WHERE url=?", (url,)).fetchone()[0]
-    assert kalite["supheli"] == [] and kalite["durum"] == "denetlendi"
-    assert kalip_kurali.geri_bildirim(slug)["yanlis_alarmlar"][0]["aciklama"] == "deneme şüphesi"
-
-
 def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kendiliginden_kural(sayfa):
     from core import kalip_kurali
     url, tr = _hazirla(sayfa)
     _oneri_taklidi(sayfa, tr, "Hatalı öneri metni burada.")
     _bolumu_ac(sayfa)
-    kart = sayfa.locator("#readerBody .kunye").first
-    kart.locator("summary").click()
-    kart.get_by_role("button", name="Onarım önerisi al").click()
-    panel = kart.locator(".paragraf-oneri-panel")
+    sayfa.locator("#readerBody p[data-idx='0']").dblclick()
+    kaynak = sayfa.locator("#readerBody .paragraf-oneri-kaynak").first
+    kaynak.get_by_role("button", name="Bu paragrafı yeniden çevir").click()
+    panel = kaynak.locator(".paragraf-oneri-panel")
     panel.get_by_role("button", name="Öneri yanlış").click()
     panel.get_by_label("Neden yanlış? (isteğe bağlı)").fill("anlam ters dönmüş")
     panel.get_by_role("button", name="Yanlış olarak kaydet").click()
     expect(sayfa.locator("#bildirim")).to_contain_text("ders olur")
-    expect(kart.locator(".paragraf-oneri-panel")).to_have_count(0)
+    expect(kaynak.locator(".paragraf-oneri-panel")).to_have_count(0)
     with sqlite3.connect(db.db_path()) as c:
         slug = c.execute("SELECT book_slug FROM chapters WHERE url=?", (url,)).fetchone()[0]
     assert kalip_kurali.geri_bildirim(slug)["dersler"] == ["anlam ters dönmüş"]
@@ -185,8 +150,8 @@ def test_oneri_yanlis_nedenle_kaydedilir_ve_kabul_sonrasi_kendiliginden_kural(sa
     silinen = []
     sayfa.route("**/kurallar/77", lambda route: (silinen.append(route.request.method),
                                                 route.fulfill(status=200, body="{}")))
-    kart.get_by_role("button", name="Onarım önerisi al").click()
-    kart.locator(".paragraf-oneri-panel").get_by_role("button", name="Kabul et").click()
+    kaynak.get_by_role("button", name="Bu paragrafı yeniden çevir").click()
+    kaynak.locator(".paragraf-oneri-panel").get_by_role("button", name="Kabul et").click()
     bildirim = sayfa.locator("#bildirim")
     expect(bildirim).to_contain_text("Kural eklendi: Deneme kuralı.")
     bildirim.get_by_role("button", name="GERİ AL").click()

@@ -10,7 +10,7 @@ import { sozcukDk } from "./okuma-hizi-yardimci.js";
 import { warmOffline } from "./cevrimdisi.js";
 import { durum, views } from "./durum.js";
 import { navigate, showView } from "./gezinme.js";
-import { oneriDugmesi, yanlisAlarmDugmesi } from "./paragraf-oneri.js";
+import { oneriDugmesi } from "./paragraf-oneri.js";
 import { damgaOzeti, damgaSatiri } from "./paragraf-oneri-yardimci.js";
 import { canliDurumIzle, iptalDugmesi } from "./canli-durum.js";
 import { modelAdlari, sureYaz } from "./kunye-yardimci.js";
@@ -787,7 +787,8 @@ export function renderParagraphs(entry, query) {
   // öbekler soluklaşır (geri bakmak yine mümkün). İkisi de öbek kumandasından açılır.
   art.classList.toggle("blok", boy > 0 && !!settings.obekBlok);
   art.classList.toggle("golge", boy > 0 && !!settings.obekGolge);
-  // Künyede şüphe bildirilen paragraflar metinde de işaretlenir: okur neyin konuşulduğunu görsün.
+  // Kalite şüphesi yalnız metinde işaretlenir, künyede gösterilmez: okur gerekirse paragrafı
+  // kaynak satırından kendisi yeniden çevirir (kullanıcı isteği 2026-12-19).
   const supheli = new Set((entry.ceviriKalitesi?.supheli || []).map((b) => b.paragraf));
   // Kalite denetiminin kendiliğinden düzelttikleri de (kullanıcı isteği 2026-12-15); şüphe öncelikli.
   const onarilan = new Set(entry.ceviriKalitesi?.onarilan || []);
@@ -975,14 +976,16 @@ export function sureBolumu(entry) {
   }
 
   const kalite = entry.ceviriKalitesi;
-  if (kalite && kalite.durum === "denetlendi" && kalite.denetlenen) {
+  if (kalite && ["denetlendi", "supheli"].includes(kalite.durum) && kalite.denetlenen) {
     const k = document.createElement("p");
     k.className = "gloss-hint kunye-satir";
     const n = (kalite.onarilan || []).length;
+    const s = (kalite.supheli || []).length;
     k.textContent =
       `Kalite denetimi ${kalite.denetlenen} paragrafı kaynakla karşılaştırdı` +
       (n ? `, ${n} paragrafı düzeltti (metinde kenarda düz çizgiyle işaretli).`
-         : "; düzeltilecek bir şey bulmadı.");
+         : s ? "." : "; düzeltilecek bir şey bulmadı.") +
+      (s ? ` Şüphelendiği ${s} paragraf noktalı çizgiyle işaretli.` : "");
     bolum.appendChild(k);
   }
   if ((sure.kapali || []).length) {
@@ -992,61 +995,6 @@ export function sureBolumu(entry) {
     bolum.appendChild(k);
   }
   return bolum;
-}
-
-// Şüphe satırının altındaki paragraf kutusu: Türkçe metin, istenirse İngilizcesi, metne git.
-function suphePargrafi(entry, i) {
-  const kutu = document.createElement("div");
-  kutu.className = "suphe-paragraf";
-  const tr = document.createElement("blockquote");
-  tr.className = "suphe-tr";
-  tr.lang = "tr";
-  tr.textContent = entry.paras?.[i] || "";
-  kutu.appendChild(tr);
-  const en = document.createElement("blockquote");
-  en.className = "suphe-en";
-  en.lang = "en";
-  en.hidden = true;
-  kutu.appendChild(en);
-  const eylem = document.createElement("div");
-  eylem.className = "suphe-eylem";
-  const enDugme = document.createElement("button");
-  enDugme.type = "button";
-  enDugme.className = "pill suphe-dugme";
-  enDugme.textContent = "İngilizcesi";
-  enDugme.addEventListener("click", async () => {
-    if (!en.hidden) { en.hidden = true; return; }
-    if (!entry.source?.[i]) {
-      enDugme.disabled = true;
-      en.textContent = "İngilizce getiriliyor…";
-      en.hidden = false;
-      try {
-        const res = await fetch(`/api/chapter?url=${encodeURIComponent(entry.url)}&source=1&track=0`);
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        const src = data.source ? data.source.split(/\n\n+/).map((x) => x.trim()) : [];
-        if (src.length) entry.source = src;
-      } catch { /* aşağıda "yok" yazılır */ }
-      enDugme.disabled = false;
-    }
-    en.textContent = entry.source?.[i] || "Bu paragrafın İngilizcesi yok.";
-    en.hidden = false;
-  });
-  const git = document.createElement("button");
-  git.type = "button";
-  git.className = "pill suphe-dugme";
-  git.textContent = "Metinde göster";
-  git.addEventListener("click", () => {
-    const p = entry.el?.querySelector(`p[data-idx="${i}"]`);
-    if (!p) return;
-    p.scrollIntoView({ behavior: "smooth", block: "center" });
-    p.classList.remove("suphe-flas");
-    void p.offsetWidth; // animasyonu yeniden başlat
-    p.classList.add("suphe-flas");
-  });
-  eylem.append(enDugme, git);
-  kutu.appendChild(eylem);
-  return kutu;
 }
 
 export function kunyeKarti(entry) {
@@ -1063,7 +1011,7 @@ export function kunyeKarti(entry) {
   // Yabancı alfabeye kayan sözcükler (onarım turundan SONRA kalanlar).
   const alfabe = entry.alfabeKalintisi || {};
   const alfabeIndeksleri = Object.keys(alfabe);
-  const supheler = entry.ceviriKalitesi?.supheli || [];
+  // Kalite şüphesi burada yok: yalnız metinde işaretlenir (kullanıcı isteği 2026-12-19).
   // KAYDET, İŞARETLE (2026-10-11): kalite denetimi tamamlanamasa da çeviri kaydedilir;
   // okur bunu görmeli, yoksa denetlenmemiş bölüm "temiz" sanılır.
   const denetlenemedi = entry.ceviriKalitesi?.durum === "denetlenemedi";
@@ -1084,14 +1032,13 @@ export function kunyeKarti(entry) {
     kalintiIndeksleri.length === 0 &&
     alfabeIndeksleri.length === 0 &&
     yeniKayitlar.length === 0 &&
-    !kisalmis && supheler.length === 0 && !denetlenemedi && !damga && !sure
+    !kisalmis && !denetlenemedi && !damga && !sure
   )
     return null;
 
   const uyariVar =
     ihlalAdlari.length > 0 || kalintiIndeksleri.length > 0 || alfabeIndeksleri.length > 0 ||
-    kisalmis || supheler.length > 0 ||
-    denetlenemedi;
+    kisalmis || denetlenemedi;
   const kutu = document.createElement("details");
   kutu.className = "kunye" + (uyariVar ? " kunye-uyarili" : "");
   const ozet = document.createElement("summary");
@@ -1100,7 +1047,6 @@ export function kunyeKarti(entry) {
   // işi zaten sessiz kalan bir bozukluğu görünür kılmak. İki arıza sınıfı AYRI
   // sayılır: biri "terim yanlış", öteki "paragraf hiç çevrilmemiş".
   const uyarilar = [];
-  if (supheler.length) uyarilar.push(`${supheler.length} çeviri şüphesi — inceleme gerekiyor`);
   // Uyarı değil bilgi: çeviri o günkü sözlüğe uygundu, sözlük sonradan değişti.
   if (damga) uyarilar.push(damga);
   if (denetlenemedi) uyarilar.push("kalite denetimi tamamlanamadı");
@@ -1160,21 +1106,6 @@ export function kunyeKarti(entry) {
       liste.appendChild(li);
     }
     govde.appendChild(liste);
-  }
-  for (const bulgu of supheler) {
-    const satir = document.createElement("p");
-    satir.className = "gloss-hint kunye-satir";
-    satir.textContent = `Paragraf ${bulgu.paragraf + 1}: ${bulgu.aciklama} (otomatik değiştirilmedi)`;
-    govde.appendChild(satir);
-    // Okur bulgunun doğru olup olmadığını paragrafı görmeden anlayamaz (2026-12-14).
-    if (Number.isInteger(bulgu.paragraf)) govde.appendChild(suphePargrafi(entry, bulgu.paragraf));
-    // Ö4: şüpheli paragraf için hedefli onarım önerisi; okur kabul etmeden yazılmaz.
-    if (entry.url && Number.isInteger(bulgu.paragraf)) {
-      const oneri = oneriDugmesi(entry.url, bulgu.paragraf, "onar", { mevcutGoster: true });
-      // Okur bulguyu hata saymıyorsa: şüphe düşer, kitap öğrenir (2026-12-14).
-      oneri.querySelector(".paragraf-oneri-dugme").after(yanlisAlarmDugmesi(entry.url, bulgu));
-      govde.appendChild(oneri);
-    }
   }
   if (motor || sure) govde.appendChild(sureBolumu(entry));
   if (kalintiIndeksleri.length) {

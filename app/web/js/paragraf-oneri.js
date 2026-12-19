@@ -25,9 +25,8 @@ async function postJson(yol, govde, signal = undefined) {
   return { ok: res.ok, durum: res.status, veri };
 }
 
-/* Öneri düğmesi + panel. `mevcutGoster`: künyeden açılırken okur paragrafı görmüyor,
-   karşılaştırma için şu anki metin de gösterilir. */
-export function oneriDugmesi(url, sira, mod, { mevcutGoster = false } = {}) {
+/* Öneri düğmesi + panel; kaynak satırında açılır, okur paragrafı zaten görüyor. */
+export function oneriDugmesi(url, sira, mod) {
   const kap = document.createElement("div");
   kap.className = "paragraf-oneri";
   const dugme = document.createElement("button");
@@ -63,7 +62,7 @@ export function oneriDugmesi(url, sira, mod, { mevcutGoster = false } = {}) {
       return;
     }
     durum.textContent = d.not;
-    kap.appendChild(oneriPaneli(url, sira, r.veri, mevcutGoster, () => {
+    kap.appendChild(oneriPaneli(url, sira, r.veri, () => {
       durum.textContent = "";
     }));
   });
@@ -112,10 +111,9 @@ function metinBlogu(etiket, metin, sinif) {
   return blok;
 }
 
-function oneriPaneli(url, sira, oneri, mevcutGoster, kapandi) {
+function oneriPaneli(url, sira, oneri, kapandi) {
   const panel = document.createElement("div");
   panel.className = "paragraf-oneri-panel";
-  if (mevcutGoster) panel.appendChild(metinBlogu("Şu an", oneri.mevcut, "mevcut"));
   panel.appendChild(metinBlogu(oneri.model ? `Öneri · ${modelAdlari(oneri.model)}` : "Öneri", oneri.aday, "aday"));
   const satir = document.createElement("div");
   satir.className = "paragraf-oneri-eylem";
@@ -218,31 +216,6 @@ function yanlisOneriFormu(url, sira, oneri, bitti, acanDugme) {
     bitti();
   });
   return form;
-}
-
-/* Künyedeki şüphe satırı için "Yanlış alarm": şüphe düşer, aynı bulgu bu kitapta
-   bir daha çıkmaz. Yazım tek işlemdir; düğme sonuca kadar kilitli kalır. */
-export function yanlisAlarmDugmesi(url, bulgu) {
-  const dugme = document.createElement("button");
-  dugme.type = "button";
-  dugme.className = "pill paragraf-oneri-dugme paragraf-oneri-alarm";
-  dugme.textContent = "Yanlış alarm";
-  dugme.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    dugme.disabled = true;
-    dugme.textContent = "Kaydediliyor…";
-    const r = await postJson("/api/chapter/kalite/yanlis-alarm",
-      { url, paragraf: bulgu.paragraf, aciklama: bulgu.aciklama });
-    if (!r.ok) {
-      dugme.disabled = false;
-      dugme.textContent = "Yanlış alarm";
-      bildir(hataMetni(r.durum, r.veri?.detail));
-      return;
-    }
-    bildir("Yanlış alarm kaydedildi; bu bulgu bu kitapta bir daha çıkmaz.");
-    await bolumuTazele(url);
-  });
-  return dugme;
 }
 
 /* Kabul edilen düzeltme kendiliğinden kurala döner (2026-12-14, kullanıcı kararı; eski "Kural yap"
