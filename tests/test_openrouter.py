@@ -104,6 +104,29 @@ def test_ucretli_bf16_secenegi_isaretli_ve_zincirde_yok():
     assert translate._ucretli_modeli(UCRETLI) and translate.motor_adi(UCRETLI) == "openrouter"
 
 
+def test_helium_yalniz_googleun_uclarina_en_dusuk_dusunmeyle_gider(monkeypatch):
+    # 2026-12-19: `reasoning.enabled=false` 400 ("Reasoning is mandatory"); `minimal` 0 düşünme tokeni.
+    # Google nicemlemeyi açıklamıyor: bf16/fp8 süzgeci bu kayıtta yok, yoksa her uç düşerdi.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append(kw["json"])
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": "merhaba"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    helium = "openrouter/google/gemini-helium"
+    yanit, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (helium,), "p")
+    assert model == helium and yanit.text == '{"translation": "merhaba"}'
+    [govde] = istekler
+    assert govde["model"] == "google/gemini-helium"
+    assert govde["provider"] == {
+        "order": ["google-vertex", "google-ai-studio"], "only": ["google-vertex", "google-ai-studio"],
+        "allow_fallbacks": False, "max_price": {"prompt": 1.5, "completion": 7.5}}
+    assert govde["reasoning"] == {"effort": "minimal", "exclude": True}
+    assert helium not in translate.DEFAULT_MODELS and translate._ucretli_modeli(helium)
+
+
 def test_ucretli_istek_tek_saglayiciya_fiyat_tavaniyla_gider(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "or_test")
     istekler = []

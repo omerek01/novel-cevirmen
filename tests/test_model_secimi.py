@@ -76,6 +76,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
     """
     assert translate.SECILEBILIR_ADLAR == (
         "wayfinder/ucretsiz",  # 2026-12-08: çok modelli ücretsiz çeviri (B seçeneği)
+        "gemini-4-helium",  # 2026-12-19: ücretsiz katmanda, Hydrogen'in yerine çıktı, düşünme kapalı
         "gemini-4-hydrogen",  # 2026-12-08: ücretsiz katmanda, Gemini 4'ün tek ücretsizi
         "gemma-4-31b-it",  # 2026-12-11: Google'ın açık modeli, yalnız ücretsiz sürümü var
         "gemma-4-26b-a4b-it",  # 2026-12-11: aynı ailenin hızlı (MoE) sürümü
@@ -113,6 +114,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "openrouter/qwen/qwen4-35b-a3b",  # 2026-12-15: ÜCRETLİ, önce bf16 (Featherless), sonra fp8
         "openrouter/deepseek/deepseek-v4.1-flash-1017",  # 2026-12-16: ÜCRETLİ, yalnız fp8
         "openrouter/deepseek/deepseek-v4.1-flash-1214",
+        "openrouter/google/gemini-helium",  # 2026-12-19: ÜCRETLİ, yalnız Google'ın uçları, düşünme minimal
         "bedrock/google.gemma-4-31b",  # 2026-12-12: AWS kredisinden (ücretli), düşünme orta
         "bedrock/google.gemma-4-26b-a4b",
         "bedrock/google.gemma-4-e2b",
@@ -146,7 +148,7 @@ def test_secilebilir_liste_zincire_KENDILIGINDEN_girmez():
     kanıtı: 3.8 ve 3.7 uzun bölümleri 503 ile reddediyor, Claude ise ÜCRETLİ ve
     asla yedek halka olamaz.
     """
-    for ad in ("gemini-4-hydrogen", "gemma-4-31b-it", "gemma-4-26b-a4b-it", "gemini-3.8-flash", "gemini-3.7-flash",
+    for ad in ("gemini-4-helium", "gemini-4-hydrogen", "gemma-4-31b-it", "gemma-4-26b-a4b-it", "gemini-3.8-flash", "gemini-3.7-flash",
                "claude-haiku-4-5", "claude-sonnet-5"):
         assert ad in translate.SECILEBILIR_ADLAR
         assert ad not in translate.DEFAULT_MODELS
@@ -422,6 +424,21 @@ def test_ucretsiz_hydrogen_istek_basina_uzun_sure_alir_ucretli_yedek_almaz():
     assert translate._gemini_yapilandirmasi("s", 100, "gemini-3.6-flash").http_options is None
     assert translate.zincir_kur("gemini-4-hydrogen") == ("gemini-4-hydrogen", *translate.DEFAULT_MODELS)
     assert translate.gemini_modeli("gemini-4-hydrogen")
+
+
+def test_ucretsiz_helium_her_cagrida_dusunmesiz_gider():
+    """Kullanıcı isteği (2026-12-19): Helium düşünmesiz. Öteki Gemini 4'lerin reddettiği bütçe 0'ı
+    kabul ediyor (yoklama: 0 düşünme tokeni); yan işin çağrı başına ayarı bunu açmaz. Ücretsiz
+    seçim ücretli yedek çekmez, süre Hydrogen gibi 300 sn."""
+    ayar = translate._gemini_yapilandirmasi("s", 100, "gemini-4-helium")
+    assert ayar.thinking_config.thinking_budget == 0 and ayar.http_options.timeout == 300_000
+    tok = translate._DUSUNME_AYARI.set({"thinking_level": "low"})
+    try:
+        assert translate._gemini_yapilandirmasi("s", 100, "gemini-4-helium").thinking_config.thinking_budget == 0
+    finally:
+        translate._DUSUNME_AYARI.reset(tok)
+    assert translate.zincir_kur("gemini-4-helium") == ("gemini-4-helium", *translate.DEFAULT_MODELS)
+    assert translate.gemini_modeli("gemini-4-helium") and translate.MODEL_DENEME_SINIRI["gemini-4-helium"] == 2
 
 
 def test_gemma_ucretsiz_havuzdan_gecer_dusunme_alani_hic_gitmez():

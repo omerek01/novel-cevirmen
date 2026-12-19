@@ -685,11 +685,35 @@ for _surum, _saglayicilar in (("1017", ["tenstorrent", "cohere", "stepfun", "dee
             },
         },
     }
+# Gemini 4 Helium (2026-12-19, kullanıcı isteği: düşünmesiz). `:free` sürümü yok; yalnız Google'ın
+# kendi uçları sunuyor (Vertex, AI Studio). Düşünme kapatılamıyor ("Reasoning is mandatory", 400);
+# `minimal` yoklamada 0 düşünme tokeni verdi (0,0003 $). Tavan standart fiyat (1,50/7,50 $/1M):
+# öncelikli (priority) uçlar dışarıda. Önce Vertex, sonra AI Studio.
+_GOOGLE_UCLARI = ["google-vertex", "google-ai-studio"]
+OPENROUTER_UCRETLI_MODELLER["openrouter/google/gemini-helium"] = {
+    "etiket": "Gemini 4 Helium (OpenRouter)",
+    "kisa": "Gemini 4 Helium",
+    "not": "ÜCRETLİ, OpenRouter kredisinden ~0,09 $/bölüm; yalnız Google'ın kendi uçları, "
+           "düşünme en düşük (minimal). Çeviri kalitesi ölçülmedi.",
+    "tekrar": 2,
+    "ek_govde": {
+        "reasoning": {"effort": "minimal", "exclude": True},
+        "provider": {
+            "order": _GOOGLE_UCLARI,
+            "only": _GOOGLE_UCLARI,
+            "allow_fallbacks": False,
+            "max_price": {"prompt": 1.5, "completion": 7.5},
+        },
+    },
+}
 for _ad, _bilgi in OPENROUTER_UCRETLI_MODELLER.items():
     _p = _bilgi["ek_govde"]["provider"]
     assert _p.get("only") and _p.get("allow_fallbacks") is False and _p.get("max_price"), _ad
-    # Kullanıcı kararı (2026-12-15): ücretli yolda yalnız bf16/fp8.
-    assert set(_p.get("quantizations", [])) <= {"bf16", "fp8"} and _p.get("quantizations"), _ad
+    # Kullanıcı kararı (2026-12-15): ücretli yolda yalnız bf16/fp8. Kural açık modeli sunan üçüncü
+    # taraflar içindi; Google kendi kapalı modelinin nicemlemesini açıklamıyor ("unknown"), süzgeç
+    # onun bütün uçlarını düşürürdü.
+    if not set(_p["only"]) <= set(_GOOGLE_UCLARI):
+        assert set(_p.get("quantizations", [])) <= {"bf16", "fp8"} and _p.get("quantizations"), _ad
 
 
 def _openrouter_modeli(model: str | None) -> bool:
@@ -1122,6 +1146,18 @@ def bedrock_anahtari() -> str:
 
 
 GEMINI_SECENEKLERI = (
+    # GEMINI 4 HELIUM, ÜCRETSİZ katman (2026-12-19, kullanıcı isteği: düşünmesiz). 18 Aralık'ta
+    # Hydrogen'in yerine çıktı; ücretsiz anahtarların listesinde `gemini-4-helium` (takma adı
+    # `gemini-helium`). Öteki Gemini 4'lerden farklı olarak düşünme bütçesi 0'ı kabul ediyor
+    # (yoklama: 0 düşünme tokeni; bkz. `_DUSUNMESIZ_GEMINI`). İlk kısa istek 503 "high demand"
+    # aldı, ikincisi 22 sn sürdü: süre Hydrogen gibi 300 sn. Kalite ÖLÇÜLMEDİ: yalnız listede.
+    {
+        "ad": "gemini-4-helium",
+        "etiket": "4 Helium",
+        "not": "Ücretsiz Gemini 4 Helium (Hydrogen'in yerine çıktı), düşünme kapalı. Yoğun "
+               "saatte 503 verebilir; çeviri kalitesi ölçülmedi.",
+        "zaman_asimi_ms": 300_000,
+    },
     # GEMINI 4 HYDROGEN, ÜCRETSİZ katman (2026-12-08, kullanıcı isteği, kendisi deneyecek).
     # Ücretsiz anahtarların model listesinde var (yeni 5 anahtarda yoklandı); kısa istek
     # 4 anahtarda 503 "high demand" döndü, `limit: 0` ya da 404 DEĞİL. Düşünme varsayılanı
@@ -1896,7 +1932,9 @@ GEMINI_ISTEK_ZAMAN_ASIMI_MS = 90_000
 # Hydrogen ücretsizde proje başına günde 20 istek (429 gövdesi, 2026-12-08) ve 503 alan
 # denemeler de kotadan düşüyor görünüyor: 2111 için 21 deneme kotaları boşuna yaktı.
 # Sınıra varınca 503 veren anahtarlar soğur ve zincir sıradaki modele iner.
-MODEL_DENEME_SINIRI = {"gemini-4-hydrogen": 2}  # kullanıcı kararı: 2 deneme, her biri ayrı anahtar
+# Hydrogen: kullanıcı kararı, 2 deneme, her biri ayrı anahtar. Helium'a da aynısı: ilk kısa
+# yoklaması 503 "high demand" aldı (2026-12-19), kotası bilinmiyor.
+MODEL_DENEME_SINIRI = {"gemini-4-hydrogen": 2, "gemini-4-helium": 2}
 # 503 SOĞUTMASI (2026-09-21, ölçüldü). 503'ün BEDAVA olduğu varsayılıyordu ve
 # doygun model ısrarla deneniyordu. Sunucu verisi tersini söyledi: `gemini-3.6-flash`
 # beş anahtarın BEŞİNDE de tam 20 denemede 429'a çarptı (ücretsiz günlük sınır
@@ -5264,6 +5302,9 @@ _DUSUNMEYI_KAPATAMAYANLAR = frozenset({"gemini-2.5-pro"})
 # yalnız `minimal` ve `high` geçiyor (yoklama 2026-12-11). `minimal` denendi, kullanıcı
 # kaliteyi düşük buldu; ayarsız hâli `high` kadar düşünüyor (883 / 1030 düşünme tokeni).
 _DUSUNME_AYARI_OLMAYANLAR = frozenset({"gemma-4-31b-it", "gemma-4-26b-a4b-it"})
+# Her çağrıda düşünmesiz (kullanıcı isteği 2026-12-19): bütçe 0 gider, çağrı başına ayar açamaz.
+# Helium bütçe 0'ı kabul ediyor, yoklamada 0 düşünme tokeni (öteki Gemini 4'ler 400 verir).
+_DUSUNMESIZ_GEMINI = frozenset({"gemini-4-helium"})
 
 
 def _dusunme_alanlari(model: str | None) -> dict | None:
@@ -5272,6 +5313,8 @@ def _dusunme_alanlari(model: str | None) -> dict | None:
     Öncelik eskisiyle aynı: çağrı başına ayar (`_DUSUNME_AYARI`) > global bütçe."""
     if model in _DUSUNME_AYARI_OLMAYANLAR:
         return None
+    if model in _DUSUNMESIZ_GEMINI:
+        return {"thinking_budget": 0}
     ayar = _DUSUNME_AYARI.get()
     alanlar = (
         dict(ayar) if ayar
