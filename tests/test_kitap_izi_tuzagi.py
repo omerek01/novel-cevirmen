@@ -25,6 +25,8 @@ IZIN = {
     "zamir_denetimi.py": 1,
     # Anlam önerisi istemi örneği: SS denemesiyle ölçülmüş metin, aynen (2026-12-20).
     "anlam_onerisi.py": 1,
+    # Anlam nöbeti istemi örnekleri: SS denemesiyle ölçülmüş metin, aynen (2026-12-20).
+    "anlam_nobeti.py": 3,
 }
 _BELGE_DUGUMLERI = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 

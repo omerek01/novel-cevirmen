@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 
-from . import api_durum, bilgi_delta, budget, cache, ceviri_asamalari, glossary, library, sozluk_dogrulama, synthetic, varlik_grafigi
+from . import anlam_nobeti, api_durum, bilgi_delta, budget, cache, ceviri_asamalari, glossary, library, sozluk_dogrulama, synthetic, varlik_grafigi
 from . import profil_cikarim, terim_ornek
 from . import fetch as _fetch_mod
 from . import translate as _translate_mod
@@ -333,6 +333,13 @@ def _sozluge_isle(
             profil_cikarim.gerekirse_baslat(slug)
         except sqlite3.Error:
             pass
+        # ANLAM NÖBETİ: kayıtlı sözcüğün sonradan çıkan yeni anlamı. Bölüm henüz önbellekte değil,
+        # metin elden gider; iş arka planda koşar, hatası çeviriyi düşürmez.
+        if chapter_no is not None:
+            try:
+                anlam_nobeti.bolum_geldi(slug, chapter_no, kaynak_metin)
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).exception("anlam nöbeti kuyruğa alınamadı")
     return eklenen
 
 
