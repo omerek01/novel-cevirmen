@@ -1508,6 +1508,33 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   çevirileri ölçer), `--calistir` kota harcar ve önbelleğe YAZMAZ, ücretli modeli reddeder.
   Çıktılar `cache/degerlendirme/` (depoya girmez).
 
+### ANLAMLAR ve anlam nöbeti (2026-12-20, `docs/superpowers/specs/2026-12-20-sozluk-anlamlar-kosul-onerisi-design.md`)
+
+- **ANLAMLAR eşlemesi** (`js/anlam-yardimci.js`, saf, Node testli): TERİM panelinde her anlam bir
+  "ne zaman → karşılık" satırıdır. 1. satır kaydın kendisidir (`kosul`, `target`; "her yerde" = koşul
+  yok), sonraki satırlar ek anlamlardır (`glossary_anlam`). Kaydet önce kaydı, `kaydedildi` gelince
+  ek anlamları PUT eder. Yeni sözcükte panel `POST glossary/anlam-onerisi` ile modelden satır önerir
+  (`core.anlam_onerisi.oner`, kitaptan biçime göre seçilen örneklerle); öneri satırları okur
+  dokunmadıysa doldurur, yazmak okurun Kaydet'idir.
+- **Kitaba bak**: kayıtlı sözcükte aynı öneri uç; kaydın karşıladığı anlamlar (`kapsanmis_mi`) atlanır,
+  yeni anlam bir karta düşer (Ekle / Gerek yok). İnceleme listesinde `grafik_kosul_onerisi` /
+  `grafik_genel_sozcuk` kartında da düğme var.
+- **Anlam nöbeti** (`core.anlam_nobeti`, bayrak `SOZLUK_ANLAM_NOBETI=1`, VARSAYILAN KAPALI): çevrilen
+  her bölümde kayıtların biçim sayımı (`sozluk_kullanim`) tutulur; 15 bölümlük pencerede biçim kayması
+  ya da kullanım patlaması tetiktir, tetikte model eski/yeni örneklere bakar, kayıtta olmayan SABİT
+  karşılıklı anlam YENİ ANLAM kartı olur (`anlam_nobeti`). Doğrulamadan geçen yeni kayıt ekleme anı
+  önerisine girer (İKİ ANLAM). Kart inceleme listesinde kaydın onayından bağımsız görünür; okuma
+  konumu kartın bölümüne gelmeden görünmez (`glossary/review`, `glossary/uyari`). Karar
+  `POST glossary/anlam-karari`: "ekle" koşulsuz kayda 1. satırın "ne zaman"ını koşul yazar (koşulluya
+  dokunmaz), ek anlamları aynı köktekini atlayarak ekler; "gerek_yok" saklanır, aynı karşılık bir daha
+  kart olmaz. Yeni anlam okur onayı olmadan YAZILMAZ.
+- **Açılış kuralı**: bayrak ancak ölçüm eşikleri tutarsa açılır — öneri `scripts/anlam_onerisi_olc.py`
+  en az 12/15; nöbet `scripts/anlam_nobeti_olc.py` yakalama en az %75, yersiz kart tetiklerin en çok
+  %5'i. İkisi de canlı DB'nin KOPYASIYLA koşulur, kayıt yazmaz. 2026-12-20 ölçümü: öneri 11/15, nöbet
+  ölçülemedi (geçmişte ayar setinin dışında yalnız 2 uygun kayıt, tetik yok) — bayrak kapalı.
+- `translate._kayit_deseni` çoğulu ("Great Clans") tanımıyor; açık yalnız nöbet/öneri sayımında
+  (`anlam_onerisi.kapsayan_desenler`) kapatıldı, çeviri yolunda durur.
+
 ## Sözlük kalite sistemi (2026-10-06, `SOZLUK-SISTEMI-ARASTIRMA.md` uygulaması)
 
 Shadow Slave sözlüğünün 1100 kaydı incelendi; hataların ortak paydası: bütün
