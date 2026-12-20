@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from pydantic import BaseModel, Field, model_validator  # noqa: E402
 
 from core import api_durum, aws_kredi, cache, epub_export, glossary, import_book, jobs, karakter_defteri, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi  # noqa: E402
-from core import anlam_onerisi, ceviri_asamalari, kalip_kurali, profil_cikarim  # noqa: E402
+from core import anlam_nobeti, anlam_onerisi, ceviri_asamalari, kalip_kurali, profil_cikarim  # noqa: E402
 from core import translate as translate_mod  # noqa: E402
 from core.synthetic import ImportedChapterMissing, MangaTranslating  # noqa: E402
 from core.fetch import CloudflareChallenge, FetchError, refresh_clearance  # noqa: E402
@@ -1006,7 +1006,18 @@ def glossary_uyari(slug: str, response: Response) -> dict:
     """Okuyucu uyarısı: elle karar bekleyen sözlük kayıtları (sayı + ilk birkaçı). Önbelleğe ALINMAZ:
     bayat bir "0" incelenmesi gereken kaydı gizlerdi."""
     response.headers["Cache-Control"] = "no-store"
-    liste = glossary.uyari_listesi(library.resolve_slug(slug), _okuma_konumu(slug))
+    canonical = library.resolve_slug(slug)
+    konum = _okuma_konumu(slug)
+    liste = glossary.uyari_listesi(canonical, konum)
+    # Anlam nöbeti kartları da elle karar ister; okur kartın bölümüne gelene kadar sayılmaz.
+    adlar = {r.get("kimlik"): r for r in glossary.get_glossary_rows(canonical)}
+    var = {x["source"] for x in liste}
+    for k in anlam_nobeti.gorunur_kartlar(canonical, konum):
+        r = adlar.get(k["kimlik"])
+        if r and r["source"] not in var:
+            var.add(r["source"])
+            liste.append({"source": r["source"], "target": r.get("target"), "prompt_disi": False, "oneri": None,
+                          "neden": "Kitapta yeni bir anlamda geçiyor olabilir."})
     return {"sayi": len(liste), "terimler": liste[:5]}
 
 
@@ -1024,7 +1035,37 @@ def glossary_review(
     # burada görünüyor, Düzenle paneli (süzülmüş sözlük) onu bulamayıp "kayıt yok" diyordu.
     etkin = _okur_bolumu(slug, None, spoiler)
     liste = [x for x in liste if not glossary.gelecekte_mi(x, etkin)]
+    # Nöbet kartı okurun gelmediği bölümdeyse düşer; başka nedeni kalmayan kayıt listeden çıkar.
+    if etkin is not None:
+        for x in liste:
+            x["nedenler"] = [n for n in x["nedenler"]
+                             if n["tur"] not in _NOBET_TURLERI or (n.get("bolum") or 0) <= etkin]
+        liste = [x for x in liste if x["nedenler"]]
     return {"liste": liste, "red": glossary.red_listesi(canonical), "guncelleniyor": guncelleniyor}
+
+
+_NOBET_TURLERI = ("yeni_anlam", "iki_anlam")
+
+
+class AnlamKarariIstegi(BaseModel):
+    id: int
+    karar: str
+    satirlar: list[dict] | None = None
+
+
+@app.post("/api/book/{slug}/glossary/anlam-karari")
+def glossary_anlam_karari(slug: str, req: AnlamKarariIstegi) -> dict:
+    """YENİ ANLAM / İKİ ANLAM kartının kararı: "ekle" satırları sözlüğe yazar, "gerek_yok" saklanır."""
+    canonical = library.resolve_slug(slug)
+    try:
+        kayit = anlam_nobeti.karar_ver(canonical, req.id, req.karar, req.satirlar)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Kart bulunamadı.") from exc
+    except glossary.SurumCakismasi as exc:
+        raise _surum_cakismasi(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "kayit": kayit}
 
 
 @app.post("/api/book/{slug}/glossary/review")

@@ -267,3 +267,162 @@ def test_cevirinin_kancasi_nobete_iletir(monkeypatch):
     monkeypatch.setattr(an, "bolum_geldi", patla)
     assert pipeline._sozluge_isle(SLUG, {"detected_names": [], "detected_terms": {}}, chapter_no=8,
                                   kaynak_metin="Saint.") == {}
+
+
+# ---------- kartlar, karar ucu, İKİ ANLAM (Görev 8) ----------
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from core import library, sozluk_dogrulama  # noqa: E402
+
+
+def _kart(source, bolum=60, neden="patlama", satirlar=None, kosulsuz=True):
+    kimlik = glossary.kayit_bul(SLUG, source)["kimlik"]
+    satirlar = satirlar or [{"ne_zaman": "unvan olarak", "karsilik": "Aziz", "kayitli": True},
+                            {"ne_zaman": "gölgenin adı", "karsilik": "Saint",
+                             "ornek": {"bolum": bolum, "bicim": "yalın", "metin": "fed them to Saint"}}]
+    conn = an._connect()
+    cur = conn.execute(
+        "INSERT INTO anlam_nobeti (book_slug, kimlik, bolum, neden, bicim, hiz, durum, oneri, karar, zaman) "
+        "VALUES (?, ?, ?, ?, NULL, NULL, 'kart', ?, NULL, 0)",
+        (SLUG, kimlik, bolum, neden, _json.dumps({"satirlar": satirlar, "kosulsuz": kosulsuz})))
+    conn.commit()
+    conn.close()
+    return cur.lastrowid
+
+
+def _konum(no):
+    library.upsert_book(SLUG, "Nöbet", f"https://y/{SLUG}/{no}", f"Chapter {no}", no)
+
+
+def _istemci():
+    import server
+    return TestClient(server.app)
+
+
+def test_onayli_kayitta_da_kart_listede():
+    glossary.set_term(SLUG, "Saint", "Aziz")
+    conn = glossary._connect()
+    conn.execute("UPDATE glossary SET inceleme = 'onaylandi' WHERE book_slug = ?", (SLUG,))
+    conn.commit()
+    conn.close()
+    _kart("Saint")
+    liste, _ = glossary.inceleme_durumu(SLUG)
+    saint = [x for x in liste if x["source"] == "Saint"]
+    assert saint and [n["tur"] for n in saint[0]["nedenler"]] == ["yeni_anlam"]
+    n = saint[0]["nedenler"][0]
+    assert n["bolum"] == 60 and n["satirlar"][1]["karsilik"] == "Saint" and n["kosulsuz"] is True
+
+
+def test_kart_okuma_konumuna_gelince_gorunur():
+    glossary.set_term(SLUG, "Saint", "Aziz")
+    _kart("Saint", bolum=60)
+    _konum(55)
+    c = _istemci()
+    assert not [x for x in c.get(f"/api/book/{SLUG}/glossary/review").json()["liste"] if x["source"] == "Saint"]
+    assert c.get(f"/api/book/{SLUG}/glossary/uyari").json()["sayi"] == 0
+    _konum(60)
+    assert [x for x in c.get(f"/api/book/{SLUG}/glossary/review").json()["liste"] if x["source"] == "Saint"]
+    u = c.get(f"/api/book/{SLUG}/glossary/uyari").json()
+    assert u["sayi"] == 1 and u["terimler"][0]["source"] == "Saint"
+
+
+def test_ekle_kosulsuz_kayda_ne_zaman_ve_ek_anlam_yazar():
+    glossary.set_term(SLUG, "Saint", "Aziz")
+    _konum(60)
+    gecmis_once = len(glossary.gecmis(SLUG, "Saint"))
+    id_ = _kart("Saint")
+    r = _istemci().post(f"/api/book/{SLUG}/glossary/anlam-karari", json={
+        "id": id_, "karar": "ekle", "satirlar": [{"ne_zaman": "unvan olarak", "karsilik": "Aziz"},
+                                                 {"ne_zaman": "gölgenin adı", "karsilik": "Saint"}]})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    k = glossary.kayit_bul(SLUG, "Saint")
+    assert k["kosul"] == "unvan olarak"
+    assert [(a["target"], a["kosul"]) for a in glossary.ek_anlamlar(SLUG, k["kimlik"])] == [("Saint", "gölgenin adı")]
+    assert len(glossary.gecmis(SLUG, "Saint")) - gecmis_once == 2
+    assert _satirlar()[-1]["karar"] == "ekle"
+    assert an.kartlar(SLUG) == []
+
+
+def test_ekle_kosullu_kayitta_kosulu_ezmez():
+    glossary.set_term(SLUG, "Saint", "Aziz")
+    glossary.set_kosul(SLUG, "Saint", "rütbe olarak")
+    id_ = _kart("Saint", kosulsuz=False)
+    an.karar_ver(SLUG, id_, "ekle", [{"ne_zaman": "unvan olarak", "karsilik": "Aziz"},
+                                     {"ne_zaman": "gölgenin adı", "karsilik": "Saint"}])
+    k = glossary.kayit_bul(SLUG, "Saint")
+    assert k["kosul"] == "rütbe olarak"
+    assert [a["target"] for a in glossary.ek_anlamlar(SLUG, k["kimlik"])] == ["Saint"]
+
+
+def test_ekle_mevcut_ek_anlamlari_korur_ve_ayni_kokluyu_eklemez():
+    glossary.set_term(SLUG, "Saint", "Aziz")
+    k = glossary.kayit_bul(SLUG, "Saint")
+    glossary.anlamlari_yaz(SLUG, "Saint", [{"target": "Ermiş", "kosul": "dinî anlamda", "ad_mi": False,
+                                           "etiket": None, "ilk_bolum": 3}], k["surum"])
+    id_ = _kart("Saint")
+    an.karar_ver(SLUG, id_, "ekle", [{"ne_zaman": "unvan olarak", "karsilik": "Aziz"},
+                                     {"ne_zaman": "aziz kişi", "karsilik": "Azizi"},
+                                     {"ne_zaman": "gölgenin adı", "karsilik": "Saint"}])
+    ek = glossary.ek_anlamlar(SLUG, k["kimlik"])
+    assert [(a["target"], a["ilk_bolum"]) for a in ek] == [("Ermiş", 3), ("Saint", 60)]
+
+
+def test_ekle_bos_ne_zaman_400():
+    glossary.set_term(SLUG, "Saint", "Aziz")
+    id_ = _kart("Saint")
+    r = _istemci().post(f"/api/book/{SLUG}/glossary/anlam-karari", json={
+        "id": id_, "karar": "ekle", "satirlar": [{"ne_zaman": "unvan olarak", "karsilik": "Aziz"},
+                                                 {"ne_zaman": " ", "karsilik": "Saint"}]})
+    assert r.status_code == 400
+    assert _satirlar()[-1]["karar"] is None
+    assert _istemci().post(f"/api/book/{SLUG}/glossary/anlam-karari",
+                           json={"id": 99999, "karar": "gerek_yok"}).status_code == 404
+
+
+def test_gerek_yok_karari_saklar_ve_listeden_duser():
+    glossary.set_term(SLUG, "Saint", "Aziz")
+    id_ = _kart("Saint")
+    r = _istemci().post(f"/api/book/{SLUG}/glossary/anlam-karari", json={"id": id_, "karar": "gerek_yok"})
+    assert r.status_code == 200
+    assert _satirlar()[-1]["karar"] == "gerek_yok"
+    assert an.kartlar(SLUG) == []
+    assert glossary.kayit_bul(SLUG, "Saint")["target"] == "Aziz"
+
+
+def test_dogrulamadan_gecen_kayit_ekleme_kuyruguna_girer(monkeypatch):
+    monkeypatch.setenv("SOZLUK_DOGRULAMA", "1")
+    monkeypatch.setattr(translate, "ceviri_anahtari_var_mi", lambda *_: True)
+    monkeypatch.setattr(sozluk_dogrulama, "kitabi_dogrula",
+                        lambda slug, kapsam, **k: [{"source": "Saint", "sonuc": "gecti"},
+                                                   {"source": "Ash", "sonuc": "sorunlu"}])
+    gelen = []
+    monkeypatch.setattr(an, "ekleme_kuyruga", lambda slug, source: gelen.append((slug, source)) or True)
+    assert sozluk_dogrulama.arka_planda_dogrula(SLUG, "bekleyen", bekle=0) is True
+    for _ in range(300):
+        if SLUG not in sozluk_dogrulama._CALISAN:
+            break
+        time.sleep(0.01)
+    assert gelen == [(SLUG, "Saint")]
+
+
+def test_ekleme_kuyrugu_kapaliyken_false(monkeypatch):
+    monkeypatch.delenv("SOZLUK_ANLAM_NOBETI", raising=False)
+    assert an.ekleme_kuyruga(SLUG, "Saint") is False
+
+
+def test_ekleme_isi_iki_anlam_karti_yazar(monkeypatch, acik):
+    glossary.set_term(SLUG, "Great", "Habis")
+    glossary.set_term(SLUG, "Kaan", "Kaan")
+    monkeypatch.setattr(an.ao, "oner", lambda slug, kaynak, hedef, **k: {
+        "satirlar": [{"ne_zaman": "rütbe olarak", "karsilik": "Habis", "kayitli": True, "ornek": None},
+                     {"ne_zaman": "aile adı", "karsilik": "Büyük", "kayitli": False, "ornek": None}],
+        "gundelik": [], "tek_anlam": False})
+    an.ekleme_isle(SLUG, "Great")
+    an.ekleme_isle(SLUG, "Great")  # ikinci kez kart açılmaz
+    monkeypatch.setattr(an.ao, "oner", lambda slug, kaynak, hedef, **k: {
+        "satirlar": [{"ne_zaman": "her yerde", "karsilik": "Kaan", "kayitli": True, "ornek": None}],
+        "gundelik": [], "tek_anlam": True})
+    an.ekleme_isle(SLUG, "Kaan")
+    kartlar = an.kartlar(SLUG)
+    assert [(k["tur"], k["satirlar"][1]["karsilik"]) for k in kartlar] == [("iki_anlam", "Büyük")]

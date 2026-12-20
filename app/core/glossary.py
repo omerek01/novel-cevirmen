@@ -2989,9 +2989,25 @@ def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict
                  "Aynı ad ailesinde büyük harf/tire stili ayrışıyor: "
                  + ", ".join(f"{x} → {satirlar[x]['target']}" for x in uyeler if x in satirlar), [
                      x for x in uyeler if x != k])
+    # ANLAM NÖBETİ kartları: kayıt onaylı olsa da girer (nöbet çoğunlukla onaylı kayda düşer).
+    from . import anlam_nobeti
+
+    kaynak_adi = {r.get("kimlik"): k for k, r in satirlar.items()}
+    for kart in anlam_nobeti.kartlar(book_slug):
+        kaynak = kaynak_adi.get(kart["kimlik"])
+        if not kaynak:
+            continue
+        ozet = "; ".join(f"{x.get('ne_zaman') or '?'} → {x.get('karsilik')}" for x in kart["satirlar"][1:])
+        aciklama = (f"{kart['bolum']}. bölüm civarında kitapta yeni bir anlamda geçmeye başladı: {ozet}."
+                    if kart["tur"] == "yeni_anlam" else f"Kitapta başka bir anlamda da geçiyor: {ozet}.")
+        nedenler.setdefault(kaynak, []).append({
+            "tur": kart["tur"], "aciklama": aciklama, "ilgili": [], "nobet_id": kart["id"],
+            "bolum": kart["bolum"], "satirlar": kart["satirlar"], "gundelik": kart["gundelik"],
+            "kosulsuz": kart["kosulsuz"]})
     # Önce kesin hatalar (biçim, yasak), sonra iki kavramı birleştiren çakışmalar ve
     # model doğrulamasının reddi, en son stil/yeni ekleme bilgisi.
     oncelik = {
+        "yeni_anlam": 1, "iki_anlam": 2,
         "bicim": 0, "yasak_karsilik": 0, "karsilik_cakismasi": 1, "dogrulama": 1,
         "sozcuk_karismasi": 1, "ad_tutarliligi": 2, "grafik_celiski": 1,
         "grafik_takma_ad": 2, "grafik_kosul_onerisi": 2, "grafik_genel_sozcuk": 2,

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import logging
 import os
 import re
 import sqlite3
@@ -649,6 +650,14 @@ def arka_planda_dogrula(book_slug: str, kapsam: str = "yeni", bekle: float | Non
                     ilerleme=lambda m: ILERLEME.__setitem__(book_slug, {"mesaj": m, "zaman": time.time()}),
                     durdur=lambda: book_slug in _DURDUR,
                 )
+            # İKİ ANLAM: doğrulamadan geçen kayıt, ekleme anı önerisine (anlam nöbeti işçisi) girer.
+            for x in sonuc:
+                if x.get("sonuc") == "gecti":
+                    try:
+                        from . import anlam_nobeti
+                        anlam_nobeti.ekleme_kuyruga(book_slug, x["source"])
+                    except Exception:  # noqa: BLE001 — öneri işi doğrulamayı düşürmez
+                        logging.getLogger(__name__).exception("iki anlam kuyruğa alınamadı: %s", x.get("source"))
             SON_DURUM[book_slug] = {
                 "zaman": time.time(), "islenen": len(sonuc),
                 "sorunlu": sum(1 for x in sonuc if x["sonuc"] == "sorunlu"),

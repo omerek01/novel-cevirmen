@@ -17,7 +17,7 @@ import threading
 import time
 
 from . import anlam_onerisi as ao
-from . import api_durum, cache, db, glossary, translate
+from . import api_durum, cache, db, glossary, library, translate, turkce_eslesme
 
 log = logging.getLogger(__name__)
 
@@ -401,17 +401,31 @@ def isle(slug: str, no: int, metin: str) -> list[int]:
 
 _KILIT = threading.Lock()
 _CALISAN: set[str] = set()
-_KUYRUK: dict[str, list[tuple[int, str]]] = {}
+_KUYRUK: dict[str, list[tuple]] = {}  # ("bolum", no, metin) | ("ekleme", 0, source)
 
 
 def bolum_geldi(slug: str, no: int | None, metin: str | None) -> bool:
     """Çevrilen bölümü kitabın nöbet kuyruğuna alır; kitap başına tek işçi. Çeviriyi asla bekletmez."""
     if not acik_mi() or no is None or not metin:
         return False
+    _kuyruga(slug, ("bolum", no, metin))
+    return True
+
+
+def ekleme_kuyruga(slug: str, source: str) -> bool:
+    """Doğrulamadan geçen yeni kayıt için İKİ ANLAM bakışını kuyruğa alır (ekleme anı önerisinin
+    otomatik eklenen kayıtlar için karşılığı)."""
+    if not acik_mi() or not source:
+        return False
+    _kuyruga(slug, ("ekleme", 0, source))
+    return True
+
+
+def _kuyruga(slug: str, is_ogesi: tuple) -> None:
     with _KILIT:
-        _KUYRUK.setdefault(slug, []).append((no, metin))
+        _KUYRUK.setdefault(slug, []).append(is_ogesi)
         if slug in _CALISAN:
-            return True
+            return
         _CALISAN.add(slug)
 
     def is_():
@@ -422,12 +436,141 @@ def bolum_geldi(slug: str, no: int | None, metin: str | None) -> bool:
                     _CALISAN.discard(slug)
                     _KUYRUK.pop(slug, None)
                     return
-                kuyruk.sort(key=lambda x: x[0])
-                no_, metin_ = kuyruk.pop(0)
+                kuyruk.sort(key=lambda x: (x[0] != "bolum", x[1]))  # bölümler sırayla, eklemeler sonra
+                tur, no_, veri = kuyruk.pop(0)
             try:
-                isle(slug, no_, metin_)
+                if tur == "bolum":
+                    isle(slug, no_, veri)
+                else:
+                    ekleme_isle(slug, veri)
             except Exception:  # noqa: BLE001 — arka plan işi okumayı ve çeviriyi düşürmez
-                log.exception("anlam nöbeti: %s bölüm %s işlenemedi", slug, no_)
+                log.exception("anlam nöbeti: %s %s %s işlenemedi", slug, tur, no_ or veri)
 
     threading.Thread(target=is_, name=f"anlam-nobeti-{slug}", daemon=True).start()
-    return True
+
+
+# ---------- kartlar ve karar ----------
+
+def _kayit_kimlikle(slug: str, kimlik: str) -> dict | None:
+    return next((r for r in glossary.get_glossary_rows(slug) if r.get("kimlik") == kimlik), None)
+
+
+def _kapsam(slug: str, kayit: dict) -> dict:
+    ek = [(a["target"], a["kosul"]) for a in glossary.ek_anlamlar(slug, kayit["kimlik"])]
+    return {"target": kayit.get("target") or "", "kosul": kayit.get("kosul") or "", "ek": ek}
+
+
+def ekleme_isle(slug: str, source: str) -> int | None:
+    """Kayıt için ekleme anı önerisini çalıştırır; kaydın karşılamadığı sabit anlam varsa İKİ ANLAM
+    kartı (`neden='ekleme'`) yazar. Kayıt başına bir kez. Açılan satır id'si ya da None."""
+    kayit = glossary.kayit_bul(slug, source)
+    if not kayit or not kayit.get("kimlik"):
+        return None
+    conn = _connect()
+    try:
+        if conn.execute("SELECT 1 FROM anlam_nobeti WHERE book_slug = ? AND kimlik = ? AND neden = 'ekleme'",
+                        (slug, kayit["kimlik"])).fetchone():
+            return None
+    finally:
+        conn.close()
+    sonuc = ao.oner(slug, kayit["source"], kayit["target"], okunan=kayit.get("kaynak_cumle") or "",
+                    son_bolum=kayit.get("first_chapter"))
+    k = _kapsam(slug, kayit)
+    ekler = [s for s in (sonuc.get("satirlar") or [])[1:]
+             if not ao.kapsanmis_mi(s["karsilik"], k, kayit["source"], (s.get("ornek") or {}).get("bicim"))]
+    durum = "kart" if ekler else "sessiz"
+    oneri = {"satirlar": (sonuc.get("satirlar") or [])[:1] + ekler, "gundelik": sonuc.get("gundelik") or [],
+             "kosulsuz": not k["kosul"]}
+    conn = _connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO anlam_nobeti (book_slug, kimlik, bolum, neden, bicim, hiz, durum, oneri, karar, zaman) "
+            "VALUES (?, ?, ?, 'ekleme', NULL, NULL, ?, ?, NULL, ?)",
+            (slug, kayit["kimlik"], kayit.get("first_chapter"), durum, json.dumps(oneri, ensure_ascii=False),
+             time.time()))
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def kartlar(slug: str) -> list[dict]:
+    """Karar bekleyen kartlar (YENİ ANLAM: nöbet tetiği; İKİ ANLAM: ekleme anı)."""
+    conn = _connect()
+    try:
+        satirlar = conn.execute(
+            "SELECT id, kimlik, neden, bolum, oneri FROM anlam_nobeti WHERE book_slug = ? AND durum = 'kart' "
+            "AND karar IS NULL ORDER BY id", (slug,)).fetchall()
+    finally:
+        conn.close()
+    out = []
+    for id_, kimlik, neden, bolum, oneri in satirlar:
+        try:
+            o = json.loads(oneri or "{}")
+        except ValueError:
+            continue
+        out.append({"id": id_, "kimlik": kimlik, "tur": "iki_anlam" if neden == "ekleme" else "yeni_anlam",
+                    "bolum": bolum, "satirlar": o.get("satirlar") or [], "gundelik": o.get("gundelik") or [],
+                    "kosulsuz": bool(o.get("kosulsuz"))})
+    return out
+
+
+_BOS_NE_ZAMAN = {"", "her yerde", "diğer durumlarda"}
+
+
+def karar_ver(slug: str, id_: int, karar: str, satirlar: list[dict] | None) -> dict:
+    """Kartın kararı. "ekle": 1. satırın "ne zaman"ı koşulsuz kayda koşul olur (koşullu kayıtta
+    dokunulmaz), sonraki satırlar mevcut ek anlamlara eklenir. "gerek_yok": yalnız saklanır; aynı
+    karşılık bir daha kart olmaz. Kart yoksa KeyError, eksik satır ValueError."""
+    if karar not in ("ekle", "gerek_yok"):
+        raise ValueError("karar 'ekle' ya da 'gerek_yok' olmalı")
+    conn = _connect()
+    try:
+        satir = conn.execute("SELECT kimlik, bolum, oneri FROM anlam_nobeti WHERE id = ? AND book_slug = ?",
+                             (id_, slug)).fetchone()
+    finally:
+        conn.close()
+    if not satir:
+        raise KeyError(id_)
+    kimlik, bolum, oneri = satir
+    kayit = _kayit_kimlikle(slug, kimlik)
+    if not kayit:
+        raise KeyError(id_)
+    if karar == "ekle":
+        if satirlar is None:
+            satirlar = (json.loads(oneri or "{}").get("satirlar") or [])
+        ekler = satirlar[1:]
+        for s in ekler:
+            if not (s.get("ne_zaman") or "").strip() or not (s.get("karsilik") or "").strip():
+                raise ValueError("Her ek anlamın 'ne zaman'ı ve karşılığı dolu olmalı.")
+        konum = (library.get_book(slug) or {}).get("chapter_no") or None
+        ne = ((satirlar[0].get("ne_zaman") if satirlar else "") or "").strip()
+        if ne and ao.katla(ne) not in _BOS_NE_ZAMAN and not (kayit.get("kosul") or "").strip():
+            kayit = glossary.terimi_yaz(slug, kayit["source"], kayit["target"], kosul=ne,
+                                        taban_surum=kayit.get("surum")) or kayit
+            glossary.alan_kokeni_yaz(slug, kayit["source"], "kosul", konum)
+            kayit = glossary.kayit_bul(slug, kayit["source"]) or kayit
+        mevcut = glossary.ek_anlamlar(slug, kimlik)
+        hedefler = [kayit.get("target") or ""] + [a["target"] for a in mevcut]
+        yeni = list(mevcut)
+        for s in ekler:
+            kars = s["karsilik"].strip()
+            if any(turkce_eslesme.ayni_karsilik(kars, h) for h in hedefler):
+                continue
+            hedefler.append(kars)
+            yeni.append({"target": kars, "kosul": s["ne_zaman"].strip(), "ad_mi": False, "etiket": None,
+                         "ilk_bolum": bolum if bolum is not None else konum})
+        if len(yeni) != len(mevcut):
+            glossary.anlamlari_yaz(slug, kayit["source"], yeni, kayit.get("surum"))
+    conn = _connect()
+    try:
+        conn.execute("UPDATE anlam_nobeti SET karar = ?, zaman = ? WHERE id = ?", (karar, time.time(), id_))
+        conn.commit()
+    finally:
+        conn.close()
+    return glossary.kayit_bul(slug, kayit["source"]) or kayit
+
+
+def gorunur_kartlar(slug: str, etkin: int | None) -> list[dict]:
+    """Okur konumuna gelmiş kartlar (`etkin` None = süzgeç yok)."""
+    return [k for k in kartlar(slug) if etkin is None or (k["bolum"] or 0) <= etkin]
