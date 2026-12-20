@@ -568,59 +568,67 @@
         <span class="terim-etiket">KAYNAK (İNGİLİZCE)</span>
         <input id="terimKaynak" type="text" autocapitalize="words" autocomplete="off" lang="en" />
       </label>
-      <label class="terim-alan">
-        <span class="terim-etiket">KARŞILIK</span>
-        <input id="terimKarsilik" type="text" autocomplete="off" />
-      </label>
-      <label class="terim-onay">
-        <input id="terimAynen" type="checkbox" />
-        Aynen koru (İngilizce kalsın — karakter adları)
-      </label>
-      <label class="terim-alan">
-        <span class="terim-etiket">TÜR (yalnız düzen için, çeviriyi etkilemez)</span>
-        <select id="terimTur">
-          <option value="">Belirtilmedi</option>
-          <option value="kisi">Kişi</option>
-          <option value="yer">Yer</option>
-          <option value="orgut">Örgüt</option>
-          <option value="rutbe">Rütbe</option>
-          <option value="yetenek">Yetenek</option>
-          <option value="nesne">Nesne</option>
-          <option value="diger">Diğer</option>
-        </select>
-      </label>
-      <!-- Türler KİTABA özeldir: yeni tür eklenir, hazır türler dahil hepsi yeniden
-           adlandırılır ya da silinir (silinen türün kayıtları silinmez, türü boşalır). -->
-      <details id="terimTurYonet" class="terim-ekler">
-        <summary class="style-summary">TÜRLERİ YÖNET</summary>
-        <p class="modal-hint">Türler yalnız bu kitapta geçerlidir ve çeviriyi etkilemez; sözlüğü
-          düzenlemek ve süzmek içindir.</p>
-        <div class="terim-tur-satir">
-          <input id="terimTurYeni" type="text" maxlength="30" autocomplete="off"
-                 placeholder="Yeni tür adı (örn. Klan)" aria-label="Yeni tür adı" />
-          <button id="terimTurEkle" type="button" class="pill">Tür ekle</button>
+      <!-- ANLAMLAR: her satır "ne zaman → karşılık". 1. satır kaydın karşılığı + koşulu,
+           sonrakiler ek anlamlar (sozluk_anlam). Tek Kaydet hepsini yazar. -->
+      <section id="terimAnlamlarBolumu" class="terim-anlamlar-bolumu" aria-labelledby="terimAnlamlarBaslik">
+        <p id="terimAnlamlarBaslik" class="terim-etiket">ANLAMLAR — ne zaman → karşılık</p>
+        <div id="terimOneriSerit" class="terim-oneri-serit" role="status" hidden>
+          <span>Bu sözcük kitapta iki anlamda geçiyor. Öneriye bak, düzelt, Kaydet'e bas.</span>
+          <button id="terimTekAnlam" type="button" class="pill">Tek anlamlı</button>
         </div>
-        <div id="terimTurListe" class="terim-tur-liste"></div>
-        <p id="terimTurDurum" class="modal-hint" role="status" aria-live="polite"></p>
-      </details>
-      <label class="terim-alan">
-        <span class="terim-etiket">KOŞUL (isteğe bağlı)</span>
-        <textarea id="terimKosul" rows="2" autocomplete="off"
-                  placeholder="Örn. yalnız rütbe adı olarak geçtiğinde; gündelik 'great' çevrilmez"></textarea>
-      </label>
-      <!-- Hazır örnek koşullar: dokununca koşul alanına eklenir (hedef 4: koşul alanı
-           hazır örnekler ve açıklamayla anlaşılır olmalı). -->
-      <div id="terimKosulOrnekleri" class="ornek-kosullar" role="group" aria-label="Örnek koşullar">
-        <button type="button" data-ek="yalnız unvan ya da rütbe olarak geçtiğinde">+ yalnız unvan olarak</button>
-        <button type="button" data-ek="gündelik anlamda çevrilmez">+ gündelik anlamda çevrilmez</button>
-        <button type="button" data-ek="yalnız bir kişinin adı olarak geçtiğinde">+ yalnız kişi adı olarak</button>
-      </div>
-      <!-- Kişi fişine geçiş: bu kayıt bir kişi mi, bir kişinin adı mı (js/kisi-fisi.js). -->
-      <div id="terimKisiKutusu" class="terim-kisi-kutusu" hidden></div>
+        <div class="terim-anlam terim-anlam-ilk">
+          <input id="terimKosul" class="terim-anlam-kosul" type="text" autocomplete="off"
+                 placeholder="her yerde" aria-label="1. anlam: ne zaman" />
+          <span class="terim-ok" aria-hidden="true">→</span>
+          <input id="terimKarsilik" class="terim-anlam-hedef" type="text" autocomplete="off"
+                 aria-label="1. anlam: karşılık" />
+          <label class="terim-onay">
+            <input id="terimAynen" type="checkbox" />
+            İngilizce kalsın
+          </label>
+        </div>
+        <div id="terimAnlamlar" class="terim-anlamlar"></div>
+        <div class="terim-satir-ekle">
+          <button id="terimAnlamEkle" type="button" class="pill">+ Anlam ekle</button>
+          <button id="terimKitabaBak" type="button" class="pill" hidden>Kitaba bak</button>
+        </div>
+        <div id="terimYeniAnlamKarti" class="terim-yeni-anlam" hidden></div>
+        <p id="terimAnlamNotu" class="modal-hint" hidden>Başka her yerde bağlama göre çevrilir.</p>
+      </section>
       <div id="terimKoken" class="terim-koken" hidden></div>
-      <!-- Kayıtlı terimde: onaylı alternatif yazımlar + ek anlamlar (çevrimiçi). -->
-      <details id="terimEkler" class="terim-ekler" hidden>
-        <summary class="style-summary">YAZIMLAR VE ANLAMLAR</summary>
+      <!-- GELİŞMİŞ: çeviriyi etkilemeyen düzen alanları + alternatif yazımlar. -->
+      <details id="terimGelismis" class="terim-ekler">
+        <summary class="style-summary">GELİŞMİŞ</summary>
+        <label class="terim-alan">
+          <span class="terim-etiket">TÜR (yalnız düzen için, çeviriyi etkilemez)</span>
+          <select id="terimTur">
+            <option value="">Belirtilmedi</option>
+            <option value="kisi">Kişi</option>
+            <option value="yer">Yer</option>
+            <option value="orgut">Örgüt</option>
+            <option value="rutbe">Rütbe</option>
+            <option value="yetenek">Yetenek</option>
+            <option value="nesne">Nesne</option>
+            <option value="diger">Diğer</option>
+          </select>
+        </label>
+        <!-- Türler KİTABA özeldir: yeni tür eklenir, hazır türler dahil hepsi yeniden
+             adlandırılır ya da silinir (silinen türün kayıtları silinmez, türü boşalır). -->
+        <details id="terimTurYonet" class="terim-ekler">
+          <summary class="style-summary">TÜRLERİ YÖNET</summary>
+          <p class="modal-hint">Türler yalnız bu kitapta geçerlidir ve çeviriyi etkilemez; sözlüğü
+            düzenlemek ve süzmek içindir.</p>
+          <div class="terim-tur-satir">
+            <input id="terimTurYeni" type="text" maxlength="30" autocomplete="off"
+                   placeholder="Yeni tür adı (örn. Klan)" aria-label="Yeni tür adı" />
+            <button id="terimTurEkle" type="button" class="pill">Tür ekle</button>
+          </div>
+          <div id="terimTurListe" class="terim-tur-liste"></div>
+          <p id="terimTurDurum" class="modal-hint" role="status" aria-live="polite"></p>
+        </details>
+        <!-- Kişi fişine geçiş: bu kayıt bir kişi mi, bir kişinin adı mı (js/kisi-fisi.js). -->
+        <div id="terimKisiKutusu" class="terim-kisi-kutusu" hidden></div>
+        <div id="terimEkler" hidden>
         <p class="terim-etiket">ALTERNATİF YAZIMLAR — aynı adın başka yazımı ya da yazım hatası; çeviride BU kaydın karşılığıyla yazılır</p>
         <p class="modal-hint">Farklı bir ad, lakap ya da anlamsa “Ayrı kayıt” kullan: kendi karşılığıyla ayrı kayıt olur.</p>
         <div id="terimYazimlar" class="terim-adaylar"></div>
@@ -630,14 +638,9 @@
           <button id="terimYazimEkle" type="button" class="pill">Yazım ekle</button>
           <button id="terimYazimAyri" type="button" class="pill">Ayrı kayıt</button>
         </div>
-        <p class="terim-etiket">EK ANLAMLAR — aynı kelimenin bağlama göre başka karşılığı (koşul zorunlu)</p>
-        <div id="terimAnlamlar" class="terim-anlamlar"></div>
-        <div class="terim-satir-ekle">
-          <button id="terimAnlamEkle" type="button" class="pill">Anlam ekle</button>
-          <button id="terimAnlamKaydet" type="button" class="pill">Anlamları kaydet</button>
         </div>
-        <p id="terimEkDurum" class="modal-hint" role="status" aria-live="polite"></p>
       </details>
+      <p id="terimEkDurum" class="modal-hint" role="status" aria-live="polite"></p>
       <p id="terimDurum" class="modal-hint terim-durum" role="status" aria-live="polite"></p>
       <div class="modal-actions terim-eylemler">
         <button id="terimSil" type="button" class="pill terim-sil" hidden>Sil</button>

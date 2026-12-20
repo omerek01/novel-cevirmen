@@ -69,6 +69,7 @@ def test_tur_panelde_yazilir_ve_suzulur(sayfa):
     tohum.sozluk(SLUG, {"Saint": "Aziz", "Kaan": "Kaan"})
     _sozluge_git(sayfa)
     sayfa.locator("#glossList .gloss-row", has_text="Saint").click()
+    sayfa.locator("#terimGelismis > summary").click()  # Tür GELİŞMİŞ altında (2026-12-20)
     sayfa.locator("#terimTur").select_option("rutbe")
     sayfa.locator("#terimKaydet").click()
     expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi", timeout=10000)
@@ -85,7 +86,7 @@ def test_alternatif_yazim_ve_ek_anlam_panelden_eklenir(sayfa):
     tohum.sozluk(SLUG, {"Great": "Ulu"}, {"Great": "rütbe"})
     _sozluge_git(sayfa)
     sayfa.locator("#glossList .gloss-row").first.click()
-    sayfa.locator("#terimEkler > summary").click()
+    sayfa.locator("#terimGelismis > summary").click()
     sayfa.locator("#terimYazimYeni").fill("Grate")
     sayfa.locator("#terimYazimEkle").click()
     expect(sayfa.locator("#terimYazimlar .terim-aday")).to_have_text("Grate ×")
@@ -97,11 +98,11 @@ def test_alternatif_yazim_ve_ek_anlam_panelden_eklenir(sayfa):
     sayfa.locator("#terimAnlamEkle").click()
     satir = sayfa.locator("#terimAnlamlar .terim-anlam").last
     satir.locator(".terim-anlam-hedef").fill("Harika")
-    sayfa.locator("#terimAnlamKaydet").click()
-    expect(sayfa.locator("#terimEkDurum")).to_contain_text("alanı boş")
+    sayfa.locator("#terimKaydet").click()
+    expect(sayfa.locator("#terimDurum")).to_contain_text("alanı boş")
     satir.locator(".terim-anlam-kosul").fill("gündelik ünlem")
-    sayfa.locator("#terimAnlamKaydet").click()
-    expect(sayfa.locator("#terimEkDurum")).to_contain_text("Sunucuya kaydedildi")
+    sayfa.locator("#terimKaydet").click()
+    expect(sayfa.locator("#terimEkDurum")).to_contain_text("sunucuya kaydedildi")
     veri = js_bekle(sayfa, SOZLUK)
     ek = veri["ekler"]["Great"]
     assert ek["yazimlar"] == ["Grate"]
@@ -127,7 +128,7 @@ def _nightingale_paneli(sayfa):
     glossary.yazim_ekle(SLUG, "Nightingale", "Night")
     _sozluge_git(sayfa)
     sayfa.locator("#glossList .gloss-row", has_text="Nightingale").click()
-    expect(sayfa.locator("#terimEkler")).to_have_attribute("open", "")
+    expect(sayfa.locator("#terimGelismis")).to_have_attribute("open", "")
 
 
 def test_alternatif_yazim_ayrilip_kendi_kaydi_olur(sayfa):

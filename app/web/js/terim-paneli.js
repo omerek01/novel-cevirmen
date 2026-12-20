@@ -46,6 +46,7 @@ import {
   yenidenSuz,
 } from "./sozluk.js";
 import { anahtarla } from "./sozluk-kuyruk.js";
+import { DIGER, HER_YERDE, anlamlarDegisti, eksikSatir, satirlardanKayit } from "./anlam-yardimci.js";
 import { adayTerimler, cumleBul, sonucEtiketi, trimSecim } from "./terim-yardimci.js";
 import { el } from "./temel.js";
 import { turYoneticisiniBagla } from "./sozluk-turler.js";
@@ -139,13 +140,15 @@ function formuSifirla() {
   el("terimGecmis").replaceChildren();
   el("terimTur").value = "";
   el("terimEkler").hidden = true;
-  el("terimEkler").open = false;
+  el("terimGelismis").open = false;
+  el("terimAnlamlar").replaceChildren();
   el("terimYazimYeni").value = "";
   yaz("terimEkDurum", "");
   el("terimKoken").hidden = true;
   el("terimKoken").replaceChildren();
   yaz("terimDurum", "");
   yaz("terimPaneli-baslik", "TERİM");
+  notuGuncelle();
   durumuBirak();
 }
 
@@ -251,8 +254,9 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
     el("terimAynen").checked = false;
     el("terimKosul").value = "";
     el("terimTur").value = "";
-    el("terimEkler").open = false;
     el("terimEkler").hidden = true;
+    el("terimAnlamlar").replaceChildren();
+    notuGuncelle();
     el("terimSil").hidden = true;
     el("terimSonrasi").hidden = true;
     yaz("terimPaneli-baslik", "YENİ TERİM");
@@ -360,9 +364,21 @@ function kaydet() {
     adiDegistirVeKaydet(panel.kayitli, kaynak);
     return;
   }
+  const satirlar = satirlariOku();
+  const eksik = eksikSatir(satirlar);
+  if (eksik >= 0) {
+    // Hiçbir şey gönderilmez: koşulsuz iki karşılık modele "hangisi ne zaman" demez.
+    const alan = [...el("terimAnlamlar").querySelectorAll(".terim-anlam")][eksik - 1];
+    const bos = alan && [...alan.querySelectorAll(".terim-anlam-kosul, .terim-anlam-hedef")].find((x) => !x.value.trim());
+    if (bos) { bos.classList.add("alan-hatali"); bos.focus(); }
+    const mesaj = "Kaydedilmedi: ek anlamın \"ne zaman\" ya da karşılık alanı boş. Model iki anlamdan hangisini ne zaman yazacağını bu satırdan anlar.";
+    yaz("terimDurum", mesaj);
+    bildir(mesaj);
+    return;
+  }
   const ad = kayitli || kaynak;
   const hedef = el("terimAynen").checked ? ad : el("terimKarsilik").value.trim() || ad;
-  const yeniKosul = el("terimKosul").value.trim();
+  const { kosul: yeniKosul, anlamlar } = satirlardanKayit(ad, satirlar);
   // Koşul YALNIZ değiştiyse gönderilir: undefined = sunucu mevcut koşulu korur.
   const eskiKosul = kayitli ? kosullar[kayitli] || "" : "";
   const kosul = yeniKosul !== eskiKosul ? yeniKosul : undefined;
@@ -374,6 +390,8 @@ function kaydet() {
   panel.eskiTur = tur;
   panel.kaydetti = true;
   const { kalici } = saveTerm(panel.slug, ad, hedef, kosul, ornek, cakismaTabani(ad), terimTuru);
+  // Ek satırlar kayıt sunucuya ulaşınca gider (yeni terimde kayıt ancak o zaman var).
+  if (anlamlarDegisti(glossEkler[ad]?.anlamlar || [], anlamlar)) anlamlariBekle(panel.slug, ad, anlamlar);
   panel.kayitli = ad;
   panel.eskiKosul = yeniKosul;
   el("terimSil").hidden = false;
@@ -445,11 +463,106 @@ function sil() {
 function ekleriCiz(kaynak) {
   const ek = glossEkler[kaynak] || { yazimlar: [], anlamlar: [] };
   el("terimEkler").hidden = false;
-  if (ek.yazimlar.length || ek.anlamlar.length) el("terimEkler").open = true;
+  if (ek.yazimlar.length) el("terimGelismis").open = true;
   yazimlariCiz(kaynak, ek.yazimlar);
   const kutu = el("terimAnlamlar");
   kutu.replaceChildren();
   for (const a of ek.anlamlar) kutu.appendChild(anlamSatiri(a));
+  notuGuncelle();
+}
+
+/* 1. satırın yer tutucusu ve "başka her yerde" notu satırlara göre değişir. */
+function notuGuncelle() {
+  const ekVar = el("terimAnlamlar").querySelector(".terim-anlam") !== null;
+  el("terimKosul").placeholder = ekVar ? DIGER : HER_YERDE;
+  el("terimAnlamNotu").hidden = !(ekVar || el("terimKosul").value.trim());
+}
+
+/* Paneldeki satırlar (anlam-yardimci biçimi). */
+function satirlariOku() {
+  const ilk = {
+    ne_zaman: el("terimKosul").value,
+    karsilik: el("terimKarsilik").value,
+    ingilizce: el("terimAynen").checked,
+    ad_mi: false, etiket: null, ilk_bolum: null,
+  };
+  const ekler = [...el("terimAnlamlar").querySelectorAll(".terim-anlam")].map((s) => {
+    const adMi = s.querySelector(".terim-anlam-ad-mi").checked;
+    const etiket = s.querySelector(".terim-anlam-etiket").value.trim() || null;
+    const kosul = s.querySelector(".terim-anlam-kosul");
+    // "Bu bir ad" + kısa ad yazıldıysa koşul ondan kurulur (Saint: "gölge adı olarak geçtiğinde").
+    if (adMi && etiket && !kosul.value.trim() && s.querySelector(".terim-anlam-hedef").value.trim()) {
+      kosul.value = `${etiket} adı olarak geçtiğinde`;
+    }
+    kosul.classList.remove("alan-hatali");
+    s.querySelector(".terim-anlam-hedef").classList.remove("alan-hatali");
+    const ilkBolum = s.querySelector(".terim-anlam-ilk").value.trim();
+    return {
+      ne_zaman: kosul.value,
+      karsilik: s.querySelector(".terim-anlam-hedef").value,
+      ad_mi: adMi,
+      etiket: adMi ? etiket : null,
+      ilk_bolum: ilkBolum ? Number(ilkBolum) : null,
+    };
+  });
+  return [ilk, ...ekler];
+}
+
+/* Ek anlamlar, terimin kuyruktaki yazımı sunucuya ulaşınca gönderilir. Dinleyici panelden
+   bağımsızdır: okur Kaydet'e basıp paneli hemen kapatsa da satırlar gider. */
+function anlamlariBekle(slug, ad, anlamlar) {
+  let bitti = false;
+  let gordu = false;
+  let birak = () => {};
+  const dene = () => {
+    if (bitti) return;
+    const d = terimDurumu(slug, ad);
+    if (d && d.sinif !== "kaydedildi") gordu = true;
+    // Durum kayboldu ama "kaydedildi" görülmedi: yazım düştü (çakışma vb.), ekler gönderilmez.
+    if ((d && d.sinif === "hata") || (!d && gordu)) {
+      bitti = true;
+      birak();
+      bildir("Ek anlamlar kaydedilmedi: terim sunucuya gönderilemedi.");
+      return;
+    }
+    if (d && d.sinif !== "kaydedildi") return;
+    bitti = true;
+    birak();
+    anlamlariGonder(slug, ad, anlamlar);
+  };
+  birak = kuyrukDinle(() => queueMicrotask(dene));
+  queueMicrotask(dene);
+}
+
+async function anlamlariGonder(slug, ad, anlamlar) {
+  const acik = () => panel && panel.slug === slug && panel.kayitli === ad;
+  if (acik()) yaz("terimEkDurum", "Ek anlamlar kaydediliyor…");
+  let veri;
+  try {
+    const res = await fetchWithTimeout(`/api/book/${encodeURIComponent(slug)}/glossary/anlamlar`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: ad, anlamlar, taban_surum: cakismaTabani(ad) }),
+    });
+    veri = await res.json().catch(() => ({}));
+    if (res.status === 409) throw new Error("bu terim başka bir cihazda değişti, paneli yeniden aç");
+    if (!res.ok) {
+      const d = veri && veri.detail;
+      throw new Error(typeof d === "string" ? d : "sunucu " + res.status);
+    }
+  } catch (err) {
+    const mesaj = "Ek anlamlar kaydedilmedi: " + err.message;
+    if (acik()) yaz("terimEkDurum", mesaj);
+    bildir(mesaj);
+    return;
+  }
+  if (veri.kayit) glossRows[veri.kayit.source] = veri.kayit;
+  const ek = (glossEkler[ad] = glossEkler[ad] || { yazimlar: [], anlamlar: [] });
+  ek.anlamlar = veri.anlamlar || anlamlar;
+  if (acik()) {
+    ekleriCiz(ad);
+    yaz("terimEkDurum", "Ek anlamlar sunucuya kaydedildi. Yeni çevrilen bölümlerde geçerli.");
+  }
 }
 
 function yazimlariCiz(kaynak, yazimlar) {
@@ -505,27 +618,36 @@ async function ayriKayitAc() {
 
 function anlamSatiri(a = { target: "", kosul: "", ad_mi: false, etiket: "", ilk_bolum: null }) {
   const satir = document.createElement("div");
-  satir.className = "terim-anlam";
-  const hedef = document.createElement("input");
-  hedef.type = "text";
-  hedef.className = "terim-anlam-hedef";
-  hedef.placeholder = "Karşılık (örn. Harika)";
-  hedef.setAttribute("aria-label", "Ek anlam karşılığı");
-  hedef.value = a.target;
+  satir.className = "terim-anlam" + (a.oneri ? " oneri" : "");
   const kosul = document.createElement("input");
   kosul.type = "text";
   kosul.className = "terim-anlam-kosul";
-  kosul.placeholder = "Hangi bağlamda (örn. gündelik ünlem)";
-  kosul.setAttribute("aria-label", "Ek anlamın koşulu");
+  kosul.placeholder = "Ne zaman (örn. unvan olarak)";
+  kosul.setAttribute("aria-label", "Ek anlam: ne zaman");
   kosul.value = a.kosul || "";
+  const ok = document.createElement("span");
+  ok.className = "terim-ok";
+  ok.setAttribute("aria-hidden", "true");
+  ok.textContent = "→";
+  const hedef = document.createElement("input");
+  hedef.type = "text";
+  hedef.className = "terim-anlam-hedef";
+  hedef.placeholder = "Karşılık";
+  hedef.setAttribute("aria-label", "Ek anlam: karşılık");
+  hedef.value = a.target || "";
   const sil = document.createElement("button");
   sil.type = "button";
   sil.className = "pill";
   sil.textContent = "×";
   sil.setAttribute("aria-label", "Bu anlamı kaldır");
-  sil.addEventListener("click", () => satir.remove());
-  // "Bu bir ad": ek anlam bir varlığın ADIYSA (Saint: Sunny'nin gölgesi) grafik ikinci
-  // düğüm açar ve metindeki geçişleri ayırır. Çeviri talimatına GİRMEZ.
+  sil.addEventListener("click", () => { satir.remove(); notuGuncelle(); });
+  // GELİŞMİŞ: "Bu bir ad" — ek anlam bir varlığın ADIYSA (Saint: Sunny'nin gölgesi) grafik
+  // ikinci düğüm açar ve metindeki geçişleri ayırır. Çeviri talimatına GİRMEZ.
+  const gelismis = document.createElement("details");
+  gelismis.className = "terim-anlam-gelismis";
+  const ozet = document.createElement("summary");
+  ozet.className = "style-summary";
+  ozet.textContent = "GELİŞMİŞ";
   const adEtiket = document.createElement("label");
   adEtiket.className = "terim-anlam-ad";
   const ad = document.createElement("input");
@@ -549,9 +671,9 @@ function anlamSatiri(a = { target: "", kosul: "", ad_mi: false, etiket: "", ilk_
   const adAlanlari = document.createElement("div");
   adAlanlari.className = "terim-anlam-ad-alanlari";
   adAlanlari.append(etiket, ilk);
-  adAlanlari.hidden = !ad.checked;
-  ad.addEventListener("change", () => { adAlanlari.hidden = !ad.checked; });
-  satir.append(hedef, kosul, sil, adEtiket, adAlanlari);
+  gelismis.append(ozet, adEtiket, adAlanlari);
+  if (a.ad_mi) gelismis.open = true;
+  satir.append(kosul, ok, hedef, sil, gelismis);
   return satir;
 }
 
@@ -593,10 +715,6 @@ async function ekIstegi(yontem, tur, kaynak, alanlar) {
     yazimlariCiz(kaynak, veri.yazimlar);
     el("terimYazimYeni").value = "";
   }
-  if (veri.anlamlar) {
-    ek.anlamlar = veri.anlamlar;
-    ekleriCiz(kaynak);
-  }
   if (veri.silinen) {
     // Yazım ayrı bir kayıttı: sunucu onu sildi ve bu kayda bağladı. Liste tazelenir.
     yaz("terimEkDurum", `"${veri.silinen}" ayrı kayıttı; silindi ve bu kaydın yazımı oldu.`);
@@ -606,41 +724,6 @@ async function ekIstegi(yontem, tur, kaynak, alanlar) {
   }
   yaz("terimEkDurum", "Sunucuya kaydedildi. Yeni çevrilen bölümlerde geçerli.");
   return true;
-}
-
-function anlamlariKaydet() {
-  if (!panel || !panel.kayitli) return;
-  const satirlar = [...el("terimAnlamlar").querySelectorAll(".terim-anlam")];
-  let eksik = null;
-  const anlamlar = [];
-  for (const s of satirlar) {
-    const adMi = s.querySelector(".terim-anlam-ad-mi").checked;
-    const ilk = s.querySelector(".terim-anlam-ilk").value.trim();
-    const etiket = adMi ? s.querySelector(".terim-anlam-etiket").value.trim() || null : null;
-    const kosulAlani = s.querySelector(".terim-anlam-kosul");
-    // "Bu bir ad" + kısa ad yazıldıysa koşul ondan kurulur (Saint: "gölge adı olarak geçtiğinde").
-    if (adMi && etiket && !kosulAlani.value.trim()) kosulAlani.value = `${etiket} adı olarak geçtiğinde`;
-    const a = {
-      target: s.querySelector(".terim-anlam-hedef").value.trim(),
-      kosul: kosulAlani.value.trim(),
-      ad_mi: adMi,
-      etiket,
-      ilk_bolum: adMi && ilk ? Number(ilk) : null,
-    };
-    kosulAlani.classList.toggle("alan-hatali", !!a.target && !a.kosul);
-    if (!a.target) continue;
-    if (!a.kosul && !eksik) eksik = kosulAlani;
-    anlamlar.push(a);
-  }
-  if (eksik) {
-    // Eskiden yalnız panelin dibindeki küçük satıra yazılıyordu; kayıt yapılmadığı fark edilmiyordu.
-    const mesaj = "Kaydedilmedi: ek anlamın \"Hangi bağlamda\" alanı boş. Model iki anlamdan hangisini ne zaman yazacağını bu cümleden anlar.";
-    yaz("terimEkDurum", mesaj);
-    bildir(mesaj);
-    eksik.focus();
-    return;
-  }
-  ekIstegi("PUT", "anlamlar", panel.kayitli, { anlamlar });
 }
 
 /* ---------- geçmiş ---------- */
@@ -1127,20 +1210,6 @@ export async function bolumuTazele(url) {
 /* ---------- olaylar ---------- */
 
 export function kur() {
-  // Örnek koşul düğmeleri: metni koşul alanına ekler (varsa "; " ile).
-  const ornekler = el("terimKosulOrnekleri");
-  if (ornekler) {
-    ornekler.addEventListener("click", (ev) => {
-      const btn = ev.target.closest("button[data-ek]");
-      if (!btn) return;
-      const alan = el("terimKosul");
-      const mevcut = alan.value.trim();
-      alan.value = mevcut ? `${mevcut}; ${btn.dataset.ek}` : btn.dataset.ek;
-      alan.dispatchEvent(new Event("input", { bubbles: true }));
-      alan.focus();
-    });
-  }
-
   el("terimKaydet").addEventListener("click", kaydet);
   el("terimSil").addEventListener("click", sil);
   el("terimOner").addEventListener("click", () => oneriIste({ acik: true }));
@@ -1161,9 +1230,10 @@ export function kur() {
   el("terimAnlamEkle").addEventListener("click", () => {
     const satir = anlamSatiri();
     el("terimAnlamlar").appendChild(satir);
+    notuGuncelle();
     satir.querySelector("input").focus();
   });
-  el("terimAnlamKaydet").addEventListener("click", anlamlariKaydet);
+  el("terimKosul").addEventListener("input", notuGuncelle);
   turYoneticisiniBagla();
   // Tür silinince o türdeki kayıtların türü sunucuda boşaldı: satırları tazele.
   document.addEventListener("sozluk-turler-degisti", async () => {
@@ -1206,7 +1276,7 @@ export function kur() {
   el("terimKaynak").addEventListener("change", () => {
     if (panel) kaynagiSec(el("terimKaynak").value, { alandan: true });
   });
-  for (const id of ["terimKaynak", "terimKarsilik"]) {
+  for (const id of ["terimKaynak", "terimKarsilik", "terimKosul"]) {
     el(id).addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();

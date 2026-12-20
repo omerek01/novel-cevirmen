@@ -26,13 +26,13 @@ def test_baslik_ve_soru_isaretiyle_acilan_aciklama(sayfa):
     expect(aciklama).to_be_visible()
 
 
-def test_ornek_kosul_dugmesi_kosula_ekler(sayfa):
+def test_kosul_tek_satirlik_ne_zaman_alani(sayfa):
+    """Örnek koşul düğmeleri kalktı (2026-12-20): koşul ANLAMLAR'ın 1. satırındaki "ne zaman"dır."""
     _sozluk(sayfa)
     sayfa.locator("#glossList .gloss-row", has_text="Great").click()
     expect(sayfa.locator("#terimPaneli")).to_be_visible()
-    kosul = sayfa.locator("#terimKosul")
-    kosul.fill("")
-    sayfa.locator('#terimKosulOrnekleri button[data-ek="gündelik anlamda çevrilmez"]').click()
-    expect(kosul).to_have_value("gündelik anlamda çevrilmez")
-    sayfa.locator('#terimKosulOrnekleri button[data-ek^="yalnız unvan"]').click()
-    expect(kosul).to_have_value("gündelik anlamda çevrilmez; yalnız unvan ya da rütbe olarak geçtiğinde")
+    kosul = sayfa.locator("#terimAnlamlarBolumu #terimKosul")
+    expect(kosul).to_have_attribute("placeholder", "her yerde")
+    sayfa.locator("#terimAnlamEkle").click()
+    expect(kosul).to_have_attribute("placeholder", "diğer durumlarda")
+    expect(sayfa.locator("#terimKosulOrnekleri")).to_have_count(0)

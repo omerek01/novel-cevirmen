@@ -2648,11 +2648,28 @@ body.oto-kaydiriyor .okuyucu-alt { display: none; }
   font: italic 400 16px/1.55 var(--reading-font);
 }
 .terim-sil { color: var(--stamp); border-color: transparent; background: none; }
-.ornek-kosullar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.ornek-kosullar button {
-  min-height: 44px; padding: 0 12px; border: 1px dashed var(--border); border-radius: 999px;
-  background: none; font: 400 13.5px var(--sans); color: var(--ink-soft); cursor: pointer;
+/* ANLAMLAR: her satır "ne zaman → karşılık"; katalog fişinde iki sütun gibi okunur. */
+.terim-anlamlar-bolumu { margin-top: var(--s-md); }
+.terim-anlam { align-items: center; }
+.terim-anlam .terim-anlam-kosul { flex: 1 1 9rem; font-style: italic; }
+.terim-anlam .terim-anlam-hedef { flex: 1 1 8rem; font-weight: 600; }
+.terim-anlam-ilk .terim-onay { flex-basis: 100%; margin: 0; }
+.terim-ok { color: var(--ink-soft); font: 400 18px var(--sans); }
+.terim-anlam.oneri { padding: 6px; border: 1px dashed var(--brass); border-radius: var(--r); }
+.terim-anlam-gelismis { flex-basis: 100%; }
+.terim-anlam-gelismis > summary { font-size: 12px; }
+.alan-hatali { border-color: var(--stamp) !important; outline: 2px solid var(--stamp); }
+.terim-oneri-serit {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-sm); margin: 6px 0 10px;
+  padding: 10px 12px; border-left: 3px solid var(--brass); background: var(--surface);
+  font: 400 14px/1.45 var(--sans); color: var(--ink);
 }
+.terim-oneri-serit[hidden], .terim-yeni-anlam[hidden] { display: none; }
+.terim-yeni-anlam {
+  margin-top: 8px; padding: 12px 14px; border: 1px dashed var(--brass); border-radius: var(--r);
+  font: 400 14px/1.5 var(--sans);
+}
+.terim-yeni-anlam q { font: italic 400 15px/1.55 var(--reading-font); }
 
 /* ---------- KİTAP PROFİLİ kartı (js/kitap-profili.js) ----------
    Her alan bir katalog fişi: üstte ad + durum damgası, altta değer; öneride kanıt alıntısı

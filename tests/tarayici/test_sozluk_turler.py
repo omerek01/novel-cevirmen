@@ -31,6 +31,7 @@ def test_panelden_yeni_tur_eklenir_ve_kayda_atanir(sayfa):
     tohum.sozluk(SLUG, {"Fire Keepers": "Ateş Bekçileri"})
     _sozluge_git(sayfa)
     sayfa.locator("#glossList .gloss-row", has_text="Fire Keepers").click()
+    sayfa.locator("#terimGelismis > summary").click()  # Tür GELİŞMİŞ altında (2026-12-20)
     sayfa.locator("#terimTurYonet > summary").click()
     sayfa.locator("#terimTurYeni").fill("Klan")
     sayfa.locator("#terimTurEkle").click()
@@ -63,6 +64,7 @@ def test_tur_suzgeci_kayit_sunucuya_ulasinca_tazelenir(sayfa):
 
     sayfa.route("**/api/book/**", _kayit_istegi)
     sayfa.locator("#glossList .gloss-row", has_text="Fire Keepers").click()
+    sayfa.locator("#terimGelismis > summary").click()  # Tür GELİŞMİŞ altında (2026-12-20)
     sayfa.locator("#terimTurYonet > summary").click()
     sayfa.locator("#terimTurYeni").fill("Klan")
     sayfa.locator("#terimTurEkle").click()
@@ -84,6 +86,7 @@ def test_hazir_tur_yeniden_adlandirilir_ve_silinir(sayfa):
     glossary.terimi_yaz(SLUG, "Saint", "Aziz", tur="rutbe")
     _sozluge_git(sayfa)
     sayfa.locator("#glossList .gloss-row", has_text="Saint").click()
+    sayfa.locator("#terimGelismis > summary").click()  # Tür GELİŞMİŞ altında (2026-12-20)
     sayfa.locator("#terimTurYonet > summary").click()
     satir = sayfa.locator("#terimTurListe .terim-tur-satir").nth(3)  # rütbe
     satir.locator("input").fill("Unvan")
