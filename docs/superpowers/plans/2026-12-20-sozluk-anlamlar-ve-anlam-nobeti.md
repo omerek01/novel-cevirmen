@@ -95,7 +95,7 @@ Planda "ekten aynen" denen metin bu dosyalardan değiştirilmeden alınır.
 
 ## Bölüm A — Ekleme anında öneri ve yeni panel
 
-### Görev 1: Biçim sınıflama ve örnek seçimi
+### Task 1: Biçim sınıflama ve örnek seçimi
 
 **Dosyalar:**
 - Oluştur: `app/core/anlam_onerisi.py`
@@ -156,7 +156,7 @@ def test_ornek_sec_okur_konumunu_asmaz(): ...
 - [ ] **Adım 4: Testleri çalıştır.** Beklenen: 3 passed.
 - [ ] **Adım 5: Commit.** Mesaj: "Anlam önerisi: kullanım biçimi ve örnek seçimi".
 
-### Görev 2: Öneri işlevi ve `anlam-onerisi` ucu
+### Task 2: Öneri işlevi ve `anlam-onerisi` ucu
 
 **Dosyalar:**
 - Değiştir: `app/core/anlam_onerisi.py`, `app/server.py`
@@ -251,7 +251,7 @@ def test_anlam_onerisi_ucu_sahte_modelle(monkeypatch, client): ...
 - [ ] **Adım 4: Çalıştır.** Beklenen: Görev 1 ve 2'nin testleri geçer.
 - [ ] **Adım 5: Commit.** Mesaj: "Anlam önerisi: model istemi, toparlama ve öneri ucu".
 
-### Görev 3: Panel satırları ↔ kayıt eşlemesi (saf JS)
+### Task 3: Panel satırları ↔ kayıt eşlemesi (saf JS)
 
 **Dosyalar:**
 - Oluştur: `app/web/js/anlam-yardimci.js`
@@ -291,7 +291,7 @@ test("öneri satırları doldurur, kayıtlı karşılığa dokunmaz", ...);
 - [ ] **Adım 4: Çalıştır.** Beklenen: yeni testler geçer.
 - [ ] **Adım 5: Commit.** Mesaj: "Panel: anlam satırlarıyla kayıt eşlemesi".
 
-### Görev 4: TERİM panelinde ANLAMLAR bölümü ve tek Kaydet
+### Task 4: TERİM panelinde ANLAMLAR bölümü ve tek Kaydet
 
 **Dosyalar:**
 - Değiştir: `app/web/index.html` (panel bölümü, 551–656. satırlar), `app/web/js/terim-paneli.js`, panelin
@@ -366,7 +366,7 @@ test("öneri satırları doldurur, kayıtlı karşılığa dokunmaz", ...);
   - GELİŞMİŞ kapalı.
 - [ ] **Adım 6: Commit.** Mesaj: "TERİM paneli: tek ANLAMLAR bölümü ve tek Kaydet".
 
-### Görev 5: Panelde öneri hâli ve "Kitaba bak"
+### Task 5: Panelde öneri hâli ve "Kitaba bak"
 
 **Dosyalar:**
 - Değiştir: `app/web/js/terim-paneli.js`, `app/web/index.html`, CSS, `app/web/sw.js`.
@@ -415,7 +415,7 @@ test("öneri satırları doldurur, kayıtlı karşılığa dokunmaz", ...);
 
 ## Bölüm B — Anlam nöbeti
 
-### Görev 6: Nöbet tabloları, sayım ve tetik hesabı
+### Task 6: Nöbet tabloları, sayım ve tetik hesabı
 
 **Dosyalar:**
 - Oluştur: `app/core/anlam_nobeti.py`
@@ -492,7 +492,7 @@ def test_bolum_say_uzun_kaydi_ve_cogulunu_saymaz_sifir_satir_yazmaz(): ...
 - [ ] **Adım 4: Çalıştır.** Beklenen: hepsi geçer.
 - [ ] **Adım 5: Commit.** Mesaj: "Anlam nöbeti: kullanım sayımı ve tetik hesabı".
 
-### Görev 7: Nöbet işçisi, model bakışı ve çeviri kancası
+### Task 7: Nöbet işçisi, model bakışı ve çeviri kancası
 
 **Dosyalar:**
 - Değiştir: `app/core/anlam_nobeti.py`, `app/core/pipeline.py`
@@ -576,7 +576,7 @@ def test_bolum_say_uzun_kaydi_ve_cogulunu_saymaz_sifir_satir_yazmaz(): ...
 - [ ] **Adım 4: Çalıştır.** Yeni testler ve `tests/test_pipeline*.py`. Beklenen: hepsi geçer.
 - [ ] **Adım 5: Commit.** Mesaj: "Anlam nöbeti: arka plan işçisi, model bakışı ve çeviri kancası".
 
-### Görev 8: Kartların inceleme listesine girmesi, karar ucu ve İKİ ANLAM
+### Task 8: Kartların inceleme listesine girmesi, karar ucu ve İKİ ANLAM
 
 **Dosyalar:**
 - Değiştir: `app/core/anlam_nobeti.py`, `app/core/glossary.py`, `app/server.py`,
@@ -645,7 +645,7 @@ def test_bolum_say_uzun_kaydi_ve_cogulunu_saymaz_sifir_satir_yazmaz(): ...
   `tests/test_sozluk_dogrulama.py`. Beklenen: hepsi geçer.
 - [ ] **Adım 5: Commit.** Mesaj: "Anlam nöbeti: inceleme kartları, karar ucu ve iki anlam önerisi".
 
-### Görev 9: İnceleme ekranında YENİ ANLAM / İKİ ANLAM kartı
+### Task 9: İnceleme ekranında YENİ ANLAM / İKİ ANLAM kartı
 
 **Dosyalar:**
 - Değiştir: `app/web/js/sozluk-inceleme.js`, CSS, `app/web/sw.js`.
@@ -689,7 +689,7 @@ def test_bolum_say_uzun_kaydi_ve_cogulunu_saymaz_sifir_satir_yazmaz(): ...
 
 ## Bölüm C — Ölçüm ve açılış
 
-### Görev 10: Ölçüm betikleri, belgeler ve tam test
+### Task 10: Ölçüm betikleri, belgeler ve tam test
 
 **Dosyalar:**
 - Oluştur: `scripts/anlam_onerisi_olc.py`, `scripts/anlam_nobeti_olc.py`
