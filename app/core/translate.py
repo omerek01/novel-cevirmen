@@ -5135,6 +5135,17 @@ def _build_user_prompt(
         # geçmeyen bir terimin koşulu her istekte boşa token yakardı.
         kosul, yasak = _kosul_parcalari(kosullar.get(s))
         etiket = _tur_etiketi(turler.get(s))
+        # İngilizce kalan KOŞULLU kayıtta `X -> X` eşlemesi yazılmaz, satır koşulla başlar.
+        # 2201 (2026-12-20): `Queen -> Queen [KOŞUL: unvan olarak Kraliçe]` satırında 3 model
+        # 12 denemenin 12'sinde "Queen için!" yazdı; bu biçimle 8/12, koşula ters örnek de
+        # eklenince DeepSeek ve Gemma 16/16 (545'teki "the noble Queen" istisnası korundu).
+        if kosul and _ingilizce_korunan(s, t):
+            return (
+                f'{s}: YALNIZ koşul sağlanınca İngilizce "{t}" kalır; koşul dışında sözcüğü '
+                f"bağlama göre Türkçeye çevir  [KOŞUL: {kosul}]"
+                + (f"  [{etiket}]" if etiket else "")
+                + (f"  [YASAK: {yasak}]" if yasak else "")
+            )
         return (
             f"{s} -> {t}"
             + (f"  [{etiket}]" if etiket else "")
@@ -5205,10 +5216,14 @@ def _build_user_prompt(
         # geçmediklerine bakılmadan — süzgecin önlemek için var olduğu kirlenmenin
         # ta kendisi. Ana SÖZLÜK listesi eşiğin altında olduğu gibi kalır (düzensiz
         # çoğul yüzünden terim kaçırma riski); dar tutulan yalnız ZORLAYICI kısım.
+        # Koşullu kayıt girmez: "Queen ... ASLA Türkçeye çevrilmeyecek" koşulla ("unvan olarak
+        # Kraliçe") çelişiyordu (2201, 2026-12-20). Tek başına kaldırmak yetmedi (0/12); asıl
+        # düzelten yukarıdaki satır biçimi, bu cümle onunla çelişmesin diye çıktı.
         korunacak = [
             s
             for s, t in relevant.items()
-            if _ingilizce_korunan(s, t) and _terim_metinde(s, t, metin, tekili)
+            if _ingilizce_korunan(s, t) and not _kosul_parcalari(kosullar.get(s))[0]
+            and _terim_metinde(s, t, metin, tekili)
         ]
         user += (
             "\n\nSON HATIRLATMA — SÖZLÜK KURALI HÂLÂ GEÇERLİDİR: yukarıdaki sözlükte "

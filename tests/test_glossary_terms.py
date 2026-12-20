@@ -369,6 +369,41 @@ def test_korunacak_listesi_turkce_karsilikli_terimi_saymaz():
     assert "AYNEN kalacak" not in user.split("SON HATIRLATMA", 1)[1]
 
 
+def test_korunacak_listesi_kosullu_kaydi_saymaz():
+    """Koşullu `X -> X` kaydı hatırlatmada "ASLA Türkçeye çevrilmeyecek" diye dayatılmaz.
+
+    Canlı vaka (2201, 2026-12-20): `Queen -> Queen [KOŞUL: yalnız Queen Bee lakabı; unvan
+    olarak "Kraliçe"]` satırı doğruydu, ama sondaki hatırlatma Queen'i AYNEN kalacaklar
+    listesine koyuyordu; GPT-5.4 ve DeepSeek "For the Queen!"ı "Queen için!" yazdı.
+    """
+    user = translate._build_user_prompt(
+        ["For the Queen! Nephis drew her blade."],
+        {"Queen": "Queen", "Nephis": "Nephis"},
+        "",
+        {"Queen": "YALNIZ Queen Bee lakabında İngilizce kalır; unvan olarak Kraliçe yazılır."},
+    )
+    bas, son = user.split("SON HATIRLATMA", 1)
+    assert "Nephis" in son   # koşulsuz kayıt dayatılmaya devam eder
+    assert "Queen" not in son
+    assert "[KOŞUL: YALNIZ Queen Bee" in bas  # kayıt ve koşulu sözlükte kalır
+
+
+def test_ingilizce_kalan_kosullu_kayit_kosulla_baslar():
+    """`Queen -> Queen [KOŞUL]` satırında modeller eşlemeye tutunup koşulu ezdi (2201: 3 model,
+    12 denemenin 12'sinde "Queen için!"); satır koşulla başlayınca düzeldi. Türkçe karşılıklı
+    koşullu kayıt eski biçimde kalır (Saint -> Aziz sınamada bozulmadı)."""
+    user = translate._build_user_prompt(
+        ["For the Queen! The Saint nodded."],
+        {"Queen": "Queen", "Saint": "Aziz"},
+        "",
+        {"Queen": "YALNIZ Queen Bee lakabında.", "Saint": "Sunny yankısı için Saint olacak."},
+    )
+    sozluk = user.split("ÖNCEKİ ÇEVİRİNİN SONU", 1)[0]
+    assert "Queen -> Queen" not in sozluk
+    assert 'Queen: YALNIZ koşul sağlanınca İngilizce "Queen" kalır' in sozluk
+    assert "Saint -> Aziz  [KOŞUL: Sunny yankısı için Saint olacak.]" in sozluk
+
+
 # ---------- elle ekleme, otomatik eklemenin sertleştirmelerini uygular ----------
 
 
