@@ -123,7 +123,9 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "bedrock/google.gemma-4-e2b",
         "bedrock/qwen.qwen3-235b-a22b-2507",
         "bedrock/qwen.qwen3-235b-a22b-2507+gemma-onarim",
+        "bedrock/qwen.qwen3-coder-480b-a35b-instruct",  # 2026-12-20: düşünmesiz
         "bedrock/openai.gpt-oss-120b",
+        "bedrock/xai.grok-4.3",  # 2026-12-20: düşünme `none`, yalnız /openai yolu
         "vertex/gemini-4-neon",  # 2026-11-27: ÜCRETLİ, çıkış tarihine göre yeniden eskiye
         "vertex/gemini-4-hydrogen",
         "vertex/gemini-4-carbon",

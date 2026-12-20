@@ -57,9 +57,10 @@ def test_istek_mantle_ucuna_oneksiz_model_ve_orta_dusunme_ile_gider(monkeypatch)
     assert (kw["json"]["temperature"], kw["json"]["top_p"]) == (1.0, 0.95)  # Gemma model kartı
 
 
-@pytest.mark.parametrize("ad", ["bedrock/qwen.qwen3-235b-a22b-2507", "bedrock/openai.gpt-oss-120b"])
+@pytest.mark.parametrize("ad", ["bedrock/qwen.qwen3-235b-a22b-2507", "bedrock/openai.gpt-oss-120b",
+                                "bedrock/qwen.qwen3-coder-480b-a35b-instruct"])
 def test_qwen_ve_gpt_oss_v1_yoluna_dusunme_alanisiz_gider(monkeypatch, ad):
-    """Bu iki model eski yolda 400 veriyor; Gemma da yeni yolda. Yol modele göre seçilir."""
+    """Qwen3 235B ve gpt-oss eski yolda 400 verdi; Gemma da yeni yolda. Yol modele göre seçilir."""
     monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
     istekler = []
 
@@ -73,6 +74,25 @@ def test_qwen_ve_gpt_oss_v1_yoluna_dusunme_alanisiz_gider(monkeypatch, ad):
     assert model == ad and url == translate.BEDROCK_URL_V1
     assert kw["json"]["model"] == ad.removeprefix("bedrock/")
     assert "reasoning_effort" not in kw["json"]
+
+
+def test_grok_eski_yola_dusunme_kapali_gider(monkeypatch):
+    """Grok 4.3 v1 yolunda 400 veriyor; düşünme alanı yokken çıktısı boş kaldı (2026-12-20)."""
+    monkeypatch.setenv("BEDROCK_API_KEY", "br_test")
+    istekler = []
+
+    def stream(method, url, **kw):
+        istekler.append((url, kw))
+        return _SahteAkis(satirlar=_akis_satirlari('{"translation": "x"}'))
+
+    monkeypatch.setattr(translate.httpx, "stream", stream)
+    ad = "bedrock/xai.grok-4.3"
+    _, model = translate._generate_with_fallback(_fabrika_kullanilmamali, (ad,), "p")
+    url, kw = istekler[0]
+    assert model == ad and url == translate.BEDROCK_URL
+    assert kw["json"]["model"] == "xai.grok-4.3"
+    assert kw["json"]["reasoning_effort"] == "none"
+    assert kw["json"]["temperature"] == 0.3
 
 
 def test_503te_bir_kez_daha_denenir(monkeypatch):

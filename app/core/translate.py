@@ -787,7 +787,8 @@ def _openrouter_modeli(model: str | None) -> bool:
 # Dakikalık istek sınırı yok, yoğunlukta 503: kısa aralıklı 2 deneme. Kalite ÖLÇÜLMEDİ.
 BEDROCK_ANAHTAR_ENVLERI = ("BEDROCK_API_KEY", "AWS_BEARER_TOKEN_BEDROCK")
 BEDROCK_URL = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completions"
-# Qwen ve gpt-oss yalnız bu yolda; Gemma yalnız üstteki yolda ("isn't supported on this route", 2026-12-13).
+# Qwen ve gpt-oss yalnız bu yolda; Gemma ve Grok 4.3 yalnız üstteki yolda ("isn't supported on this
+# route", 2026-12-13 ve 2026-12-20).
 BEDROCK_URL_V1 = "https://bedrock-mantle.us-east-1.api.aws/v1/chat/completions"
 BEDROCK_ONEKI = "bedrock/"
 ONARIM_YEDEK_MODELI = "bedrock/moonshotai.kimi-k2.5"
@@ -835,12 +836,30 @@ BEDROCK_MODELLER = {
         "tekrar": 2,
         "onarim_modeli": "bedrock/google.gemma-4-31b",
     },
+    # Kullanıcı isteği (2026-12-20): 0,45/1,80 $ (1M token, AWS fiyat listesi). Düşünmesiz kod modeli.
+    "bedrock/qwen.qwen3-coder-480b-a35b-instruct": {
+        "etiket": "Qwen3 Coder 480B (Bedrock)",
+        "kisa": "Qwen3 Coder 480B",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,013 $/bölüm, düşünmesiz kod modeli. Çeviri kalitesi ölçülmedi.",
+        "url": BEDROCK_URL_V1,
+        "tekrar": 2,
+    },
     # Kullanıcı isteği (2026-12-13): 0,15/0,60 $. Düşünme varsayılan (orta): `low`da JSON bozuldu.
     "bedrock/openai.gpt-oss-120b": {
         "etiket": "gpt-oss-120b (Bedrock)",
         "kisa": "gpt-oss-120b",
         "not": "ÜCRETLİ, AWS kredisinden ~0,005 $/bölüm, düşünme orta. Çeviri kalitesi ölçülmedi.",
         "url": BEDROCK_URL_V1,
+        "tekrar": 2,
+    },
+    # Kullanıcı isteği (2026-12-20): 1,25/2,50 $ (AWS fiyat listesi; Marketplace değil, krediden).
+    # Düşünme `none`, en düşüğü: alan yokken ve `minimal`/`low`da 400 tokenın hepsi düşünmeye
+    # gitti, çıktı boş kaldı; `none`da 1,5 sn'de doğru JSON (2026-12-20 yoklandı).
+    "bedrock/xai.grok-4.3": {
+        "etiket": "Grok 4.3 (Bedrock)",
+        "kisa": "Grok 4.3",
+        "not": "ÜCRETLİ, AWS kredisinden ~0,025 $/bölüm, düşünme kapalı. Çeviri kalitesi ölçülmedi.",
+        "dusunme": "none",
         "tekrar": 2,
     },
     # Onarılamayan şüphenin son turu (2026-12-14, kullanıcı kararı: "ekstra ödeme yok", AWS kredisi).
