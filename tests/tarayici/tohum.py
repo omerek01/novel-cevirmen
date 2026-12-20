@@ -19,6 +19,8 @@ TABLOLAR = (
     "api_gunluk", "api_son", "api_olay",
     # Karakter defteri çıkarımı ve varlık grafiği.
     "defter_iddia", "defter_isleme", "defter_hitap_karar", "varlik_bag", "varlik_deger",
+    # Anlam nöbeti (kartlar ve kullanım sayımı).
+    "anlam_nobeti", "sozluk_kullanim",
 )
 
 TR = [
@@ -103,3 +105,24 @@ def sozluk(slug: str, kayitlar: dict[str, str], kosullar: dict[str, str] | None 
         glossary.set_term(slug, kaynak, karsilik)
     for kaynak, kosul in (kosullar or {}).items():
         glossary.set_kosul(slug, kaynak, kosul)
+
+
+def nobet_karti(slug: str, source: str, satirlar: list[dict], neden: str = "patlama", bolum: int = 1,
+                kosulsuz: bool = True) -> int:
+    """Anlam nöbeti kartı (YENİ ANLAM; `neden="ekleme"` İKİ ANLAM) — sunucu tarafında tohumlanır."""
+    import json
+
+    from core import anlam_nobeti
+
+    kimlik = glossary.kayit_bul(slug, source)["kimlik"]
+    conn = anlam_nobeti._connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO anlam_nobeti (book_slug, kimlik, bolum, neden, bicim, hiz, durum, oneri, karar, zaman) "
+            "VALUES (?, ?, ?, ?, NULL, NULL, 'kart', ?, NULL, 0)",
+            (slug, kimlik, bolum, neden,
+             json.dumps({"satirlar": satirlar, "gundelik": [], "kosulsuz": kosulsuz}, ensure_ascii=False)))
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()

@@ -64,7 +64,101 @@ const NEDEN_ETIKETI = {
   grafik_genel_sozcuk: "SIRADAN SÖZCÜK",
   grafik_kosul_onerisi: "İKİ KARŞILIK",
   grafik_celiski: "İLİŞKİ ÇELİŞKİSİ",
+  // Anlam nöbeti (sunucu `anlam_nobeti.kartlar`).
+  yeni_anlam: "YENİ ANLAM",
+  iki_anlam: "İKİ ANLAM",
 };
+const NOBET = new Set(["yeni_anlam", "iki_anlam"]);
+
+/* ANLAM NÖBETİ kartı: kayıtlı satır + önerilen satırlar ("ne zaman → karşılık"), okur düzeltir ve
+   Ekle/Uygula der ya da Gerek yok. Kaydı silmez; Reddet bu kartta YOK (kayıt çoğunlukla onaylı). */
+function nobetBlogu(slug, x, n, kart) {
+  const blok = document.createElement("div");
+  blok.className = "inceleme-anlamlar";
+  const satirlar = n.satirlar || [];
+  const alanlar = [];
+  satirlar.forEach((s, i) => {
+    const r = document.createElement("div");
+    r.className = "inceleme-anlam-satir";
+    const ok = document.createElement("span");
+    ok.className = "terim-ok";
+    ok.setAttribute("aria-hidden", "true");
+    ok.textContent = "→";
+    if (i === 0 && !n.kosulsuz) {
+      // Koşullu kayıtta kayıtlı satır düz metindir: koşula dokunulmaz.
+      r.textContent = `${x.kosul || s.ne_zaman || "kayıtlı"} → ${s.karsilik}`;
+      blok.appendChild(r);
+      alanlar.push({ ne_zaman: () => s.ne_zaman || "", karsilik: () => s.karsilik });
+      return;
+    }
+    const ne = document.createElement("input");
+    ne.type = "text";
+    ne.className = "inceleme-anlam-kosul";
+    ne.value = s.ne_zaman || "";
+    ne.setAttribute("aria-label", `${i + 1}. anlam: ne zaman`);
+    r.append(ne, ok);
+    let hedef;
+    if (i === 0) {
+      hedef = document.createElement("span");
+      hedef.className = "inceleme-anlam-kayitli";
+      hedef.textContent = s.karsilik;
+      alanlar.push({ ne_zaman: () => ne.value, karsilik: () => s.karsilik });
+    } else {
+      hedef = document.createElement("input");
+      hedef.type = "text";
+      hedef.className = "inceleme-anlam-hedef";
+      hedef.value = s.karsilik || "";
+      hedef.setAttribute("aria-label", `${i + 1}. anlam: karşılık`);
+      alanlar.push({ ne_zaman: () => ne.value, karsilik: () => hedef.value });
+    }
+    r.appendChild(hedef);
+    blok.appendChild(r);
+    if (s.ornek && s.ornek.metin) blok.appendChild(ornekBlogu(s.ornek, x.source));
+  });
+  if (n.gundelik && n.gundelik.length) {
+    const g = document.createElement("p");
+    g.className = "inceleme-aciklama";
+    g.textContent = "Gündelik anlamda da geçiyor; orada bağlama göre çevrilir.";
+    blok.appendChild(g);
+  }
+  const hata = document.createElement("p");
+  hata.className = "inceleme-aciklama inceleme-hata";
+  hata.hidden = true;
+  const eylem = document.createElement("div");
+  eylem.className = "inceleme-eylem";
+  const gonder = async (kararAdi) => {
+    const govde = { id: n.nobet_id, karar: kararAdi };
+    if (kararAdi === "ekle") govde.satirlar = alanlar.map((a) => ({ ne_zaman: a.ne_zaman(), karsilik: a.karsilik() }));
+    eylem.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    hata.hidden = true;
+    try {
+      const res = await fetchWithTimeout(`/api/book/${encodeURIComponent(slug)}/glossary/anlam-karari`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(govde),
+      });
+      const veri = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((veri && veri.detail) || "sunucu " + res.status);
+    } catch (err) {
+      eylem.querySelectorAll("button").forEach((b) => (b.disabled = false));
+      hata.textContent = `Kaydedilemedi (${err.message}).`;
+      hata.hidden = false;
+      return;
+    }
+    kart.remove();
+    incelenecekler.delete(anahtarla(x.source));
+    sayaciAzalt();
+    bildir(kararAdi === "ekle" ? `${x.source}: anlam eklendi. Yeni çevrilen bölümlerde geçerli.`
+      : `${x.source}: bu öneri bir daha gösterilmez.`);
+    await tazele(slug);
+  };
+  eylem.append(
+    dugme(n.tur === "iki_anlam" ? "Uygula" : "Ekle", () => gonder("ekle"), "next-btn"),
+    dugme("Gerek yok", () => gonder("gerek_yok"), "pill")
+  );
+  blok.append(eylem, hata);
+  return blok;
+}
 
 // Takma ad önerisine karar: "Aynı kişi" bağı onaylar (bağlar asıl kişiye taşınır), "Ayrı"
 // reddeder (bir daha önerilmez). Sözlük kaydının kendisine dokunmaz.
@@ -407,6 +501,10 @@ function satir(slug, x) {
     p.className = "inceleme-aciklama";
     p.textContent = n.aciklama;
     kart.appendChild(p);
+    if (NOBET.has(n.tur) && n.nobet_id) {
+      kart.appendChild(nobetBlogu(slug, x, n, kart));
+      continue;
+    }
     if (n.tur === "grafik_takma_ad" && n.asil_kimlik && n.takma_kimlik) {
       const e = document.createElement("div");
       e.className = "inceleme-eylem";
@@ -441,11 +539,19 @@ function satir(slug, x) {
   for (const o of ornekler) kart.appendChild(ornekBlogu(o, x.source));
   const eylem = document.createElement("div");
   eylem.className = "inceleme-eylem";
-  eylem.append(
-    dugme("Doğru", () => karar(slug, x, "onayla", kart), "pill"),
-    dugme("Reddet", () => karar(slug, x, "reddet", kart), "pill terim-sil"),
-    dugme("Düzenle", () => terimPaneliAc({ slug, source: x.source }), "pill")
-  );
+  // Yalnız nöbet nedeni taşıyan kartta Doğru/Reddet YOK: Reddet kaydı siler, kayıt ise çoğunlukla
+  // onaylı ya da elle yazılmış; karar nöbet bloğundaki Ekle/Gerek yok'tur.
+  if (!x.nedenler.every((n) => NOBET.has(n.tur))) {
+    eylem.append(
+      dugme("Doğru", () => karar(slug, x, "onayla", kart), "pill"),
+      dugme("Reddet", () => karar(slug, x, "reddet", kart), "pill terim-sil")
+    );
+  }
+  eylem.append(dugme("Düzenle", () => terimPaneliAc({ slug, source: x.source }), "pill"));
+  // İki karşılık / sıradan sözcük şüphesinde model kitaptan anlamları önersin.
+  if (x.nedenler.some((n) => n.tur === "grafik_kosul_onerisi" || n.tur === "grafik_genel_sozcuk")) {
+    eylem.append(dugme("Kitaba bak", () => terimPaneliAc({ slug, source: x.source, kitabaBak: true }), "pill"));
+  }
   kart.appendChild(eylem);
   return kart;
 }

@@ -2156,6 +2156,18 @@ html { scroll-padding-top: 5rem; }
 .inceleme-tanim { font-style: italic; }
 .inceleme-dogrula { align-items: center; padding-bottom: var(--s-xs); border-bottom: 1px solid var(--border); }
 .inceleme-eylem { display: flex; flex-wrap: wrap; gap: var(--s-sm); margin-top: var(--s-xs); }
+/* Anlam nöbeti kartı: satırlar TERİM panelinin ANLAMLAR biçimiyle (ne zaman üstte, → karşılık altta). */
+.inceleme-anlamlar { margin-top: var(--s-xs); padding-left: 10px; border-left: 3px solid var(--brass); }
+.inceleme-anlam-satir { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-sm); margin: 6px 0;
+  font: 600 15px/1.4 var(--sans); }
+.inceleme-anlam-satir input {
+  min-height: var(--tap); padding: 0.45rem 0.6rem; font: inherit; color: var(--ink); background: var(--bg);
+  border: 2px solid var(--line); border-radius: 5px; min-width: 0;
+}
+.inceleme-anlam-satir .inceleme-anlam-kosul { flex: 1 1 100%; font-style: italic; font-weight: 400; }
+.inceleme-anlam-satir .inceleme-anlam-hedef { flex: 1 1 8rem; }
+.inceleme-hata { color: var(--stamp); }
+.inceleme-anlamlar .inceleme-eylem .next-btn { flex: 1 1 0; width: auto; margin: 0; }
 .inceleme-eylem .pill,
 .inceleme-red .pill { min-height: var(--tap); }
 .inceleme-red { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-sm); padding: var(--s-xs) 0; }

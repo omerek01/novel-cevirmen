@@ -2,6 +2,8 @@
 tür süzgeci, alternatif yazım, ek anlam, künyede "bağlam nedeniyle denetlenmedi"."""
 from __future__ import annotations
 
+import json
+
 from playwright.sync_api import expect
 
 import tohum
@@ -319,3 +321,109 @@ def test_duzenle_ile_kaynagi_tekile_cevirmek_kokeni_korur(sayfa):
         "!('Chaos Beings' in v.terms) && v.terms['Chaos Being'] === 'Kaos Varlıkları'"
         " && v.rows.find((r) => r.source === 'Chaos Being').kaynak_cumle"
         " === 'The Chaos Beings swarmed the gate.'"))
+
+
+# ---------- ANLAM NÖBETİ kartları (YENİ ANLAM / İKİ ANLAM) ----------
+
+SAINT_SATIRLARI = [
+    {"ne_zaman": "unvan olarak", "karsilik": "Aziz", "kayitli": True},
+    {"ne_zaman": "gölgenin adı", "karsilik": "Saint",
+     "ornek": {"bolum": 1, "bicim": "yalın", "metin": "Sunny fed them to Saint."}},
+]
+
+
+def _nobet_karti(sayfa, neden="patlama", kosulsuz=True, kosul=None):
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Saint": "Aziz", "Kaan": "Kaan"}, {"Saint": kosul} if kosul else None)
+    from core import glossary
+    conn = glossary._connect()
+    conn.execute("UPDATE glossary SET inceleme = 'onaylandi' WHERE book_slug = ?", (SLUG,))
+    conn.commit()
+    conn.close()
+    tohum.nobet_karti(SLUG, "Saint", SAINT_SATIRLARI, neden=neden, kosulsuz=kosulsuz)
+    _sozluge_git(sayfa)
+    kutu = sayfa.locator("#glossReviewBox")
+    kutu.locator("summary").first.click()
+    kart = kutu.locator(".inceleme-kart[data-sozluk-kaynak='Saint']")
+    expect(kart).to_be_visible()
+    return kart
+
+
+def test_yeni_anlam_karti_ekle(sayfa):
+    kart = _nobet_karti(sayfa)
+    expect(kart.locator(".inceleme-yeni_anlam")).to_have_text("YENİ ANLAM")
+    expect(kart.locator(".inceleme-anlam-satir")).to_have_count(2)
+    expect(kart).to_contain_text("Bölüm 1")
+    oneri = kart.locator(".inceleme-anlam-satir").nth(1)
+    expect(oneri.locator(".inceleme-anlam-hedef")).to_have_value("Saint")
+    oneri.locator(".inceleme-anlam-kosul").fill("Sunny'nin gölgesinin adı olarak")
+    kart.get_by_role("button", name="Ekle").click()
+    expect(kart).to_have_count(0)
+    veri = js_bekle(sayfa, _sozlukte("v.ekler?.Saint?.anlamlar?.length === 1 && v"))
+    a = veri["ekler"]["Saint"]["anlamlar"][0]
+    assert (a["target"], a["kosul"]) == ("Saint", "Sunny'nin gölgesinin adı olarak")
+    assert veri["kosullar"]["Saint"] == "unvan olarak"
+
+
+def test_yalniz_nobet_nedeninde_dogru_reddet_yok(sayfa):
+    kart = _nobet_karti(sayfa)
+    expect(kart.get_by_role("button", name="Doğru")).to_have_count(0)
+    expect(kart.get_by_role("button", name="Reddet")).to_have_count(0)
+    expect(kart.get_by_role("button", name="Düzenle")).to_have_count(1)
+
+
+def test_iki_anlam_karti_uygula_ve_gerek_yok(sayfa):
+    kart = _nobet_karti(sayfa, neden="ekleme")
+    expect(kart.locator(".inceleme-iki_anlam")).to_have_text("İKİ ANLAM")
+    kart.get_by_role("button", name="Uygula").click()
+    expect(kart).to_have_count(0)
+    js_bekle(sayfa, _sozlukte("v.ekler?.Saint?.anlamlar?.[0]?.target === 'Saint'"))
+
+    tohum.nobet_karti(SLUG, "Saint", [SAINT_SATIRLARI[0], {"ne_zaman": "mecaz", "karsilik": "Ermiş"}],
+                      neden="ekleme")
+    _sozluge_git(sayfa)
+    kutu = sayfa.locator("#glossReviewBox")
+    kutu.locator("summary").first.click()
+    kart = kutu.locator(".inceleme-kart[data-sozluk-kaynak='Saint']")
+    kart.get_by_role("button", name="Gerek yok").click()
+    expect(kart).to_have_count(0)
+    veri = js_bekle(sayfa, SOZLUK)
+    assert veri["terms"]["Saint"] == "Aziz"
+    assert [a["target"] for a in veri["ekler"]["Saint"]["anlamlar"]] == ["Saint"]
+
+
+def test_kosulsuz_kayitta_kayitli_satirin_ne_zamani_duzenlenir(sayfa):
+    kart = _nobet_karti(sayfa)
+    expect(kart.locator(".inceleme-anlam-satir").first.locator("input.inceleme-anlam-kosul")).to_have_count(1)
+
+
+def test_kosullu_kayitta_kayitli_satir_duz_metin(sayfa):
+    kart = _nobet_karti(sayfa, kosulsuz=False, kosul="rütbe olarak")
+    ilk = kart.locator(".inceleme-anlam-satir").first
+    expect(ilk.locator("input")).to_have_count(0)
+    expect(ilk).to_contain_text("Aziz")
+
+
+def test_kosul_onerisi_satirinda_kitaba_bak(sayfa):
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Great": "Ulu"})
+    glossary.kapi_isaretle(SLUG, {"Great": [{"tur": "grafik_kosul_onerisi", "aciklama": "İki karşılık olabilir."}]})
+    istekler = []
+
+    def anlam(route):
+        istekler.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"satirlar": [{"ne_zaman": "her yerde", "karsilik": "Ulu", "kayitli": True}],
+             "gundelik": [], "tek_anlam": True}))
+
+    sayfa.route("**/glossary/anlam-onerisi", anlam)
+    _sozluge_git(sayfa)
+    kutu = sayfa.locator("#glossReviewBox")
+    kutu.locator("summary").first.click()
+    kart = kutu.locator(".inceleme-kart[data-sozluk-kaynak='Great']")
+    kart.get_by_role("button", name="Kitaba bak").click()
+    expect(sayfa.locator("#terimPaneli")).to_be_visible()
+    expect(sayfa.locator("#terimDurum")).to_have_text("Kitapta yeni bir anlam bulunmadı.")
+    assert istekler and istekler[0]["source"] == "Great"
