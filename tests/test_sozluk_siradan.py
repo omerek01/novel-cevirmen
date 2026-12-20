@@ -49,6 +49,18 @@ def test_cumle_basi_buyuk_harf_terim_kaniti_degildir(acik):
     assert ISARET in _satir(user, "Seven")
 
 
+def test_isaretli_terim_de_ingilizce_birakilmaz(acik):
+    """İşaret karşılığı zorlamaz ama İngilizce bırakmaya da izin vermez: iki okuma (terim /
+    gündelik sözcük) da Türkçedir. Canlı vaka 2205 (2026-12-20): tek paragrafta yalnız cümle
+    başında geçen "Nightingale" işaretlendi, "İngilizce BIRAKILMAZ" listesinden düştü; Gemma
+    lakap kuralına uyup 6 denemenin 5'inde İngilizce bıraktı."""
+    user = _istem(["Nightingale gave her a strange look."], {"Nightingale": "Bülbül"})
+    assert ISARET in _satir(user, "Nightingale")
+    hatirlatma = user[user.index("SON HATIRLATMA"):]
+    cumle = next(c for c in hatirlatma.split(". Şu ") if "Nightingale -> Bülbül" in c)
+    assert "İngilizce BIRAKILMAZ" in cumle and "gündelik" in cumle
+
+
 def test_cumle_ortasinda_buyuk_harf_terimdir(acik):
     user = _istem(["He summoned the Armor and dismissed the armor of others."], {"Armor": "Zırh"})
     assert ISARET not in user

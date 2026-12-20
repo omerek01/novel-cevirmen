@@ -5253,6 +5253,15 @@ def _build_user_prompt(
                 "görünseler bile İngilizce BIRAKILMAZ, sözlükteki karşılığıyla yazılır: "
                 + "; ".join(cevrilecek) + "."
             )
+        # Sıradan işaretli kayıt karşılığa zorlanmaz ama İngilizce de kalmaz: iki okuması da
+        # Türkçedir. 2205'te (2026-12-20) yalnız cümle başında geçen "Nightingale" işaretlenip
+        # yukarıdaki listeden düşünce Gemma lakap kuralıyla 5/6 İngilizce bıraktı; bununla 6/6.
+        if siradan:
+            user += (
+                " Şu terimler de İngilizce BIRAKILMAZ: terim ya da ad olarak geçiyorsa sözlükteki "
+                "karşılığıyla, gündelik anlamıyla geçiyorsa sıradan Türkçesiyle yazılır: "
+                + "; ".join(f"{s} -> {t}" for s, t in relevant.items() if s in siradan) + "."
+            )
     return user
 
 
