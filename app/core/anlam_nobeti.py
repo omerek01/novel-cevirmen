@@ -96,8 +96,11 @@ def tetik_hesapla(sayim: dict[int, dict[str, int]], bolumler: list[int], no: int
     b = i - PENCERE + 1
     if any((g.get("bolum") or 0) >= bolumler[b] for g in gecmis):
         return None  # son tetik pencerenin içinde
-    bilinen = {g.get("bicim") for g in gecmis if g.get("neden") == "kayma"}
-    hiz_taban = max([g.get("hiz") or 0.0 for g in gecmis if g.get("neden") == "patlama"] or [0.0])
+    # Bakışı bitmemiş (hata / yarıda kalmış) tetik bir şey öğretmedi: biçimi bilinen, hızı taban
+    # sayılmaz; pencere beklemesinden sonra yeniden bakılır (tasarım: "sonraki tetikte yeniden bakar").
+    bitmis = [g for g in gecmis if g.get("durum") not in ("hata", "bekliyor")]
+    bilinen = {g.get("bicim") for g in bitmis if g.get("neden") == "kayma"}
+    hiz_taban = max([g.get("hiz") or 0.0 for g in bitmis if g.get("neden") == "patlama"] or [0.0])
     say = [sayim.get(n) or {} for n in bolumler[:i + 1]]
     dolu = [j for j, s in enumerate(say) if any(s.values())]
     if not dolu:
@@ -354,8 +357,8 @@ def isle(slug: str, no: int, metin: str) -> list[int]:
         for k in kayitlar:
             if k["kimlik"] not in adaylar:
                 continue
-            gecmis = [dict(zip(("bolum", "neden", "bicim", "hiz"), r)) for r in conn.execute(
-                "SELECT bolum, neden, bicim, hiz FROM anlam_nobeti WHERE book_slug = ? AND kimlik = ?",
+            gecmis = [dict(zip(("bolum", "neden", "bicim", "hiz", "durum"), r)) for r in conn.execute(
+                "SELECT bolum, neden, bicim, hiz, durum FROM anlam_nobeti WHERE book_slug = ? AND kimlik = ?",
                 (slug, k["kimlik"]))]
             if any((g["bolum"] or 0) >= no for g in gecmis):
                 continue
@@ -417,6 +420,9 @@ def ekleme_kuyruga(slug: str, source: str) -> bool:
     otomatik eklenen kayıtlar için karşılığı)."""
     if not acik_mi() or not source:
         return False
+    k = glossary.kayit_bul(slug, source)
+    if not k or k.get("origin") != "auto":
+        return False  # yalnız sistemin eklediği sözcük: elle yazılan kaydın anlamını okur zaten seçti
     _kuyruga(slug, ("ekleme", 0, source))
     return True
 
@@ -464,8 +470,8 @@ def ekleme_isle(slug: str, source: str) -> int | None:
     """Kayıt için ekleme anı önerisini çalıştırır; kaydın karşılamadığı sabit anlam varsa İKİ ANLAM
     kartı (`neden='ekleme'`) yazar. Kayıt başına bir kez. Açılan satır id'si ya da None."""
     kayit = glossary.kayit_bul(slug, source)
-    if not kayit or not kayit.get("kimlik"):
-        return None
+    if not kayit or not kayit.get("kimlik") or not kayit.get("first_chapter"):
+        return None  # ilk bölümü bilinmeyen kayıtta örnekler bütün kitaptan gelirdi (spoiler)
     conn = _connect()
     try:
         if conn.execute("SELECT 1 FROM anlam_nobeti WHERE book_slug = ? AND kimlik = ? AND neden = 'ekleme'",
@@ -546,7 +552,8 @@ def karar_ver(slug: str, id_: int, karar: str, satirlar: list[dict] | None) -> d
         konum = (library.get_book(slug) or {}).get("chapter_no") or None
         ne = ((satirlar[0].get("ne_zaman") if satirlar else "") or "").strip()
         if ne and ao.katla(ne) not in _BOS_NE_ZAMAN and not (kayit.get("kosul") or "").strip():
-            kayit = glossary.terimi_yaz(slug, kayit["source"], kayit["target"], kosul=ne,
+            # origin=None: koşul yazmak kaydı onaylamaz, kapı nedenlerini ve TUTULDU'yu silmez.
+            kayit = glossary.terimi_yaz(slug, kayit["source"], kayit["target"], kosul=ne, origin=None,
                                         taban_surum=kayit.get("surum")) or kayit
             glossary.alan_kokeni_yaz(slug, kayit["source"], "kosul", konum)
             kayit = glossary.kayit_bul(slug, kayit["source"]) or kayit

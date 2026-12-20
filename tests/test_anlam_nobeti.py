@@ -412,8 +412,7 @@ def test_ekleme_kuyrugu_kapaliyken_false(monkeypatch):
 
 
 def test_ekleme_isi_iki_anlam_karti_yazar(monkeypatch, acik):
-    glossary.set_term(SLUG, "Great", "Habis")
-    glossary.set_term(SLUG, "Kaan", "Kaan")
+    glossary.merge_terms(SLUG, {"Great": "Habis", "Kaan": "Kaan"}, "auto", 4)
     monkeypatch.setattr(an.ao, "oner", lambda slug, kaynak, hedef, **k: {
         "satirlar": [{"ne_zaman": "rütbe olarak", "karsilik": "Habis", "kayitli": True, "ornek": None},
                      {"ne_zaman": "aile adı", "karsilik": "Büyük", "kayitli": False, "ornek": None}],
@@ -426,3 +425,73 @@ def test_ekleme_isi_iki_anlam_karti_yazar(monkeypatch, acik):
     an.ekleme_isle(SLUG, "Kaan")
     kartlar = an.kartlar(SLUG)
     assert [(k["tur"], k["satirlar"][1]["karsilik"]) for k in kartlar] == [("iki_anlam", "Büyük")]
+
+
+# ---------- son inceleme düzeltmeleri ----------
+
+def test_ekle_kaydi_onaylamaz_ve_kapi_nedenlerini_silmez():
+    glossary.merge_terms(SLUG, {"Saint": "Aziz"}, "auto", 5)
+    conn = glossary._connect()
+    conn.execute("UPDATE glossary SET durum = ?, kapi = ? WHERE book_slug = ? AND source = 'Saint'",
+                 (glossary.TUTULDU, _json.dumps([{"tur": "politika", "aciklama": "x"}]), SLUG))
+    conn.commit()
+    conn.close()
+    id_ = _kart("Saint")
+    an.karar_ver(SLUG, id_, "ekle", [{"ne_zaman": "unvan olarak", "karsilik": "Aziz"},
+                                     {"ne_zaman": "gölgenin adı", "karsilik": "Saint"}])
+    k = glossary.kayit_bul(SLUG, "Saint")
+    assert k["kosul"] == "unvan olarak"
+    assert (k["origin"], k["inceleme"], k["durum"]) == ("auto", "bekliyor", glossary.TUTULDU)
+    assert k["kapi"]
+
+
+def test_basarisiz_bakis_bicimi_bilinen_saymaz():
+    sayim = {n: _s(artikelli=2) for n in range(1, 46)} | {n: {**_s(artikelli=1), "yalın": 1} for n in range(46, 54)}
+    for durum in ("hata", "bekliyor"):
+        gecmis = [{"bolum": 30, "neden": "kayma", "bicim": "yalın", "hiz": None, "durum": durum}]
+        t = an.tetik_hesapla(sayim, list(range(1, 61)), 60, gecmis)
+        assert t and t["bicim"] == "yalın", durum
+
+
+def test_hata_sonrasi_sonraki_pencerede_yeniden_bakar(monkeypatch, acik):
+    _sahte_model(monkeypatch, "{bozuk")
+    _saint_kitabi()
+    an.isle(SLUG, 60, YENI)
+    _bolum(60, YENI)
+    _sahte_model(monkeypatch, SAINT_YENI)
+    for n in range(61, 76):
+        _bolum(n, YENI)
+        an.isle(SLUG, n, YENI)
+    conn = an._connect()
+    try:
+        satir = conn.execute("SELECT neden, bicim, durum FROM anlam_nobeti WHERE book_slug = ? ORDER BY id", (SLUG,)).fetchall()
+    finally:
+        conn.close()
+    assert satir[0][2] == "hata" and satir[1] == (satir[0][0], satir[0][1], "kart"), satir
+
+
+def test_hepsi_dogrulamasi_ve_elle_kayit_iki_anlama_girmez(monkeypatch):
+    monkeypatch.setenv("SOZLUK_DOGRULAMA", "1")
+    monkeypatch.setenv("SOZLUK_ANLAM_NOBETI", "1")
+    monkeypatch.setattr(translate, "ceviri_anahtari_var_mi", lambda *_: True)
+    monkeypatch.setattr(sozluk_dogrulama, "kitabi_dogrula",
+                        lambda slug, kapsam, **k: [{"source": "Saint", "sonuc": "gecti"}])
+    gelen = []
+    monkeypatch.setattr(an, "ekleme_kuyruga", lambda slug, source: gelen.append(source) or True)
+    assert sozluk_dogrulama.arka_planda_dogrula(SLUG, "hepsi", bekle=0) is True
+    for _ in range(300):
+        if SLUG not in sozluk_dogrulama._CALISAN:
+            break
+        time.sleep(0.01)
+    assert gelen == []
+    monkeypatch.undo()
+    monkeypatch.setenv("SOZLUK_ANLAM_NOBETI", "1")
+    glossary.set_term(SLUG, "Ash", "Ash")
+    assert an.ekleme_kuyruga(SLUG, "Ash") is False
+
+
+def test_ilk_bolumu_bilinmeyen_kayitta_iki_anlam_bakilmaz(monkeypatch, acik):
+    glossary.merge_terms(SLUG, {"Great": "Habis"}, "auto", None)
+    cagri = []
+    monkeypatch.setattr(an.ao, "oner", lambda *a, **k: cagri.append(1) or {})
+    assert an.ekleme_isle(SLUG, "Great") is None and cagri == []

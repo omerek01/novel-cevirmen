@@ -651,7 +651,8 @@ def arka_planda_dogrula(book_slug: str, kapsam: str = "yeni", bekle: float | Non
                     durdur=lambda: book_slug in _DURDUR,
                 )
             # İKİ ANLAM: doğrulamadan geçen kayıt, ekleme anı önerisine (anlam nöbeti işçisi) girer.
-            for x in sonuc:
+            # "hepsi" (elle, bütün sözlük) yüzlerce eski kaydı modele sorduracaktı: yalnız yeni adaylar.
+            for x in (sonuc if kapsam_ != "hepsi" else []):
                 if x.get("sonuc") == "gecti":
                     try:
                         from . import anlam_nobeti
