@@ -58,8 +58,11 @@ def sayilacak_kayitlar(slug: str) -> list[dict]:
 def bolum_say(slug: str, no: int, metin: str, kayitlar: list[dict]) -> dict[str, dict[str, int]]:
     """Bölümdeki geçişleri kayıt kayıt biçime göre sayar ve yazar. Geçmeyen kayda satır yazılmaz."""
     kaynaklar = [k["source"] for k in kayitlar]
+    kucuk = metin.lower()
     sonuc: dict[str, dict[str, int]] = {}
     for k in kayitlar:
+        if k["source"].lower() not in kucuk:
+            continue  # desen kurmadan ele: 1100 kayıtta bölüm başına ~0,7 sn'nin çoğu buydu
         gec = ao.gecisler(metin, k["source"], ao.kapsayan_desenler(kaynaklar, k["source"]))
         if not gec:
             continue
@@ -140,17 +143,20 @@ def _tabanli(conn, slug: str) -> set[str]:
 
 
 def taban_doldur(slug: str, kayit: dict, son_bolum: int,
-                 bolumler_metin: list[tuple[int, str]] | None = None) -> None:
+                 bolumler_metin: list[tuple[int, str]] | None = None, kucukler: list[str] | None = None) -> None:
     """Kaydın önbellekteki bölümlerdeki (≤ `son_bolum`) geçişlerini bir kez sayar; `-1` işaretini koyar.
-    `bolumler_metin` verilirse kitap yeniden okunmaz (bir bölümde birden çok kaydın tabanı dolarken)."""
+    `bolumler_metin` verilirse kitap yeniden okunmaz (bir bölümde birden çok kaydın tabanı dolarken);
+    `kucukler` onun küçük harfli eşidir (yüzlerce kayıtta metin bir kez küçültülür)."""
     if bolumler_metin is None:
         bolumler_metin = ao.kitap_bolumleri(slug, son_bolum)
+    if kucukler is None:
+        kucukler = [m.lower() for _, m in bolumler_metin]
     kaynaklar = kayit.get("_kaynaklar") or [kayit["source"]]
     kapsayan = ao.kapsayan_desenler(kaynaklar, kayit["source"])
     alt = kayit["source"].lower()
     satirlar = []
-    for no, metin in bolumler_metin:
-        if no > son_bolum or alt not in metin.lower():
+    for (no, metin), kucuk in zip(bolumler_metin, kucukler):
+        if no > son_bolum or alt not in kucuk:
             continue
         say = {b: 0 for b in ao.BICIMLER}
         for g in ao.gecisler(metin, kayit["source"], kapsayan):
@@ -338,8 +344,9 @@ def isle(slug: str, no: int, metin: str) -> list[int]:
     eksik = [k for k in kayitlar if k["kimlik"] not in tabanli]
     if eksik:
         bolumler_metin = ao.kitap_bolumleri(slug, no - 1)
+        kucukler = [m.lower() for _, m in bolumler_metin]
         for k in eksik:
-            taban_doldur(slug, k, no - 1, bolumler_metin)
+            taban_doldur(slug, k, no - 1, bolumler_metin, kucukler)
     bolum_say(slug, no, metin, kayitlar)
     if hw is not None and hw >= no:
         return []
