@@ -8,10 +8,15 @@ Kullanıcının sözü: "sözcük ekleme kısmında bir kelimenin koşulunu ekle
 kafa karıştırıcı. Ben kendim doğru ekleyemiyorum. Koşul olacak bir şeyi sözlüğe eklerken koşulunu da
 ekleyebilir, bunu tespit edebilirse."
 
-İki iş var:
+İkinci sözü: "Kitaba bak iyi de, bir sözcük kayıtlı olsa da ek anlamı sonradan çıkarsa onu fark edip
+koşul olarak önermesi lazım."
+
+Üç iş var:
 
 1. Panelde "bu sözcük şu durumda X, şu durumda Y yazılır" demenin tek ve sade bir yolu olmalı.
 2. Sistem iki anlamlı sözcüğü kendisi fark edip satırları önermeli. Kullanıcı yalnız bakıp onaylamalı.
+3. Kayıtlı bir sözcük kitapta sonradan yeni bir anlamda geçmeye başlarsa sistem bunu kendisi fark edip
+   hazır satırla önermeli.
 
 ## Bugün nasıl
 
@@ -45,6 +50,9 @@ ekleyebilir, bunu tespit edebilirse."
 4. **Sistemin eklediği sözcükler.** Öneri inceleme listesine hazır satırlarla gelir
    ("Uygula / Gerek yok").
 5. **Tek Kaydet.** Her şey tek düğmeyle kaydedilir.
+6. **Anlam nöbeti.** Kayıtlı sözcük kitapta sonradan yeni bir anlamda geçmeye başlarsa sistem bunu
+   okurken kendisi fark eder. Okur o bölüme gelince inceleme listesinde hazır satırlı bir "Yeni anlam"
+   kartı çıkar: "Ekle / Gerek yok".
 
 ## Hedef dışı
 
@@ -52,8 +60,10 @@ ekleyebilir, bunu tespit edebilirse."
 - **Sessiz kural.** Hiçbir öneri onaysız yazılmaz.
 - **Mevcut 16 koşul kendiliğinden değişmez.** "Kitaba bak" yeni biçimi önerir, karar okurundur.
 - **Yeni model rolü yok.** Öneri, Öner zincirini kullanır (`oneri_zinciri()`).
-- **Veritabanı göçü yok.**
-- **İlk sürümde arka planda düzenli yeniden tarama yok.**
+- **Mevcut tablolar değişmez.** Nöbet için yalnız iki yeni tablo eklenir.
+- **Geriye dönük tarama yok.** Nöbet açıldığı andaki bölümler taban olur; kart yalnız bundan sonra
+  okunan bölümler için açılır.
+- **Kabul edilen satır eski bölümleri düzeltmez** ("yeni kural eski paragrafları düzeltmez" kararı).
 
 ## Kısıtlar
 
@@ -71,6 +81,15 @@ ekleyebilir, bunu tespit edebilirse."
   satırları doldurur.
 - **C. Tam otomatik.** Öneri onaysız yazılır. Reddedildi: yanlış öneri sessizce kurala dönüşür
   (denemede Saint).
+
+Sonradan çıkan anlamı fark etmek için üç yol düşünüldü:
+
+- **Çeviri izine bakmak** (bugünkü `grafik_kosul_onerisi`). Ücretsizdir ama sözlük "Saint → Aziz"
+  dedikçe model yeni anlamda da "Aziz" yazar. İz oluşmaz, yeni anlam görünmez.
+- **Her sözcüğe düzenli aralıklarla modelle bakmak.** Güvenilirdir ama sık sözcükler için sürekli
+  çağrı demektir.
+- **Ücretsiz kaynak tetiği ve modelin bakışı (seçildi).** Kaynak metinde sözcüğün kullanım biçimi ya da
+  sıklığı birden değişince model çağrılır. Denemede bölüm başına yaklaşık 0,2 çağrı.
 
 ## Deneme (2026-12-20, canlı veri, kayıt yok)
 
@@ -108,6 +127,48 @@ Denemeden sonra iki deterministik kural eklendi:
 
 Ayrıntılı sonuç sayfası, panel taslağı ve deneme betikleri oturum dosyalarındadır. Ölçümü tekrarlamak
 için betik `scripts/` altına taşınacak (aşağıya bakın).
+
+## Deneme 2: sonradan çıkan anlam (2026-12-20, canlı veri, kayıt yok)
+
+Kitabın 2206 bölümü baştan sona yeniden oynatıldı. 22 sözcük kullanıldı: kullanıcının sonradan elle
+koşul ya da ek anlam yazdığı sözcükler ve sık geçen koşulsuz kayıtlar. Koşullu sözcükler iki biçimde
+denendi:
+
+- **Koşulsuz kayıt:** kullanıcı koşulu yazmadan önceki hâl. Nöbet yeni anlamı yakalamalı.
+- **Bugünkü kayıt:** kullanıcının koşulları ve ek anlamlarıyla. Nöbet sessiz kalmalı.
+
+Model DeepSeek V4.1 Flash idi (Öner zinciri). İki sürümde toplam 123 çağrı yapıldı. Çağrı başına
+yaklaşık 1,8 bin giriş ve 0,2 bin çıkış token'ı harcandı, her biri 2–7 sn sürdü.
+
+İkinci istem ve iki kuralla sonuç:
+
+| Kayıt | Eklendi | Nöbet yakalardı | Kullanıcı elle düzeltti | Önerilen satır |
+|---|---|---|---|---|
+| Saint → Aziz | 9 | 403 | 956 | Sunny'nin gölgesinin adı → Saint |
+| Queen → Queen | 545 | 1782 | 2196 | hükümdar ya da unvan → Kraliçe |
+| Nightmare → Kabus | 3 | 655 | 668 | Sunny'nin gölgesinin adı → Nightmare |
+| Hollow → Kovan | 29 | 247 | 955 | Hollow Mountains → İçi Boş (kullanıcı "oyuk" seçmişti) |
+
+- **Sessizlik:** bugünkü kayıtlarla 39 tetikte hiç yersiz kart çıkmadı.
+- **Hacim:** bütün sözlükte, en az 20 kez geçen 689 kayıt için 2206 bölümde 437 tetik çıktı. Bu,
+  bölüm başına yaklaşık 0,2 model çağrısı demek.
+- **İstem:** ilk istem Saint ile Queen'i kaçırdı; model kayıtlı karşılığın yeni kullanımı da
+  karşıladığını sandı. İkinci istem iki şey ekledi: her örnekte "sözcük kimi anlatıyor, kayıt doğru
+  Türkçeyi yazdırır mı?" sorusu ve lakap ölçütünün iki yönü. Türkçe karşılıklı kayıtta artikelsiz ad
+  İngilizce kalır; İngilizce adlı kayıtta "the" ile gelen unvan Türkçe yazılır. Bu istemle ikisi de
+  yakalandı.
+- **Kurallar:** iki yersiz öneriyi modelden bağımsız iki kural eledi.
+  1. Önerilen karşılık kaydın serbest metinli koşulunda geçiyorsa öneri kapsanmış sayılır (Queen 2198:
+     koşulda "Kraliçe" yazıyor).
+  2. Artikelli bir örneğe "İngilizce kalsın" önerilmez, çünkü lakap ölçütü artikelli geçişi ad saymaz
+     (Shell 1147).
+
+  Bu iki kural bu denemedeki sözcüklere bakılarak eklendi. Uygulamadan sonra başka sözcüklerle
+  ölçülecek.
+- **Sayım kusuru:** bir kart (Great 755) denemenin sayımından çıktı. Uzun kaydı dışlayan desen
+  (`_kayit_deseni`) çoğul biçimi ("Great Clans") tanımıyor. Nöbet sayımı çoğulu da dışlamalı.
+- **Bozuk yanıt:** 59 çağrının 1'i bozuk JSON döndü. Nöbet böyle bir yanıtı atlar, sonraki tetikte
+  yeniden bakar.
 
 ## Tasarım
 
@@ -170,6 +231,64 @@ durumda zaten "yukarıdaki diğer anlamlar dışında" yazar.
 - **`grafik_kosul_onerisi` ve `grafik_genel_sozcuk`:** satırlarına "Kitaba bak" düğmesi gelir. Öneri
   istek üzerine çalışır.
 
+### Anlam nöbeti (sonradan çıkan anlam)
+
+Akış şöyledir:
+
+1. Bölüm çevrilip kaydedilince o bölümde geçen kayıtların kullanım biçimleri sayılır. Bu adımda model
+   çağrılmaz.
+2. Tetiklenen kayıt arka plan sırasına girer ve okumayı bekletmez.
+3. Model kayda bakar; sonuç ya bir kart ya da sessizliktir.
+
+- **Sayım:** her kayıt için bölüm başına beş biçim sayılır:
+  - yalın (artikelsiz, ad gibi);
+  - artikelli (the, a, his … ile);
+  - bileşik (ardından büyük harfli bir sözcük gelir);
+  - cümle başı;
+  - küçük harf.
+
+  Ayrı kaydı olan uzun ifadenin içindeki geçiş sayılmaz; uzun ifadenin çoğulu ("Great Clans") da
+  dışlanır. Sayım `sozluk_kullanim (book_slug, kimlik, bolum, yalin, artikelli, bilesik, cumle_basi,
+  kucuk)` tablosunda tutulur.
+- **Tetik:** pencere son 15 bölümdür. Aşağıdaki eşikler denemede ölçülen başlangıç değerleridir.
+  - **Kayma:** bir biçimin penceredeki payı en az %25 olmalı ve geçmişteki payının en az 4 katına
+    çıkmalı; geçmiş pay %1'in altındaysa %1 sayılır. O biçimden en az 3 bölüme yayılmış 6 geçiş ve
+    geçmişte en az 30 geçiş gerekir.
+  - **Patlama:** pencerede en az 4 bölüme yayılmış en az 10 geçiş olmalı. Penceredeki sıklık geçmiş
+    sıklığın en az 5 katı olmalı; geçmiş sıklık bölüm başına 0,02'nin altındaysa 0,02 sayılır.
+    Geçmiş en az 30 bölümü kapsamalı.
+  - **Bekleme:** tetikten sonra o biçim ve o sıklık bilinir sayılır. Aynı kayıt en erken bir pencere
+    sonra yeniden tetiklenir.
+  - **Kayıt:** tetikler `anlam_nobeti (book_slug, kimlik, bolum, neden, bicim, hiz, durum, oneri, karar)`
+    tablosuna yazılır. Sonraki değerlendirme bilinen biçimleri ve hızı buradan okur.
+- **Modelin bakışı:** Öner zinciri kullanılır; istem denemedeki ikinci istemdir.
+  - Modele kayıt, koşul ve diğer anlamlar verilir.
+  - Kaydın dayandığı en çok 3 eski örnek verilir.
+  - Pencereden 5 yeni örnek verilir: kayan biçim önce, her bölümden bir tane, yeniden eskiye.
+  - Yanıt JSON'dur; bozuk yanıt atlanır.
+- **Kart kuralları (deterministik):**
+  - Kart olmak için öneri sabit bir karşılık taşımalı ve yeni örneklerden birine dayanmalı. Gündelik
+    (karşılıksız) anlam kart olmaz.
+  - Karşılık kayıtlı satırlardan biriyle aynı köktense (`turkce_eslesme.ayni_karsilik`) kapsanmıştır.
+  - Karşılık eski serbest metinli koşulda geçiyorsa kapsanmıştır. "İngilizce kalsın" önerisi, koşulda
+    zaten "İngilizce" diye yazılıysa yine kapsanmış sayılır.
+  - Artikelli örneğe "İngilizce kalsın" önerilmez.
+- **Kart:** inceleme listesinde "YENİ ANLAM" türüyle durur ve okuma konumu kartın bölümüne gelince
+  görünür. Böylece önceden çeviri ileride olsa bile ileriki bölümden örnek gösterilmez.
+  - **İçerik:** kayıtlı satır (modelin "kayıtlı" tarifi ve karşılık), düzeltilebilir önerilen satır,
+    bölüm numarasıyla örnek cümle, "Ekle" ve "Gerek yok" düğmeleri.
+  - **Ekle:** satırı `PUT glossary/anlamlar` ile ek anlam olarak yazar. Kayıt koşulsuzsa 1. satırın
+    "ne zaman"ı için modelin "kayıtlı" tarifi önerilir; okur düzeltebilir.
+  - **Gerek yok:** karar saklanır; aynı kayda aynı karşılık bir daha önerilmez.
+- **Başlangıç:** nöbet açılınca o ana kadarki bölümler sayılır ve taban olur. Bu kitapta bu iş sunucuda
+  yaklaşık 2,5 dk sürer. Geriye dönük kart açılmaz.
+- **Bayrak:** nöbet öteki `SOZLUK_*` bayrakları gibi `SOZLUK_ANLAM_NOBETI=1` ile açılır. Kapalıyken ne
+  sayım ne model çağrısı yapılır.
+- **Çeviri tarafı:** eklenen satır `ceviri_kosullari` üzerinden istemde `BAŞKA ANLAM` olarak görünür.
+  Eski bölümler yeniden çevrilmez; okur isterse paragrafı yeniden çevirir.
+- **"Kitaba bak":** aynı bakışı istek üzerine çalıştırır. Pencere yerine, okuma konumuna kadarki bütün
+  kitaptan biçim biçim örnek seçer.
+
 ### Çeviri tarafı
 
 İstem biçimi değişmez. Yalnız şu kontrol edilir: İngilizce kalan bir kayıt `BAŞKA ANLAM` satırı
@@ -186,6 +305,18 @@ değil, düz metin olarak ölçüldü.
   - `ceviri_kosullari` çıktısı değişmemeli.
 - **Model ölçümü:** 15 sözcüklük set iki zamanda yeniden koşulur. Eşik: en az 12/15. Betik
   `scripts/anlam_onerisi_olc.py` olarak depoya girer.
+- **Nöbet testleri:**
+  - Biçim sınıflama: beş biçim; uzun kaydın ve çoğulunun dışlanması.
+  - Tetik eşikleri: kayma, patlama, bilinen biçim, pencere beklemesi.
+  - Kart kuralları: aynı kök, koşul metni, artikelli geçişe "İngilizce kalsın" önerisi, gündelik anlam.
+  - Görünürlük: okuma konumundan ilerideki kart görünmez.
+  - Ekle ve Gerek yok akışı: sahte modelle uçtan uca.
+- **Nöbet ölçümü (yeni sözcüklerle):**
+  - **Yakalama seti:** kayıt geçmişinde eklenişinden en az 50 bölüm sonra koşul ya da ek anlam yazılmış
+    ve bu denemede kullanılmamış kayıtlar.
+  - **Sessizlik seti:** bugünkü kayıtlar.
+  - **Eşik:** yakalama en az %75; bugünkü kayıtta yersiz kart, tetiklerin en çok %5'i.
+  - Betik `scripts/anlam_nobeti_olc.py` olarak depoya girer. Eşik tutmadan bayrak canlıda açılmaz.
 - **Çeviri ölçümü:** Queen için 2201 ve 545 ek anlam satırıyla denenir. DeepSeek ve Gemma ile
   v8'deki gibi 8/8 beklenir.
 
@@ -195,8 +326,21 @@ değil, düz metin olarak ölçüldü.
 - **Panel yeniden yazımı:** `terim-paneli.js` (1222 satır) büyük ölçüde değişir; tarayıcı testleri
   güncellenmeli.
 - **Maliyet:** her yeni sözcük için bir ek çağrı yapılır (yaklaşık 1,5 bin giriş token'ı).
+- **Nöbetin ayarı aynı veriye bakılarak yapıldı:** istem ve iki kural bu 22 sözcükle ayarlandı. Yeni
+  sözcüklerle ölçülmeden açılmamalı.
+- **Biçim sınıflama sezgisel:** araya büyük harfli sözcük giren geçişler ("the Stone Saint") yalın
+  sayılabilir. Tetik yalnız modeli çağırır; kart kararını model ve kurallar verir. Yanlış sınıflamanın
+  bedeli en çok boşa giden bir çağrıdır.
+- **Önerilen karşılık tutmayabilir:** Hollow'da öneri "İçi Boş" oldu, kullanıcı "oyuk" seçmişti. Okur
+  kartta düzeltip ekler.
+- **Nöbetin maliyeti:** bölüm başına yaklaşık 0,2 çağrı, yani ortalama 400 token civarı. Öner zincirinin
+  başı OpenRouter'dır ve anahtarın 1 $'lık sınırı var; sınır dolarsa zincir Gemini'ye düşer.
+- **Geçmiş bölümler düzelmez:** yeni anlamın çıktığı ilk bölümler eski karşılıkla çevrilmiş kalır.
 
 ## Uygulayıcıya kalanlar
 
 - Metinlerin son hâli, örnek sayısı (6) ve biçim sırası.
 - "Bu bir ad" alanlarının GELİŞMİŞ'te kalıp kalmayacağı. Grafik ikinci düğümü kullanıyor, kaldırılmamalı.
+- Nöbet eşikleri (15 bölüm, %25, 4 kat, 5 kat) başlangıç değerleridir; ölçümle ayarlanabilir.
+- `_kayit_deseni` çoğulu tanımıyor. Bu, çeviri tarafında uzun kaydı dışlamayı ve karşılık sapması
+  ölçütünü de etkiliyor. Bu işte yalnız nöbet sayımında düzeltilir; çeviri tarafı ayrı bir iştir.
