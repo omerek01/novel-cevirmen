@@ -1531,7 +1531,9 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
 - **Açılış kuralı**: bayrak ancak ölçüm eşikleri tutarsa açılır — öneri `scripts/anlam_onerisi_olc.py`
   en az 12/15; nöbet `scripts/anlam_nobeti_olc.py` yakalama en az %75, yersiz kart tetiklerin en çok
   %5'i. İkisi de canlı DB'nin KOPYASIYLA koşulur, kayıt yazmaz. 2026-12-20 ölçümü: öneri 11/15, nöbet
-  ölçülemedi (geçmişte ayar setinin dışında yalnız 2 uygun kayıt, tetik yok) — bayrak kapalı.
+  ölçülemedi (geçmişte ayar setinin dışında yalnız 2 uygun kayıt, tetik yok). Kullanıcı kararıyla canlıda
+  DENEME olarak açık (drop-in `anlam-nobeti.conf`; kapatmak için dosyayı sil + daemon-reload + restart).
+  İlk açılışta taban sayımı bir kez ~86 sn sürer (arka planda); sonra bölüm başına ~0,7 sn.
 - `translate._kayit_deseni` çoğulu ("Great Clans") tanımıyor; açık yalnız nöbet/öneri sayımında
   (`anlam_onerisi.kapsayan_desenler`) kapatıldı, çeviri yolunda durur.
 
