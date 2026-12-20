@@ -2074,6 +2074,15 @@ def _anlamlar(conn, book_slug: str, kimlik: str) -> list[dict]:
     ]
 
 
+def ek_anlamlar(book_slug: str, kimlik: str) -> list[dict]:
+    """Kaydın ek anlamları (2., 3. …) kimliğiyle; okuma yolu."""
+    conn = _connect()
+    try:
+        return _anlamlar(conn, book_slug, kimlik)
+    finally:
+        conn.close()
+
+
 def ad_anlamlari(book_slug: str) -> list[dict]:
     """Varlık ADI olarak işaretli ek anlamlar: [{kimlik, kaynak, anlam_no, target, etiket,
     ilk_bolum}] (`varlik_grafigi.anlam_kurallari` okur)."""

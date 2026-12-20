@@ -23,6 +23,8 @@ IZIN = {
     "translate.py": 9,
     # Yalnız ölçüm yapan zamir işaretleyicisi: "kişi adı değil" listesi, akışa bağlı değil.
     "zamir_denetimi.py": 1,
+    # Anlam önerisi istemi örneği: SS denemesiyle ölçülmüş metin, aynen (2026-12-20).
+    "anlam_onerisi.py": 1,
 }
 _BELGE_DUGUMLERI = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 

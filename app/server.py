@@ -41,7 +41,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from pydantic import BaseModel, Field, model_validator  # noqa: E402
 
 from core import api_durum, aws_kredi, cache, epub_export, glossary, import_book, jobs, karakter_defteri, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi  # noqa: E402
-from core import ceviri_asamalari, kalip_kurali, profil_cikarim  # noqa: E402
+from core import anlam_onerisi, ceviri_asamalari, kalip_kurali, profil_cikarim  # noqa: E402
 from core import translate as translate_mod  # noqa: E402
 from core.synthetic import ImportedChapterMissing, MangaTranslating  # noqa: E402
 from core.fetch import CloudflareChallenge, FetchError, refresh_clearance  # noqa: E402
@@ -358,6 +358,12 @@ class GlossaryImportRequest(BaseModel):
     # "dosya" = dosyadaki alanlar kayıtlı terimin üzerine yazılır;
     # "mevcut" = yalnız eksikler eklenir (kullanıcı kaydı korunur).
     strateji: str = "mevcut"
+
+
+class AnlamOnerisiIstegi(BaseModel):
+    source: str
+    target: str | None = None  # yeni terimde okurun yazdığı ya da önerilen karşılık
+    paragraf: str | None = None  # okurken eklendiği İngilizce paragraf
 
 
 class GlossarySuggestRequest(BaseModel):
@@ -1336,6 +1342,31 @@ def suggest_book_glossary(slug: str, req: GlossarySuggestRequest) -> dict:
             return suggest_term(req.source, req.context or "", API_KEY)
     except TranslateError as exc:
         raise _pipeline_http_error(exc) from exc
+
+
+@app.post("/api/book/{slug}/glossary/anlam-onerisi")
+def glossary_anlam_onerisi(slug: str, req: AnlamOnerisiIstegi) -> dict:
+    """Sözcüğün kitapta Türkçesi farklı anlamlarını öner (kaydetmez). Örnekler okuma konumunu
+    aşmaz. Kayıtlı sözcükte kaydın koşulu ve ek anlamlarının zaten karşıladığı satır atılır."""
+    canonical = library.resolve_slug(slug)
+    kayit = _kayit(canonical, req.source)
+    hedef = (req.target or "").strip() or (kayit or {}).get("target")
+    if not hedef:
+        raise HTTPException(status_code=400, detail="Karşılık bilinmiyor: önce karşılığı yaz.")
+    kaynak = kayit["source"] if kayit else req.source.strip()
+    try:
+        sonuc = anlam_onerisi.oner(canonical, kaynak, hedef, okunan=req.paragraf or "",
+                                   son_bolum=_okuma_konumu(canonical) or None)
+    except TranslateError as exc:
+        raise _pipeline_http_error(exc) from exc
+    if kayit:
+        k = {"target": kayit.get("target") or "", "kosul": kayit.get("kosul") or "",
+             "ek": [(a["target"], a["kosul"]) for a in glossary.ek_anlamlar(canonical, kayit['kimlik'])]}
+        sonuc["satirlar"] = sonuc["satirlar"][:1] + [
+            s for s in sonuc["satirlar"][1:]
+            if not anlam_onerisi.kapsanmis_mi(s["karsilik"], k, kaynak, (s.get("ornek") or {}).get("bicim"))]
+        sonuc["tek_anlam"] = len(sonuc["satirlar"]) == 1 and not sonuc["gundelik"]
+    return sonuc
 
 
 @app.get("/api/book/{slug}/glossary/export")
