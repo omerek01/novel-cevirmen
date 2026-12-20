@@ -303,6 +303,9 @@ class GlossaryAnlamlar(BaseModel):
     source: str
     anlamlar: list[GlossaryAnlam]
     taban_surum: int | None = None
+    # Panelin Kaydet anında gördüğü ek anlamlar: sunucudaki liste o arada değiştiyse (başka cihaz)
+    # yazılmaz. Sürüm tek başına yetmiyor: ana kayıt aynen yazılınca panel taze sürümü alıyordu.
+    onceki: list[dict] | None = None
 
 
 class GlossaryKarar(BaseModel):
@@ -986,6 +989,14 @@ def set_glossary_senses(slug: str, req: GlossaryAnlamlar) -> dict:
     # (`_okuma_konumu`). Eksikti: `ilk_bolum` None kalınca spoiler süzgeci anlamı gizliyor,
     # kullanıcı "Sunucuya kaydedildi" görüp eklediği anlamı listede bulamıyordu.
     konum = _okuma_konumu(slug)
+    if req.onceki is not None:
+        kayit = _kayit(slug, req.source)
+        if kayit:
+            ciftler = lambda xs: sorted(((a.get("target") or "").strip(), (a.get("kosul") or "").strip()) for a in xs)  # noqa: E731
+            mevcut = glossary.ek_anlamlar(library.resolve_slug(slug), kayit["kimlik"])
+            gorunen = [a for a in mevcut if a.get("ilk_bolum") is not None and a["ilk_bolum"] <= konum]
+            if ciftler(req.onceki) not in (ciftler(mevcut), ciftler(gorunen)):
+                raise HTTPException(status_code=409, detail="Ek anlamlar başka bir cihazda değişti.")
     liste = [a.model_dump() for a in req.anlamlar]
     for a in liste:
         if a.get("ilk_bolum") is None:
@@ -1397,7 +1408,7 @@ def glossary_anlam_onerisi(slug: str, req: AnlamOnerisiIstegi) -> dict:
     kaynak = kayit["source"] if kayit else req.source.strip()
     try:
         sonuc = anlam_onerisi.oner(canonical, kaynak, hedef, okunan=req.paragraf or "",
-                                   son_bolum=_okuma_konumu(canonical) or None)
+                                   son_bolum=_okuma_konumu(canonical))  # 0 = okunmamış kitap: örnek yok
     except TranslateError as exc:
         raise _pipeline_http_error(exc) from exc
     if kayit:

@@ -539,7 +539,10 @@ function kaydet() {
   panel.kaydetti = true;
   const { kalici } = saveTerm(panel.slug, ad, hedef, kosul, ornek, cakismaTabani(ad), terimTuru);
   // Ek satırlar kayıt sunucuya ulaşınca gider (yeni terimde kayıt ancak o zaman var).
-  if (anlamlarDegisti(glossEkler[ad]?.anlamlar || [], anlamlar)) anlamlariBekle(panel.slug, ad, anlamlar);
+  const onceki = glossEkler[ad]?.anlamlar || [];
+  if (anlamlarDegisti(onceki, anlamlar)) {
+    anlamlariBekle(panel.slug, ad, anlamlar, onceki.map((a) => ({ target: a.target, kosul: a.kosul })));
+  }
   panel.kayitli = ad;
   panel.eskiKosul = yeniKosul;
   el("terimSil").hidden = false;
@@ -623,7 +626,8 @@ function ekleriCiz(kaynak) {
 function notuGuncelle() {
   const ekVar = el("terimAnlamlar").querySelector(".terim-anlam") !== null;
   el("terimKosul").placeholder = ekVar ? DIGER : HER_YERDE;
-  el("terimAnlamNotu").hidden = !(ekVar || el("terimKosul").value.trim());
+  // Yalnız koşullu kayıtta doğru: koşulsuz kayıtta ana karşılık öteki her yerde geçerlidir.
+  el("terimAnlamNotu").hidden = !el("terimKosul").value.trim();
 }
 
 /* Paneldeki satırlar (anlam-yardimci biçimi). */
@@ -658,7 +662,7 @@ function satirlariOku() {
 
 /* Ek anlamlar, terimin kuyruktaki yazımı sunucuya ulaşınca gönderilir. Dinleyici panelden
    bağımsızdır: okur Kaydet'e basıp paneli hemen kapatsa da satırlar gider. */
-function anlamlariBekle(slug, ad, anlamlar) {
+function anlamlariBekle(slug, ad, anlamlar, onceki) {
   let bitti = false;
   let gordu = false;
   let birak = () => {};
@@ -676,13 +680,13 @@ function anlamlariBekle(slug, ad, anlamlar) {
     if (d && d.sinif !== "kaydedildi") return;
     bitti = true;
     birak();
-    anlamlariGonder(slug, ad, anlamlar);
+    anlamlariGonder(slug, ad, anlamlar, onceki);
   };
   birak = kuyrukDinle(() => queueMicrotask(dene));
   queueMicrotask(dene);
 }
 
-async function anlamlariGonder(slug, ad, anlamlar) {
+async function anlamlariGonder(slug, ad, anlamlar, onceki) {
   const acik = () => panel && panel.slug === slug && panel.kayitli === ad;
   if (acik()) yaz("terimEkDurum", "Ek anlamlar kaydediliyor…");
   let veri;
@@ -690,7 +694,7 @@ async function anlamlariGonder(slug, ad, anlamlar) {
     const res = await fetchWithTimeout(`/api/book/${encodeURIComponent(slug)}/glossary/anlamlar`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source: ad, anlamlar, taban_surum: cakismaTabani(ad) }),
+      body: JSON.stringify({ source: ad, anlamlar, onceki, taban_surum: cakismaTabani(ad) }),
     });
     veri = await res.json().catch(() => ({}));
     if (res.status === 409) throw new Error("bu terim başka bir cihazda değişti, paneli yeniden aç");

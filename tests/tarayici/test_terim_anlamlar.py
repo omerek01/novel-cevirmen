@@ -51,8 +51,10 @@ def test_tek_kaydet_karsilik_kosul_ve_ek_anlami_yazar(sayfa):
     expect(sayfa.locator("#terimAnlamlarBolumu")).to_contain_text("ANLAMLAR")
     expect(sayfa.locator("#terimAnlamNotu")).to_be_hidden()
     _ek_satir(sayfa, "unvan ya da hükümdar olarak", "Kraliçe")
-    expect(sayfa.locator("#terimAnlamNotu")).to_be_visible()
+    # Koşulsuz kayıtta ana karşılık öteki her yerde geçerlidir: "bağlama göre" notu yanlış olurdu.
+    expect(sayfa.locator("#terimAnlamNotu")).to_be_hidden()
     sayfa.locator("#terimKosul").fill("Sunny'nin ablası olarak")
+    expect(sayfa.locator("#terimAnlamNotu")).to_be_visible()
     sayfa.locator("#terimKaydet").click()
     js_bekle(sayfa, _sozlukte("v.ekler?.Queen?.anlamlar?.length === 1"))
     veri = js_bekle(sayfa, SOZLUK)
@@ -256,3 +258,35 @@ def test_kitaba_bak_yeni_anlam_karti_ekle_ve_gerek_yok(sayfa):
     sayfa.locator("#terimKitabaBak").click()
     expect(sayfa.locator("#terimDurum")).to_have_text("Kitapta yeni bir anlam bulunmadı.")
     expect(kart).to_be_hidden()
+
+
+def test_baska_cihazin_ek_anlami_ezilmez(sayfa):
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Queen": "Queen"})
+    _sozluge_git(sayfa)
+    _ac(sayfa, "Queen")
+    # Panel açıkken başka cihaz ek anlam ekledi (sürüm arttı).
+    k = glossary.kayit_bul(SLUG, "Queen")
+    glossary.anlamlari_yaz(SLUG, "Queen", [{"target": "Kraliçe", "kosul": "hükümdar olarak", "ad_mi": False,
+                                            "etiket": None, "ilk_bolum": 1}], k["surum"])
+    _ek_satir(sayfa, "arı kraliçesi olarak", "Ana Arı")
+    sayfa.locator("#terimKaydet").click()
+    expect(sayfa.locator("#terimEkDurum")).to_contain_text("kaydedilmedi")
+    veri = js_bekle(sayfa, SOZLUK)
+    assert [a["target"] for a in veri["ekler"]["Queen"]["anlamlar"]] == ["Kraliçe"]
+
+
+def test_cok_satirli_kosul_dokunulmadan_kaydedilince_degismez(sayfa):
+    tohum.kitap()
+    from core import glossary
+
+    tohum.sozluk(SLUG, {"Saint": "Aziz"}, {"Saint": "unvan olarak\ngündelik anlamda çevrilir"})
+    glossary.alan_kokeni_yaz(SLUG, "Saint", "kosul", 1)  # spoiler süzgeci kökensiz koşulu gizler
+    _sozluge_git(sayfa)
+    _ac(sayfa, "Saint")
+    sayfa.locator("#terimKarsilik").fill("Ermiş")
+    sayfa.locator("#terimKaydet").click()
+    veri = js_bekle(sayfa, _sozlukte("v.terms.Saint === 'Ermiş' && v"))
+    assert veri["kosullar"]["Saint"] == "unvan olarak\ngündelik anlamda çevrilir"

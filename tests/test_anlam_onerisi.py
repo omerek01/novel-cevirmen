@@ -137,3 +137,22 @@ def test_anlam_onerisi_ucu_bozuk_yanit_hata_doner(monkeypatch):
     assert r.status_code >= 500
     r = TestClient(server.app).post(f"/api/book/{KITAP}/glossary/anlam-onerisi", json={"source": "Yok"})
     assert r.status_code == 400
+
+
+def test_anlam_onerisi_ucu_okuma_konumu_yokken_ileriyi_gostermez(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import server
+    from core import translate
+
+    glossary.set_term(KITAP, "Great", "Habis")
+    _bolum(9, ["A Great thing from the future."])
+    istemler = []
+
+    class Yanit:
+        text = '{"kayitli": {"ne_zaman": "her yerde", "ornek": null}, "diger": []}'
+
+    monkeypatch.setattr(translate, "_izli_uret", lambda fab, zincir, user, **k: istemler.append(user) or (Yanit(), "m"))
+    r = TestClient(server.app).post(f"/api/book/{KITAP}/glossary/anlam-onerisi", json={"source": "Great"})
+    assert r.status_code == 200, r.text
+    assert "future" not in istemler[0]
