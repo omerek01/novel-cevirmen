@@ -46,7 +46,7 @@ import {
   yenidenSuz,
 } from "./sozluk.js";
 import { anahtarla } from "./sozluk-kuyruk.js";
-import { DIGER, HER_YERDE, anlamlarDegisti, eksikSatir, satirlardanKayit } from "./anlam-yardimci.js";
+import { DIGER, HER_YERDE, anlamlarDegisti, eksikSatir, oneriyiUygula, satirlardanKayit } from "./anlam-yardimci.js";
 import { adayTerimler, cumleBul, sonucEtiketi, trimSecim } from "./terim-yardimci.js";
 import { el } from "./temel.js";
 import { turYoneticisiniBagla } from "./sozluk-turler.js";
@@ -77,7 +77,7 @@ function gorunenSozluk(slug) {
 
 /* ---------- açma ---------- */
 
-export async function terimPaneliAc({ slug, source = "", secim = null }) {
+export async function terimPaneliAc({ slug, source = "", secim = null, kitabaBak = false }) {
   if (!slug) return;
   panel = { slug, secim, kayitli: null, eskiKosul: "", ornek: null };
   formuSifirla();
@@ -108,6 +108,8 @@ export async function terimPaneliAc({ slug, source = "", secim = null }) {
   const baslangic = source || (secim && secim.kaynaktan ? secim.terim : "");
   if (baslangic) kaynagiSec(baslangic, { oner: !!secim });
   else el("terimKaynak").focus();
+  // İnceleme kartından "Kitaba bak": kayıtlı terimde bakış kendiliğinden başlar.
+  if (kitabaBak && panel && panel.kayitli) kitabaBakIste();
   if (arkada) arkada.then(() => tazeSozlukGeldi(slug));
 }
 
@@ -148,6 +150,8 @@ function formuSifirla() {
   el("terimKoken").replaceChildren();
   yaz("terimDurum", "");
   yaz("terimPaneli-baslik", "TERİM");
+  oneriyiKapat();
+  el("terimKitabaBak").hidden = true;
   notuGuncelle();
   durumuBirak();
 }
@@ -245,6 +249,8 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
     el("terimTur").value = (glossRows[kayitli] || {}).tur || "";
     panel.eskiTur = el("terimTur").value;
     ekleriCiz(kayitli);
+    oneriyiKapat();
+    el("terimKitabaBak").hidden = false;
     durumuIzle(kayitli);
   } else {
     panel.eskiKosul = "";
@@ -256,6 +262,8 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
     el("terimTur").value = "";
     el("terimEkler").hidden = true;
     el("terimAnlamlar").replaceChildren();
+    oneriyiKapat();
+    el("terimKitabaBak").hidden = true;
     notuGuncelle();
     el("terimSil").hidden = true;
     el("terimSonrasi").hidden = true;
@@ -340,10 +348,150 @@ async function oneriIste({ acik = false } = {}) {
         ? "Öneri: karakter adı → İngilizce kalsın. Yanlışsa işareti kaldırıp karşılık yaz."
         : "Önerilen karşılık dolduruldu; kaydetmeden önce kontrol et."
     );
+    if (!panel.kayitli) yeniTerimAnlamlari(istek, kaynak);
   } catch {
     if (panel !== istek || !diyalogAcikMi(PANEL)) return;
     yaz("terimDurum", "Öneri alınamadı (sunucu kapalı ya da modeller meşgul) — karşılığı elle yaz.");
   }
+}
+
+/* ---------- anlam önerisi: kitaptan iki anlam ----------
+   Model satır önerir, okur onaylar. Yeni terimde öneri satırları doldurur (kesik çerçeve);
+   kayıtlı terimde "Kitaba bak" kaydın karşılamadığı anlamları kartta sunar. Kaydetmez. */
+
+async function anlamOnerisiAl(istek, kaynak, hedef) {
+  const res = await fetchWithTimeout(
+    `/api/book/${encodeURIComponent(istek.slug)}/glossary/anlam-onerisi`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source: kaynak,
+        target: hedef,
+        paragraf: (istek.secim && istek.secim.enParagraf) || "",
+      }),
+    },
+    25000
+  );
+  if (!res.ok) throw new Error("sunucu " + res.status);
+  return res.json();
+}
+
+function oneriyiKapat() {
+  el("terimOneriSerit").hidden = true;
+  el("terimYeniAnlamKarti").hidden = true;
+  el("terimYeniAnlamKarti").replaceChildren();
+}
+
+const gecerli = (istek, kaynak) =>
+  panel === istek && diyalogAcikMi(PANEL) && el("terimKaynak").value.trim() === kaynak;
+
+async function yeniTerimAnlamlari(istek, kaynak) {
+  const hedef = el("terimAynen").checked ? kaynak : el("terimKarsilik").value.trim() || kaynak;
+  const once = JSON.stringify(satirlariOku());
+  let veri;
+  try {
+    veri = await anlamOnerisiAl(istek, kaynak, hedef);
+  } catch {
+    if (gecerli(istek, kaynak)) yaz("terimDurum", "Öneri alınamadı — satırları elle yazabilirsin.");
+    return;
+  }
+  // Okur bu arada satırlara dokunduysa ya da kayıt oluştuysa öneri yazılmaz.
+  if (!gecerli(istek, kaynak) || panel.kayitli || veri.tek_anlam) return;
+  if (JSON.stringify(satirlariOku()) !== once) return;
+  const satirlar = satirlariOku();
+  const yeni = oneriyiUygula(satirlar, veri);
+  if (yeni.length === satirlar.length) return;
+  el("terimKosul").value = yeni[0].ne_zaman;
+  panel.oneriKosul = yeni[0].ne_zaman;
+  for (const s of yeni.slice(satirlar.length)) {
+    el("terimAnlamlar").appendChild(anlamSatiri({ target: s.karsilik, kosul: s.ne_zaman, oneri: true }));
+  }
+  el("terimOneriSerit").hidden = false;
+  notuGuncelle();
+}
+
+function tekAnlamli() {
+  for (const s of el("terimAnlamlar").querySelectorAll(".terim-anlam.oneri")) s.remove();
+  if (panel && panel.oneriKosul && el("terimKosul").value === panel.oneriKosul) el("terimKosul").value = "";
+  el("terimOneriSerit").hidden = true;
+  notuGuncelle();
+}
+
+async function kitabaBakIste() {
+  if (!panel || !panel.kayitli) return;
+  const istek = panel;
+  const kaynak = panel.kayitli;
+  const dugme = el("terimKitabaBak");
+  dugme.disabled = true;
+  oneriyiKapat();
+  yaz("terimDurum", "Kitaba bakılıyor…");
+  let veri;
+  try {
+    veri = await anlamOnerisiAl(istek, kaynak, gorunenSozluk(istek.slug).terms[kaynak] || kaynak);
+  } catch {
+    if (gecerli(istek, kaynak)) yaz("terimDurum", "Öneri alınamadı — satırları elle yazabilirsin.");
+    return;
+  } finally {
+    dugme.disabled = false;
+  }
+  if (!gecerli(istek, kaynak)) return;
+  // Sunucu kaydın karşıladıklarını eledi; panelde (kaydedilmemiş) duranlar burada elenir.
+  const var_ = new Set(satirlariOku().map((s) => String(s.karsilik).trim().toLocaleLowerCase("tr")));
+  const yeni = (veri.satirlar || []).slice(1)
+    .filter((s) => s.karsilik && !var_.has(s.karsilik.trim().toLocaleLowerCase("tr")));
+  if (!yeni.length) {
+    yaz("terimDurum", "Kitapta yeni bir anlam bulunmadı.");
+    return;
+  }
+  yaz("terimDurum", "");
+  yeniAnlamKarti(yeni);
+}
+
+function yeniAnlamKarti(satirlar) {
+  const kart = el("terimYeniAnlamKarti");
+  kart.replaceChildren();
+  const baslik = document.createElement("p");
+  baslik.className = "terim-etiket";
+  baslik.textContent = "KİTAPTA YENİ ANLAM";
+  kart.appendChild(baslik);
+  for (const s of satirlar) {
+    const oge = document.createElement("div");
+    oge.className = "terim-yeni-anlam-oge";
+    const metin = document.createElement("p");
+    metin.textContent = `${s.ne_zaman || "?"} → ${s.karsilik}`;
+    oge.appendChild(metin);
+    if (s.ornek && s.ornek.metin) {
+      const ornek = document.createElement("p");
+      ornek.className = "modal-hint";
+      const q = document.createElement("q");
+      q.lang = "en";
+      q.textContent = s.ornek.metin;
+      ornek.append(`BÖLÜM ${s.ornek.bolum} · `, q);
+      oge.appendChild(ornek);
+    }
+    const ekle = document.createElement("button");
+    ekle.type = "button";
+    ekle.className = "pill";
+    ekle.textContent = "Ekle";
+    ekle.setAttribute("aria-label", `Ekle: ${s.ne_zaman || ""} → ${s.karsilik}`);
+    ekle.addEventListener("click", () => {
+      el("terimAnlamlar").appendChild(anlamSatiri({ target: s.karsilik, kosul: s.ne_zaman || "", oneri: true }));
+      notuGuncelle();
+      oge.remove();
+      if (!kart.querySelector(".terim-yeni-anlam-oge")) oneriyiKapat();
+      yaz("terimDurum", "Satır eklendi; Kaydet'e basınca yazılır.");
+    });
+    oge.appendChild(ekle);
+    kart.appendChild(oge);
+  }
+  const gerekYok = document.createElement("button");
+  gerekYok.type = "button";
+  gerekYok.className = "pill";
+  gerekYok.textContent = "Gerek yok";
+  gerekYok.addEventListener("click", oneriyiKapat);
+  kart.appendChild(gerekYok);
+  kart.hidden = false;
 }
 
 /* ---------- kaydetme / silme ---------- */
@@ -1234,6 +1382,8 @@ export function kur() {
     satir.querySelector("input").focus();
   });
   el("terimKosul").addEventListener("input", notuGuncelle);
+  el("terimTekAnlam").addEventListener("click", tekAnlamli);
+  el("terimKitabaBak").addEventListener("click", kitabaBakIste);
   turYoneticisiniBagla();
   // Tür silinince o türdeki kayıtların türü sunucuda boşaldı: satırları tazele.
   document.addEventListener("sozluk-turler-degisti", async () => {

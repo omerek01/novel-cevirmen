@@ -120,3 +120,139 @@ def test_ad_alanlari_kayitta_korunur(sayfa):
     a = js_bekle(sayfa, SOZLUK)["ekler"]["Saint"]["anlamlar"][0]
     assert (a["ad_mi"], a["etiket"], a["ilk_bolum"]) == (True, "gölge", 1)
 
+
+# ---------- öneri hâli ve "Kitaba bak" (uçlar sahte, model çağrılmaz) ----------
+
+import json  # noqa: E402
+
+IKI_ANLAM = {
+    "satirlar": [
+        {"ne_zaman": "kulenin adı olarak", "karsilik": "Gümüş Kule", "kayitli": True, "ornek": None},
+        {"ne_zaman": "tabeladaki İngilizce yazı olarak", "karsilik": "Silver Tower", "kayitli": False,
+         "ornek": {"bolum": 2, "bicim": "yalın", "metin": "The sign said Silver Tower."}},
+    ],
+    "gundelik": [], "tek_anlam": False, "ornek_sayisi": 2, "son_bolum": 2,
+}
+TEK_ANLAM = {"satirlar": [{"ne_zaman": "her yerde", "karsilik": "Gümüş Kule", "kayitli": True,
+                           "ornek": None}], "gundelik": [], "tek_anlam": True}
+
+
+def _json(route, veri):
+    route.fulfill(status=200, content_type="application/json", body=json.dumps(veri))
+
+
+def _oneriyi_sahtele(sayfa, yanit, istekler=None):
+    sayfa.route("**/glossary/suggest", lambda r: _json(r, {"target": "Gümüş Kule"}))
+
+    def anlam(route):
+        if istekler is not None:
+            istekler.append(route.request.post_data_json)
+        _json(route, yanit() if callable(yanit) else yanit)
+
+    sayfa.route("**/glossary/anlam-onerisi", anlam)
+
+
+def _secimle_yeni_terim(sayfa):
+    tohum.kitap(bolum_sayisi=2)
+    sayfa.goto(sayfa.taban + "/")
+    sayfa.locator("#shelves .spine[data-slug]").first.click()
+    sayfa.locator("#chapterList .chapter-row").last.click()
+    p = sayfa.locator("#readerBody article.chapter p[data-idx='2']").first
+    expect(p).to_be_visible()
+    sayfa.evaluate(
+        """() => {
+          const n = document.querySelector("#readerBody article.chapter p[data-idx='2']").firstChild;
+          const i = n.textContent.indexOf("Gümüş Kule");
+          const r = document.createRange();
+          r.setStart(n, i); r.setEnd(n, i + "Gümüş Kule".length);
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        }"""
+    )
+    sayfa.locator("#selGlossBtn").click()
+    expect(sayfa.locator("#terimPaneli")).to_be_visible()
+
+
+def test_yeni_terimde_oneri_satirlari_doldurur(sayfa):
+    _oneriyi_sahtele(sayfa, IKI_ANLAM)
+    _secimle_yeni_terim(sayfa)
+    sayfa.locator("#terimAdaylar .terim-aday", has_text="Silver Tower").click()
+    satir = sayfa.locator("#terimAnlamlar .terim-anlam.oneri")
+    expect(satir).to_have_count(1)
+    expect(satir.locator(".terim-anlam-hedef")).to_have_value("Silver Tower")
+    expect(satir.locator(".terim-anlam-kosul")).to_have_value("tabeladaki İngilizce yazı olarak")
+    expect(sayfa.locator("#terimKosul")).to_have_value("kulenin adı olarak")
+    expect(sayfa.locator("#terimOneriSerit")).to_be_visible()
+    expect(sayfa.locator("#terimOneriSerit")).to_contain_text(
+        "Bu sözcük kitapta iki anlamda geçiyor. Öneriye bak, düzelt, Kaydet'e bas.")
+
+
+def test_tek_anlamli_oneriyi_birakir(sayfa):
+    _oneriyi_sahtele(sayfa, IKI_ANLAM)
+    _secimle_yeni_terim(sayfa)
+    sayfa.locator("#terimAdaylar .terim-aday", has_text="Silver Tower").click()
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam")).to_have_count(1)
+    sayfa.locator("#terimTekAnlam").click()
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam")).to_have_count(0)
+    expect(sayfa.locator("#terimOneriSerit")).to_be_hidden()
+    expect(sayfa.locator("#terimKosul")).to_have_value("")
+
+
+def test_okur_karsiligi_kendi_yazdiysa_oneri_karsiligi_ezmez(sayfa):
+    istekler = []
+    bekleyen = []
+    sayfa.route("**/glossary/suggest", lambda r: bekleyen.append(r))
+
+    def anlam(route):
+        istekler.append(route.request.post_data_json)
+        _json(route, TEK_ANLAM)
+
+    sayfa.route("**/glossary/anlam-onerisi", anlam)
+    _secimle_yeni_terim(sayfa)
+    sayfa.locator("#terimAdaylar .terim-aday", has_text="Silver Tower").click()
+    sayfa.wait_for_function("() => document.querySelector('#terimDurum').textContent.includes('öneriliyor')")
+    sayfa.locator("#terimKarsilik").fill("Gümüş Burç")
+    assert bekleyen, "öneri isteği gitmedi"
+    _json(bekleyen[0], {"target": "Gümüş Kule"})
+    sayfa.wait_for_function("() => document.querySelector('#terimDurum').textContent.includes('dolduruldu')")
+    expect(sayfa.locator("#terimKarsilik")).to_have_value("Gümüş Burç")
+    for _ in range(50):
+        if istekler:
+            break
+        sayfa.wait_for_timeout(100)
+    assert istekler and istekler[0]["target"] == "Gümüş Burç"
+    assert "Silver Tower" in istekler[0]["paragraf"]
+
+
+def test_kitaba_bak_yeni_anlam_karti_ekle_ve_gerek_yok(sayfa):
+    yanit = {"v": IKI_ANLAM}
+    _oneriyi_sahtele(sayfa, lambda: yanit["v"])
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Silver Tower": "Gümüş Kule"})
+    _sozluge_git(sayfa)
+    _ac(sayfa, "Silver Tower")
+    kart = sayfa.locator("#terimYeniAnlamKarti")
+    sayfa.locator("#terimKitabaBak").click()
+    expect(kart).to_be_visible()
+    expect(kart).to_contain_text("Silver Tower")
+    expect(kart).to_contain_text("BÖLÜM 2")
+    kart.get_by_role("button", name="Ekle").click()
+    expect(kart).to_be_hidden()
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam .terim-anlam-hedef")).to_have_value("Silver Tower")
+    sayfa.locator("#terimKaydet").click()
+    js_bekle(sayfa, _sozlukte("v.ekler?.['Silver Tower']?.anlamlar?.[0]?.target === 'Silver Tower'"))
+
+    # Panelde zaten olan karşılık ikinci kez önerilmez; başka bir anlam kart olur.
+    yanit["v"] = {**IKI_ANLAM, "satirlar": [IKI_ANLAM["satirlar"][0], IKI_ANLAM["satirlar"][1],
+                  {"ne_zaman": "şiirde mecaz olarak", "karsilik": "Gümüş Burç", "kayitli": False,
+                   "ornek": None}]}
+    sayfa.locator("#terimKitabaBak").click()
+    expect(kart).to_be_visible()
+    expect(kart).to_contain_text("Gümüş Burç")
+    expect(kart.get_by_role("button", name="Ekle")).to_have_count(1)
+    kart.get_by_role("button", name="Gerek yok").click()
+    expect(kart).to_be_hidden()
+
+    yanit["v"] = TEK_ANLAM
+    sayfa.locator("#terimKitabaBak").click()
+    expect(sayfa.locator("#terimDurum")).to_have_text("Kitapta yeni bir anlam bulunmadı.")
+    expect(kart).to_be_hidden()

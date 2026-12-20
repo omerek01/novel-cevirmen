@@ -2650,11 +2650,13 @@ body.oto-kaydiriyor .okuyucu-alt { display: none; }
 .terim-sil { color: var(--stamp); border-color: transparent; background: none; }
 /* ANLAMLAR: her satır "ne zaman → karşılık"; katalog fişinde iki sütun gibi okunur. */
 .terim-anlamlar-bolumu { margin-top: var(--s-md); }
-.terim-anlam { align-items: center; }
-.terim-anlam .terim-anlam-kosul { flex: 1 1 9rem; font-style: italic; }
-.terim-anlam .terim-anlam-hedef { flex: 1 1 8rem; font-weight: 600; }
-.terim-anlam-ilk .terim-onay { flex-basis: 100%; margin: 0; }
-.terim-ok { color: var(--ink-soft); font: 400 18px var(--sans); }
+/* İki kat: üstte "ne zaman" tam genişlik, altta "→ karşılık" (telefonda sütunlar sıkışmasın). */
+.terim-anlam { align-items: center; padding-bottom: 10px; border-bottom: 1px dotted var(--border); }
+.terim-anlam .terim-anlam-kosul { flex: 1 1 100%; font-style: italic; }
+.terim-anlam .terim-anlam-hedef { flex: 1 1 6rem; font-weight: 600; }
+.terim-anlam input[type="checkbox"] { flex: none; width: 1.25rem; height: 1.25rem; min-height: 0; padding: 0; }
+.terim-anlam-bas .terim-onay { flex: none; margin: 0; min-height: var(--tap); }
+.terim-ok { flex: none; color: var(--ink-soft); font: 400 18px var(--sans); }
 .terim-anlam.oneri { padding: 6px; border: 1px dashed var(--brass); border-radius: var(--r); }
 .terim-anlam-gelismis { flex-basis: 100%; }
 .terim-anlam-gelismis > summary { font-size: 12px; }
@@ -2670,6 +2672,9 @@ body.oto-kaydiriyor .okuyucu-alt { display: none; }
   font: 400 14px/1.5 var(--sans);
 }
 .terim-yeni-anlam q { font: italic 400 15px/1.55 var(--reading-font); }
+.terim-yeni-anlam-oge { padding: 6px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.terim-yeni-anlam-oge > p { margin: 0 0 6px; }
+.terim-yeni-anlam .pill { min-height: var(--tap); }
 
 /* ---------- KİTAP PROFİLİ kartı (js/kitap-profili.js) ----------
    Her alan bir katalog fişi: üstte ad + durum damgası, altta değer; öneride kanıt alıntısı
