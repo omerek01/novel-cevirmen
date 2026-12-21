@@ -1634,6 +1634,9 @@ eski bölümlere uygulanması. Ayar `paragraf_onarim_modeli` (ayarlar ekranı "P
 `POST /api/settings/onarim-modeli`, seçenekler `kalite_secenekleri()`); boş ya da tanınmıyorsa zincir aynen
 kalır (kalite onarımını kalite modeli, ötekileri çeviri modeli yapar). Seçili model önde, eski zincir yedekte.
 Son tur ayrı (`yedek_zinciri`), terim çıkarma (`_terimleri_ayri_cikar`) etkilenmez. Testler `tests/test_paragraf_onerisi.py`.
+Paragraf önerisinde koşullu `X -> X` kaydı, paragrafın eldeki çevirisinde ad zaten Türkçeleşmişse istekten
+çıkar (`translate.turkcelesmis_kosullular`; 2212: DeepSeek V4.1 Flash önce 0/4, sonra 3/3 "Kraliçe"). YASAK ya
+da ek anlam taşıyan kayıt kalır. Bilinen sınır: ad yanlışlıkla Türkçeleşmişse öneri onu geri getirmez.
 
 **2026-12-15 öğrenen ekleme düzeni** (canlı ölçüm: 1330 otomatik adayın 255'i silinmişti, otomatik
 doğrulama 12-07'den beri kapalıydı; araştırma: KeywordGacha/LinguaGacha, Smartcat, dinamik örnekleme).

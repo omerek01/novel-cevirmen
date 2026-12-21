@@ -1590,6 +1590,8 @@ def paragraf_onerisi(req: ParagrafOneriRequest) -> dict:
     slug = library.resolve_slug(bolum["book_slug"])
     sozluk = glossary.ceviri_sozlugu(slug)
     kosullar = glossary.ceviri_kosullari(slug)
+    for s in translate_mod.turkcelesmis_kosullular(sozluk, kosullar, en[req.sira], tr[req.sira]):
+        del sozluk[s]
     # Kapıda TUTULAN kayıt prompt'a girmez; okur "sözlükte var, yine başka çevirdi" demesin
     # diye paragrafta geçenler söylenir (canlı vaka 1978: Pièce de Résistance → "Başyapıt").
     tum = glossary.get_glossary(slug)

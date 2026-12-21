@@ -4854,6 +4854,21 @@ def metinde_gecen_terimler(glossary: dict[str, str] | None, metin: str) -> list[
     )
 
 
+def turkcelesmis_kosullular(glossary: dict[str, str], kosullar: dict[str, str] | None,
+                            en: str, tr: str) -> set[str]:
+    """`en`de geçen, ama eldeki çeviride (`tr`) İngilizce kalmamış koşullu `X -> X` kayıtları.
+
+    Bölüm çevirisi bütün sahneyi görüp koşulu çözmüştür; tek paragrafta model bunu göremiyor
+    (2212, 2026-12-21: `Queen` 4 önerinin 4'ünde İngilizce kaldı). YASAK ya da ek anlam taşıyan
+    kayıt sayılmaz: çıkarılsa okurun yasağı ve kayıtlı karşılığı da kaybolurdu."""
+    adaylar = {}
+    for s, t in glossary.items():
+        kosul, yasak = _kosul_parcalari((kosullar or {}).get(s))
+        if kosul and not yasak and EK_ANLAM_ISARETI not in kosul and _ingilizce_korunan(s, t):
+            adaylar[s] = t
+    return set(metinde_gecen_terimler(adaylar, en)) - set(metinde_gecen_terimler(adaylar, tr))
+
+
 def _relevant_glossary(
     glossary: dict[str, str],
     text: str,

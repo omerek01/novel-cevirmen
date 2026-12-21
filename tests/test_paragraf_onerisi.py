@@ -173,6 +173,46 @@ def test_oneri_cevirmeye_girmeyen_bekleyen_terimi_bildirir(monkeypatch, mod):
     assert "Pièce de Résistance" not in gorulen["sozluk"]  # karar okurun: hâlâ prompt dışı
 
 
+@pytest.mark.parametrize("mod", ["yeniden", "onar"])
+@pytest.mark.parametrize("mevcut, girer", [("Kraliçe'nin kuklaları yürüdü.", False),
+                                           ("Queen'in kuklaları yürüdü.", True)])
+def test_turkcelesmis_kosullu_ad_oneriye_girmez(monkeypatch, mod, mevcut, girer):
+    # Canlı vaka (2212, 2026-12-21): bölümde "Kraliçe'nin" doğruydu; tek paragrafta koşullu
+    # `Queen -> Queen` kaydı yüzünden DeepSeek 4 önerinin 4'ünde "Queen'in" yazdı.
+    from core import glossary
+
+    cache.save_chapter(URL, {
+        "book_slug": "paragraf-kitap", "book_title": "P", "title": "3", "chapter_no": 3,
+        "translation": f"Bir.\n\n{mevcut}", "source": "One.\n\nNephis saw the Queen’s puppets march.",
+    })
+    glossary.set_term("paragraf-kitap", "Queen", "Queen")
+    glossary.set_kosul("paragraf-kitap", "Queen", "YALNIZ Queen Bee lakabında; hükümdar Kraliçe.")
+    glossary.set_term("paragraf-kitap", "Nephis", "Nephis")  # koşulsuz: her durumda girer
+    gorulen = {}
+
+    def sahte(*a, **kw):
+        gorulen["sozluk"] = kw.get("glossary", a[3] if len(a) > 3 else None)
+        return {"translation": "X", "aday": "X", "model": "m", "kalan": []}
+    monkeypatch.setattr(translate, "translate_chapter", sahte)
+    monkeypatch.setattr(translate, "paragraf_onar", sahte)
+    r = _client().post("/api/chapter/paragraf/oneri", json={"url": URL, "sira": 1, "mod": mod})
+    assert r.status_code == 200
+    assert ("Queen" in gorulen["sozluk"]) is girer
+    assert "Nephis" in gorulen["sozluk"]
+
+
+@pytest.mark.parametrize("kosul, cikan", [
+    ("YALNIZ Queen Bee lakabında.", {"Queen"}),
+    ("", set()),
+    # Okurun yasağı ve kayıtlı ek anlamı kaybolmasın: bu kayıtlar istekte kalır.
+    (f'YALNIZ lakapta. ; {translate.YASAK_ISARETI} "Ece"', set()),
+    (f'YALNIZ lakapta. ; {translate.EK_ANLAM_ISARETI} "Kraliçe" — unvan', set()),
+])
+def test_turkcelesmis_kosullular_yasak_ve_ek_anlami_birakir(kosul, cikan):
+    assert translate.turkcelesmis_kosullular(
+        {"Queen": "Queen"}, {"Queen": kosul}, "The Queen’s puppets.", "Kraliçe'nin kuklaları.") == cikan
+
+
 def test_bekleyen_terim_yoksa_liste_bos(monkeypatch):
     _bolum()
     monkeypatch.setattr(translate, "translate_chapter", lambda *a, **k: {"translation": "X"})
