@@ -156,3 +156,77 @@ def test_anlam_onerisi_ucu_okuma_konumu_yokken_ileriyi_gostermez(monkeypatch):
     r = TestClient(server.app).post(f"/api/book/{KITAP}/glossary/anlam-onerisi", json={"source": "Great"})
     assert r.status_code == 200, r.text
     assert "future" not in istemler[0]
+
+
+CUKUR_KOSULU = ("Hollow Mountains yani oyuk dağı olarak geçtiğinde oyuk olarak çevrilir. "
+                "uyanmislarin ruhu yok edildiğinde kovan olarak çevrilir. Tanrı mezarında da oyuk olarak çevrilir.")
+
+
+def test_bolunen_kosul_kayitli_karsilik_once_ayni_karsiliklar_tek_satir():
+    v = ao.bolunen_kosul({"satirlar": [
+        {"ne_zaman": "Hollow Mountains dağı olarak", "karsilik": "Oyuk"},
+        {"ne_zaman": "ruhu yok edilen uyanmış için", "karsilik": "kovan"},
+        {"ne_zaman": "Tanrı mezarındaki yer olarak", "karsilik": "oyuk"}]}, "Hollow", "Kovan", CUKUR_KOSULU)
+    assert v == {"tek_anlam": False, "atilan": [], "satirlar": [
+        {"ne_zaman": "ruhu yok edilen uyanmış için", "karsilik": "Kovan", "kayitli": True},
+        {"ne_zaman": "Hollow Mountains dağı olarak; Tanrı mezarındaki yer olarak", "karsilik": "Oyuk",
+         "kayitli": False}]}
+
+
+def test_bolunen_kosul_kosulda_yazmayan_karsiligi_atar():
+    v = ao.bolunen_kosul({"satirlar": [
+        {"ne_zaman": "ruhu yok edilen uyanmış için", "karsilik": "Kovan"},
+        {"ne_zaman": "ağaçta", "karsilik": "Boşluk"}, {"ne_zaman": "", "karsilik": "oyuk"}, "bozuk",
+        {"ne_zaman": "gündelikte serbest", "karsilik": None}]},
+        "Hollow", "Kovan", CUKUR_KOSULU)
+    assert v["tek_anlam"] and len(v["satirlar"]) == 1
+    assert v["atilan"] == ["Boşluk", "oyuk", "gündelikte serbest"]  # kart bunu söyler: sessizce kaybolmaz
+
+
+def test_bolunen_kosul_ekli_yazilan_karsiligi_tanir():
+    v = ao.bolunen_kosul({"satirlar": [{"ne_zaman": "ruh için", "karsilik": "Kovan"},
+                                       {"ne_zaman": "dağ için", "karsilik": "Oyuk"},
+                                       {"ne_zaman": "yer olarak", "karsilik": "Mağara Ağzı"},
+                                       {"ne_zaman": "silah olarak", "karsilik": "Bıçak"}]},
+                         "Hollow", "Kovan", "ruh için kovanı, dağ için oyuğu, yerse mağaranın ağzı, silahsa bıçağı")
+    assert len(v["satirlar"]) == 4 and v["atilan"] == []
+
+
+def test_bolunen_kosul_ingilizce_kalan_anlami_kabul_eder():
+    v = ao.bolunen_kosul({"satirlar": [{"ne_zaman": "rütbe olarak", "karsilik": "Aziz"},
+                                       {"ne_zaman": "Sunny'nin gölgesi olarak", "karsilik": "Saint"}]},
+                         "Saint", "Aziz", "Sunny gölgesi için ingilizce yazılır, rütbede Aziz")
+    assert [s["karsilik"] for s in v["satirlar"]] == ["Aziz", "Saint"]
+
+
+def test_bolunen_kosul_kayitli_karsilik_satiri_yoksa_bolmez():
+    """1. satırın koşulu boş kalsaydı kaydet, eski koşulu sessizce silerdi."""
+    v = ao.bolunen_kosul({"satirlar": [{"ne_zaman": "dağ olarak", "karsilik": "oyuk"}]},
+                         "Hollow", "Kovan", CUKUR_KOSULU)
+    assert v == {"satirlar": [], "tek_anlam": True, "atilan": []}
+
+
+def test_anlam_onerisi_ucu_kosul_verilince_kosulu_boler(monkeypatch):
+    import json as _json
+
+    from fastapi.testclient import TestClient
+
+    import server
+    from core import translate
+
+    glossary.set_term(KITAP, "Hollow", "Kovan")
+    _bolum(1, ["The Hollow was cold."])
+    istemler = []
+
+    class Yanit:
+        text = _json.dumps({"satirlar": [{"ne_zaman": "ruhu yok edilen için", "karsilik": "Kovan"},
+                                         {"ne_zaman": "dağ olarak", "karsilik": "Oyuk"}]})
+
+    monkeypatch.setattr(translate, "_izli_uret",
+                        lambda fab, zincir, user, **k: istemler.append((user, k["system"])) or (Yanit(), "m"))
+    r = TestClient(server.app).post(f"/api/book/{KITAP}/glossary/anlam-onerisi",
+                                    json={"source": "Hollow", "kosul": CUKUR_KOSULU})
+    assert r.status_code == 200, r.text
+    assert [s["karsilik"] for s in r.json()["satirlar"]] == ["Kovan", "Oyuk"]
+    (kullanici, sistem), = istemler
+    assert CUKUR_KOSULU in kullanici and sistem == ao.BOLME_TALIMATI

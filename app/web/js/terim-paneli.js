@@ -31,16 +31,19 @@ import {
   fetchGlossary,
   fetchWithTimeout,
   glossKosullarSonHal,
+  ekAnlamlari,
   glossEkler,
   glossRows,
   glossTermsSonHal,
   kokeneGit,
+  kuyruk,
   kuyrukDinle,
   overlayGloss,
   renderGlossary,
   saveTerm,
   sozlukBellekte,
   sozluguIsit,
+  spoilerParam,
   terimDurumu,
   terimiSilGeriAlinabilir,
   yenidenSuz,
@@ -359,7 +362,7 @@ async function oneriIste({ acik = false } = {}) {
    Model satır önerir, okur onaylar. Yeni terimde öneri satırları doldurur (kesik çerçeve);
    kayıtlı terimde "Kitaba bak" kaydın karşılamadığı anlamları kartta sunar. Kaydetmez. */
 
-async function anlamOnerisiAl(istek, kaynak, hedef) {
+async function anlamOnerisiAl(istek, kaynak, hedef, kosul) {
   const res = await fetchWithTimeout(
     `/api/book/${encodeURIComponent(istek.slug)}/glossary/anlam-onerisi`,
     {
@@ -369,6 +372,7 @@ async function anlamOnerisiAl(istek, kaynak, hedef) {
         source: kaynak,
         target: hedef,
         paragraf: (istek.secim && istek.secim.enParagraf) || "",
+        kosul,
       }),
     },
     25000
@@ -494,6 +498,96 @@ function yeniAnlamKarti(satirlar) {
   kart.hidden = false;
 }
 
+/* KOŞULU SATIRLARA AYIR: tek koşula yazılmış birden çok anlam, model önerisiyle satırlara bölünür.
+   Okur "Satırlara yaz" demeden panel, Kaydet'e basmadan sözlük değişmez. */
+async function kosuluBolIste() {
+  if (!panel || !panel.kayitli) return;
+  const istek = panel;
+  const kaynak = panel.kayitli;
+  const kosul = el("terimKosul").value.trim();
+  const hedef = el("terimAynen").checked ? kaynak : el("terimKarsilik").value.trim();
+  const dugme = el("terimKosulBol");
+  const gecerliMi = () => gecerli(istek, kaynak) && el("terimKosul").value.trim() === kosul &&
+    (el("terimAynen").checked ? kaynak : el("terimKarsilik").value.trim()) === hedef;
+  const DEGISTI = "Koşul ya da karşılık bu arada değişti; öneri kullanılmadı, yeniden ayırabilirsin.";
+  dugme.disabled = true;
+  oneriyiKapat();
+  yaz("terimDurum", "Koşul satırlara ayrılıyor…");
+  let veri;
+  try {
+    veri = await anlamOnerisiAl(istek, kaynak, hedef, kosul);
+  } catch {
+    if (gecerliMi()) yaz("terimDurum", "Öneri alınamadı — satırları elle yazabilirsin.");
+    return;
+  } finally {
+    dugme.disabled = false;
+  }
+  if (!gecerliMi()) {
+    if (gecerli(istek, kaynak)) yaz("terimDurum", DEGISTI);
+    return;
+  }
+  const atilan = (veri.atilan || []).join(", ");
+  if (veri.tek_anlam) {
+    yaz("terimDurum", atilan || !veri.satirlar.length
+      ? "Koşul güvenle ayrılamadı; satırları elle yazabilirsin."
+      : "Koşul tek anlam anlatıyor; ayrılacak satır yok.");
+    return;
+  }
+  yaz("terimDurum", "");
+  const kart = el("terimYeniAnlamKarti");
+  const baslik = document.createElement("p");
+  baslik.className = "terim-etiket";
+  baslik.textContent = "KOŞUL ŞÖYLE AYRILABİLİR";
+  const satirlar = veri.satirlar.map((s) => {
+    const p = document.createElement("p");
+    p.textContent = `${s.ne_zaman} → ${s.karsilik}`;
+    return p;
+  });
+  if (atilan) {
+    const p = document.createElement("p");
+    p.className = "modal-hint";
+    p.textContent = `Koşulda bulunamadığı için alınmadı: ${atilan}. Gerekliyse elle ekle.`;
+    satirlar.push(p);
+  }
+  const uygula = document.createElement("button");
+  uygula.type = "button";
+  uygula.className = "pill";
+  uygula.textContent = "Satırlara yaz";
+  uygula.addEventListener("click", () => {
+    if (!gecerliMi()) {
+      oneriyiKapat();
+      yaz("terimDurum", DEGISTI);
+      return;
+    }
+    const [ilk, ...ekler] = veri.satirlar;
+    const kat = (s) => String(s).trim().toLocaleLowerCase("tr");
+    el("terimKosul").value = ilk.ne_zaman;
+    for (const s of ekler) {
+      const ayni = [...el("terimAnlamlar").querySelectorAll(".terim-anlam")]
+        .find((x) => kat(x.querySelector(".terim-anlam-hedef").value) === kat(s.karsilik));
+      if (ayni) {
+        const alan = ayni.querySelector(".terim-anlam-kosul");
+        alan.value = [alan.value.trim(), s.ne_zaman].filter(Boolean).join("; ");
+      } else {
+        el("terimAnlamlar").appendChild(anlamSatiri({ target: s.karsilik, kosul: s.ne_zaman, oneri: true }));
+      }
+    }
+    notuGuncelle();
+    oneriyiKapat();
+    yaz("terimDurum", "Satırlara yazıldı; Kaydet'e basınca sözlüğe geçer.");
+  });
+  const gerekYok = document.createElement("button");
+  gerekYok.type = "button";
+  gerekYok.className = "pill";
+  gerekYok.textContent = "Gerek yok";
+  gerekYok.addEventListener("click", oneriyiKapat);
+  const eylem = document.createElement("div");
+  eylem.className = "terim-satir-ekle";
+  eylem.append(uygula, gerekYok);
+  kart.replaceChildren(baslik, ...satirlar, eylem);
+  kart.hidden = false;
+}
+
 /* ---------- kaydetme / silme ---------- */
 
 function kaydet() {
@@ -537,12 +631,14 @@ function kaydet() {
   const terimTuru = tur !== (panel.eskiTur || "") ? tur : undefined;
   panel.eskiTur = tur;
   panel.kaydetti = true;
-  const { kalici } = saveTerm(panel.slug, ad, hedef, kosul, ornek, cakismaTabani(ad), terimTuru);
-  // Ek satırlar kayıt sunucuya ulaşınca gider (yeni terimde kayıt ancak o zaman var).
-  const onceki = glossEkler[ad]?.anlamlar || [];
-  if (anlamlarDegisti(onceki, anlamlar)) {
-    anlamlariBekle(panel.slug, ad, anlamlar, onceki.map((a) => ({ target: a.target, kosul: a.kosul })));
-  }
+  yaz("terimEkDurum", "");
+  // Ek anlamlar koşulla AYNI işlemde gider: koşul kısalıp ek anlam yolda kalırsa öteki anlam
+  // kaybolurdu. Bekleyen düzenleme varsa liste sunucudakiyle aynı olsa da gönderilir (son niyet).
+  const sunucudaki = glossEkler[ad]?.anlamlar || [];
+  const ekler = kuyruk.bekleyenAnlamlar(panel.slug, ad) || anlamlarDegisti(sunucudaki, anlamlar)
+    ? { anlamlar, onceki_anlamlar: sunucudaki.map((a) => ({ target: a.target, kosul: a.kosul })) }
+    : undefined;
+  const { kalici } = saveTerm(panel.slug, ad, hedef, kosul, ornek, cakismaTabani(ad), terimTuru, ekler);
   panel.kayitli = ad;
   panel.eskiKosul = yeniKosul;
   el("terimSil").hidden = false;
@@ -608,26 +704,32 @@ function sil() {
 }
 
 /* ---------- alternatif yazımlar + ek anlamlar ----------
-   ÇEVRİMİÇİ yapılır (kuyruğa girmez): ikisi de prompt'u değiştiren, sürümlü ve nadir
-   düzenlemeler; çevrimdışı birikip sessizce uygulanmaları yerine sonucu anında söylenir. */
+   Yazımlar ÇEVRİMİÇİ yapılır (kuyruğa girmez): nadir düzenlemeler, sonucu anında söylenir.
+   Ek anlamlar Kaydet ile, koşulla aynı kuyruk işleminde gider. */
 
 function ekleriCiz(kaynak) {
-  const ek = glossEkler[kaynak] || { yazimlar: [], anlamlar: [] };
+  const yazimlar = glossEkler[kaynak]?.yazimlar || [];
   el("terimEkler").hidden = false;
-  if (ek.yazimlar.length) el("terimGelismis").open = true;
-  yazimlariCiz(kaynak, ek.yazimlar);
+  if (yazimlar.length) el("terimGelismis").open = true;
+  yazimlariCiz(kaynak, yazimlar);
   const kutu = el("terimAnlamlar");
   kutu.replaceChildren();
-  for (const a of ek.anlamlar) kutu.appendChild(anlamSatiri(a));
+  for (const a of ekAnlamlari(panel.slug, kaynak)) kutu.appendChild(anlamSatiri(a));
   notuGuncelle();
 }
 
 /* 1. satırın yer tutucusu ve "başka her yerde" notu satırlara göre değişir. */
 function notuGuncelle() {
   const ekVar = el("terimAnlamlar").querySelector(".terim-anlam") !== null;
-  el("terimKosul").placeholder = ekVar ? DIGER : HER_YERDE;
+  const kosulVar = !!el("terimKosul").value.trim();
+  const kayit = (panel && panel.kayitli && glossRows[panel.kayitli]) || {};
+  // Spoiler süzgeci koşulu gizlediyse boş alan "koşulsuz" sanılmasın.
+  const gizli = (kayit.gizli_alanlar || []).includes("kosul");
+  el("terimKosul").placeholder = gizli ? "gizli koşul" : ekVar ? DIGER : HER_YERDE;
+  el("terimKosulGizli").hidden = !gizli;
+  el("terimKosulBol").hidden = !kosulVar || !(panel && panel.kayitli);
   // Yalnız koşullu kayıtta doğru: koşulsuz kayıtta ana karşılık öteki her yerde geçerlidir.
-  el("terimAnlamNotu").hidden = !el("terimKosul").value.trim();
+  el("terimAnlamNotu").hidden = !kosulVar;
 }
 
 /* Paneldeki satırlar (anlam-yardimci biçimi). */
@@ -658,63 +760,6 @@ function satirlariOku() {
     };
   });
   return [ilk, ...ekler];
-}
-
-/* Ek anlamlar, terimin kuyruktaki yazımı sunucuya ulaşınca gönderilir. Dinleyici panelden
-   bağımsızdır: okur Kaydet'e basıp paneli hemen kapatsa da satırlar gider. */
-function anlamlariBekle(slug, ad, anlamlar, onceki) {
-  let bitti = false;
-  let gordu = false;
-  let birak = () => {};
-  const dene = () => {
-    if (bitti) return;
-    const d = terimDurumu(slug, ad);
-    if (d && d.sinif !== "kaydedildi") gordu = true;
-    // Durum kayboldu ama "kaydedildi" görülmedi: yazım düştü (çakışma vb.), ekler gönderilmez.
-    if ((d && d.sinif === "hata") || (!d && gordu)) {
-      bitti = true;
-      birak();
-      bildir("Ek anlamlar kaydedilmedi: terim sunucuya gönderilemedi.");
-      return;
-    }
-    if (d && d.sinif !== "kaydedildi") return;
-    bitti = true;
-    birak();
-    anlamlariGonder(slug, ad, anlamlar, onceki);
-  };
-  birak = kuyrukDinle(() => queueMicrotask(dene));
-  queueMicrotask(dene);
-}
-
-async function anlamlariGonder(slug, ad, anlamlar, onceki) {
-  const acik = () => panel && panel.slug === slug && panel.kayitli === ad;
-  if (acik()) yaz("terimEkDurum", "Ek anlamlar kaydediliyor…");
-  let veri;
-  try {
-    const res = await fetchWithTimeout(`/api/book/${encodeURIComponent(slug)}/glossary/anlamlar`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source: ad, anlamlar, onceki, taban_surum: cakismaTabani(ad) }),
-    });
-    veri = await res.json().catch(() => ({}));
-    if (res.status === 409) throw new Error("bu terim başka bir cihazda değişti, paneli yeniden aç");
-    if (!res.ok) {
-      const d = veri && veri.detail;
-      throw new Error(typeof d === "string" ? d : "sunucu " + res.status);
-    }
-  } catch (err) {
-    const mesaj = "Ek anlamlar kaydedilmedi: " + err.message;
-    if (acik()) yaz("terimEkDurum", mesaj);
-    bildir(mesaj);
-    return;
-  }
-  if (veri.kayit) glossRows[veri.kayit.source] = veri.kayit;
-  const ek = (glossEkler[ad] = glossEkler[ad] || { yazimlar: [], anlamlar: [] });
-  ek.anlamlar = veri.anlamlar || anlamlar;
-  if (acik()) {
-    ekleriCiz(ad);
-    yaz("terimEkDurum", "Ek anlamlar sunucuya kaydedildi. Yeni çevrilen bölümlerde geçerli.");
-  }
 }
 
 function yazimlariCiz(kaynak, yazimlar) {
@@ -838,8 +883,9 @@ async function ekIstegi(yontem, tur, kaynak, alanlar) {
   if (yontem === "DELETE") {
     const q = new URLSearchParams({ source: kaynak, ...alanlar });
     if (taban !== undefined) q.set("taban_surum", taban);
-    url += "?" + q;
+    url += `?${q}&${spoilerParam()}`;
   } else {
+    url += "?" + spoilerParam();
     secenek.body = JSON.stringify({ source: kaynak, ...alanlar, taban_surum: taban });
   }
   yaz("terimEkDurum", "Kaydediliyor…");
@@ -1388,6 +1434,7 @@ export function kur() {
   el("terimKosul").addEventListener("input", notuGuncelle);
   el("terimTekAnlam").addEventListener("click", tekAnlamli);
   el("terimKitabaBak").addEventListener("click", kitabaBakIste);
+  el("terimKosulBol").addEventListener("click", kosuluBolIste);
   turYoneticisiniBagla();
   // Tür silinince o türdeki kayıtların türü sunucuda boşaldı: satırları tazele.
   document.addEventListener("sozluk-turler-degisti", async () => {

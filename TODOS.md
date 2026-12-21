@@ -30,6 +30,9 @@
 
 ## Kalan / sıradaki
 
+- [ ] **SIRADAKİ (kullanıcı, 2026-12-21):** terimi silip GERİ AL deyince ek anlamlar da geri gelsin.
+      Şu an yalnız ana kayıt döner (`glossary.delete_term` → `silinen`); panel eski satırları bellekten
+      göstermeyi sürdürür, sunucuda yokturlar ve sonraki Kaydet 409 alabilir. `silinen` ek anlamları da taşısın.
 - [ ] İnteraktif "duraklat" (paused) durumu: iş restart'sız duraklatılıp sürdürülebilsin.
       (Şu an: `stop` kalıcı biter; yarım iş yalnız sunucu restart'ında otomatik sürer.)
 

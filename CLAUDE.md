@@ -15,6 +15,16 @@ sunar. Backend bir Windows PC'de çalışır; telefondan Tailscale (`100.x.x.x`)
 aynı Wi-Fi LAN üzerinden `:8000`'e bağlanılır. **Sadece kişisel kullanım** —
 satma/yayınlama yok (yasal gri alan). Tasarım gerekçesi: `TASARIM.md`.
 
+## Çalışma düzeni (2026-12-21)
+
+- Yeni iş yalnızca `Calismalarim\novel-cevirmen\.worktrees\roman-baglam` kopyasında (dal `roman-baglam`) yapılır.
+  Kök klasör eski bir daldadır ve kaydedilmemiş değişiklik içerir; silinmez, geri alınmaz. Eski kopya
+  `Desktop\PROJELER\gstack\novel-cevirmen` altında duruyor, orada çalışılmaz.
+- Kullanıcı onayı olmadan push, dağıtım ya da sunucuda değişiklik yapılmaz. `.env` okunmaz.
+- Sunucuya bakarken ve canlıya alırken `Desktop\Yonetici\.claude\skills\canli-dagitim\SKILL.md` izlenir.
+- Bu kopyada `.venv` yok: `..\..\.venv\Scripts\python.exe`. Bütün testler uzun sürer; dosyalar altı parçaya
+  bölünüp aynı anda koşulur (~45 sn). `DURUM.md` ve `progress.md` eskidir.
+
 ## Komutlar
 
 Windows + `.venv` tabanlı. Kabuk PowerShell; Bash aracında yol `.venv/Scripts/...`.
@@ -1519,6 +1529,15 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
 - **Kitaba bak**: kayıtlı sözcükte aynı öneri uç; kaydın karşıladığı anlamlar (`kapsanmis_mi`) atlanır,
   yeni anlam bir karta düşer (Ekle / Gerek yok). İnceleme listesinde `grafik_kosul_onerisi` /
   `grafik_genel_sozcuk` kartında da düğme var.
+- **Koşulu satırlara ayır** (2026-12-21): birden çok anlamı tek koşula yazılmış kayıtta aynı uç `kosul` ile
+  çağrılır (`anlam_onerisi.kosulu_bol`); kitaba bakmaz, girdi paneldeki metindir. Koşulda yazmayan karşılık
+  alınmaz ve kartta söylenir; kayıtlı karşılığın satırı yoksa hiç bölünmez. Panel ancak "Satırlara yaz", sözlük
+  Kaydet ile değişir. Koşul ve ek anlamlar kuyrukta TEK işlem, sunucuda tek transaction'dır
+  (`terimi_yaz(anlamlar=…)`): ayrı giderlerse kısalan koşul yazılıp ek anlam yolda kalabilir. `onceki_anlamlar`
+  okurun gördüğü listedir, farklıysa 409. Okurun göremediği ek anlam kaydederken sunucuda korunur.
+- **Çelişen ad** (`sozluk_kapi.ad_celiskileri`, 2026-12-21): aynı ad iki kayıtta başka sözcüklerle çevrilmişse
+  ("First Rib Hollow" Oyuğu / "Hollows of the First Rib" Çukurları) çift başına tek kart, ONAYLI kayıtta da.
+  "Doğru" yalnız kartta görünen çelişkiyi (`anahtar`) `sozluk_celiski_kabul`e yazar; karşılık değişirse yeniden sorulur. Çoğul/diziliş farkı sayılmaz.
 - **Anlam nöbeti** (`core.anlam_nobeti`, bayrak `SOZLUK_ANLAM_NOBETI=1`, VARSAYILAN KAPALI): çevrilen
   her bölümde kayıtların biçim sayımı (`sozluk_kullanim`) tutulur; 15 bölümlük pencerede biçim kayması
   ya da kullanım patlaması tetiktir, tetikte model eski/yeni örneklere bakar, kayıtta olmayan SABİT

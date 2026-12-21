@@ -164,6 +164,9 @@ def _connect() -> sqlite3.Connection:
     )
     conn.execute("CREATE TABLE IF NOT EXISTS sozluk_onceki_onay "
                  "(book_slug TEXT, kimlik TEXT, veri TEXT NOT NULL, PRIMARY KEY(book_slug,kimlik))")
+    # Okurun "Doğru" dediği ad çelişkisi (`sozluk_kapi.ad_celiskileri`): bir daha gösterilmez.
+    conn.execute("CREATE TABLE IF NOT EXISTS sozluk_celiski_kabul "
+                 "(book_slug TEXT NOT NULL, anahtar TEXT NOT NULL, PRIMARY KEY (book_slug, anahtar))")
     # RET: kullanıcının reddettiği otomatik aday. Aynı aday her bölümde yeniden
     # önerilmesin diye `merge_terms` bu anahtarları atlar.
     conn.execute(
@@ -586,12 +589,17 @@ def terimi_yaz(
     origin: str | None = "manual",
     taban_surum: int | None = None,
     tur: str | None = None,
+    anlamlar: list[dict] | None = None,
+    onceki_anlamlar: list[dict] | None = None,
+    konum: int | None = None,
 ) -> dict | None:
     """Terimi TEK işlemde ekle/güncelle; yazılan satırı döndürür.
 
     * `kosul`: KORU = dokunma, "" / None = temizle, metin = yaz.
     * `origin`: None = mevcut kökeni koru (koşul düzenlemesi kaydın sahibini değiştirmez).
     * `taban_surum`: istemcinin gördüğü sürüm; uyuşmazsa `SurumCakismasi`.
+    * `anlamlar`: None = ek anlamlara dokunma. Koşulla AYNI işlemde yazılır: koşul kısalıp
+      ek anlam yazılmazsa öteki anlam kaybolur (`_anlam_listesi`).
 
     Koşul ve köken TAŞINIR: okuyucunun kuyruğu çoğu zaman yalnız {source, target}
     gönderir ve sıradan bir karşılık düzeltmesinin bağlam kuralını ya da "ilk
@@ -605,7 +613,10 @@ def terimi_yaz(
     try:
         conn.execute("BEGIN IMMEDIATE")
         mevcut = _bul(conn, book_slug, source)
-        if _zaten_yazili(mevcut, taban_surum, target, kosul, origin, tur, book_slug):
+        eski_ek = _anlamlar(conn, book_slug, mevcut["kimlik"]) if mevcut else []
+        ek = eski_ek if anlamlar is None else _anlam_listesi(
+            mevcut, eski_ek, anlamlar, onceki_anlamlar if mevcut else None, konum)
+        if ek == eski_ek and _zaten_yazili(mevcut, taban_surum, target, kosul, origin, tur, book_slug):
             conn.rollback()
             return mevcut
         _tabani_denetle(mevcut, taban_surum)
@@ -644,6 +655,8 @@ def terimi_yaz(
                 degisen["durum"] = None
                 degisen["kapi"] = None
             satir = _satiri_guncelle(conn, book_slug, mevcut, degisen, origin or "manual", surum_al)
+        if ek != eski_ek:
+            satir = _anlamlari_degistir(conn, book_slug, satir, ek)
         conn.commit()
         return satir
     except BaseException:
@@ -782,6 +795,31 @@ def gelecekte_mi(satir: dict, en_cok_bolum: int | None) -> bool:
     return en_cok_bolum is not None and ilk is not None and ilk > en_cok_bolum
 
 
+def gorunur_satir(satir: dict, en_cok_bolum: int | None) -> dict:
+    """Kaydın spoiler süzülmüş hâli: gizlenen alan boşalır, adı `gizli_alanlar`a girer."""
+    if en_cok_bolum is None:
+        return satir
+    r = dict(satir)
+    gizli = []
+    for alan in _KOKENLI_ALANLAR:
+        if r.get(alan):
+            bolum = _alan_bolumu(r[alan], r.get(f"{alan}_koken"))
+            if bolum is None or bolum > en_cok_bolum:
+                r[alan] = None
+                gizli.append(alan)
+    if r.get("dogrulama_notu"):
+        r["dogrulama_notu"] = None
+        gizli.append("dogrulama_notu")
+    r["gizli_alanlar"] = gizli
+    return r
+
+
+def gorunur_anlamlar(anlamlar: list[dict], en_cok_bolum: int | None) -> list[dict]:
+    """Okurun görebildiği ek anlamlar: `ilk_bolum`ü bilinen ve <= N olanlar."""
+    return [a for a in anlamlar if en_cok_bolum is None
+            or (a.get("ilk_bolum") is not None and a["ilk_bolum"] <= en_cok_bolum)]
+
+
 def gorunur_sozluk(book_slug: str, en_cok_bolum: int | None) -> dict:
     """Sözlük ucunun SPOILER süzülmüş görünümü (Faz 1A).
 
@@ -808,26 +846,13 @@ def gorunur_sozluk(book_slug: str, en_cok_bolum: int | None) -> dict:
         if gelecekte_mi(r, en_cok_bolum):
             gizlenen += 1
             continue
-        r = dict(r)
-        gizli = []
-        for alan in _KOKENLI_ALANLAR:
-            if r.get(alan):
-                bolum = _alan_bolumu(r[alan], r.get(f"{alan}_koken"))
-                if bolum is None or bolum > en_cok_bolum:
-                    r[alan] = None
-                    gizli.append(alan)
-        if r.get("dogrulama_notu"):
-            r["dogrulama_notu"] = None
-            gizli.append("dogrulama_notu")
-        r["gizli_alanlar"] = gizli
-        gorunur.append(r)
+        gorunur.append(gorunur_satir(r, en_cok_bolum))
     kaynaklar = {r["source"] for r in gorunur}
     ekler_suz = {}
     for kaynak, ek in ekler_.items():
         if kaynak not in kaynaklar:
             continue
-        anlamlar = [a for a in ek["anlamlar"] if a.get("ilk_bolum") is not None and a["ilk_bolum"] <= en_cok_bolum]
-        ekler_suz[kaynak] = {"yazimlar": ek["yazimlar"], "anlamlar": anlamlar}
+        ekler_suz[kaynak] = {"yazimlar": ek["yazimlar"], "anlamlar": gorunur_anlamlar(ek["anlamlar"], en_cok_bolum)}
     return {
         "terms": {r["source"]: r["target"] for r in gorunur},
         "kosullar": {r["source"]: r["kosul"] for r in gorunur if r.get("kosul")},
@@ -1872,7 +1897,7 @@ def tur_sil(book_slug: str, kod: str) -> int | None:
 
 
 def _kayit_degisti(conn, book_slug: str, satir: dict, islem: str, ayrinti: dict,
-                   yol: str = "manual") -> None:
+                   yol: str = "manual") -> dict:
     """Birincil satır dışındaki PROMPT verisi (yazım, anlam, yasak) değişti: kayıt ve
     kitap sürümü artar, geçmişe yazılır — çakışma denetimi bu değişiklikleri de görür."""
     yeni_surum = (satir.get("surum") or 1) + 1
@@ -1883,6 +1908,7 @@ def _kayit_degisti(conn, book_slug: str, satir: dict, islem: str, ayrinti: dict,
     sonraki = {**satir, "surum": yeni_surum}
     _gecmise_yaz(conn, book_slug, islem, satir, sonraki, yol,
                  _kitap_surumunu_artir(conn, book_slug), ek=ayrinti)
+    return sonraki
 
 
 def _islem(book_slug: str, source: str, taban_surum: int | None, is_):
@@ -2018,45 +2044,73 @@ def _yazimlar(conn, book_slug: str, kimlik: str) -> list[str]:
 
 
 def anlamlari_yaz(
-    book_slug: str, source: str, anlamlar: list[dict], taban_surum: int | None = None
+    book_slug: str, source: str, anlamlar: list[dict], taban_surum: int | None = None,
+    onceki: list[dict] | None = None, konum: int | None = None,
 ) -> list[dict] | None:
     """Kaydın EK anlamlarını (2., 3. …) tümüyle değiştir. Her anlam: {target, kosul}.
 
     Ek anlamı olan kayıtta her anlamın KOŞULU zorunludur: koşulsuz iki karşılık
     modele "hangisini ne zaman" diye bir ölçüt vermez."""
+    def is_(conn, satir):
+        eski = _anlamlar(conn, book_slug, satir["kimlik"])
+        yeni = _anlam_listesi(satir, eski, anlamlar, onceki, konum)
+        if yeni != eski:
+            _anlamlari_degistir(conn, book_slug, satir, yeni)
+        return yeni
+
+    return _islem(book_slug, source, taban_surum, is_)
+
+
+def _anlam_listesi(satir: dict | None, eski: list[dict], istenen: list[dict],
+                   onceki: list[dict] | None, konum: int | None) -> list[dict]:
+    """Yazılacak ek anlam listesi. `onceki`: okurun düzenlemeye başlarken GÖRDÜĞÜ liste
+    (None = denetleme yok); sunucudaki bundan farklıysa `SurumCakismasi`. `konum` (okuma
+    konumu) bölümü verilmeyen yeni anlama yazılır; okurdan gizli kalan anlamlar korunur."""
+    cift = lambda a: ((a.get("target") or "").strip(), (a.get("kosul") or "").strip())  # noqa: E731
+    bolumler = {cift(a): a.get("ilk_bolum") for a in eski}
     temiz = []
-    for a in anlamlar or []:
-        hedef = (a.get("target") or "").strip()
-        kosul = (a.get("kosul") or "").strip()
+    for a in istenen or []:
+        hedef, kosul = cift(a)
         if not hedef:
             continue
         if not kosul:
             raise ValueError("Her ek anlamın koşulu olmalı (hangi bağlamda geçerli).")
         ilk = a.get("ilk_bolum")
+        ilk = int(ilk) if isinstance(ilk, (int, float)) or (isinstance(ilk, str) and ilk.isdigit()) else None
+        if ilk is None and konum is not None:
+            ilk = bolumler.get((hedef, kosul))
+            ilk = konum if ilk is None else ilk
         temiz.append({
             "target": hedef[:500], "kosul": kosul[:2000], "ad_mi": bool(a.get("ad_mi")),
-            "etiket": ((a.get("etiket") or "").strip()[:40] or None),
-            "ilk_bolum": int(ilk) if isinstance(ilk, (int, float)) or (isinstance(ilk, str) and ilk.isdigit()) else None,
+            "etiket": ((a.get("etiket") or "").strip()[:40] or None), "ilk_bolum": ilk,
         })
-
-    def is_(conn, satir):
-        onceki = _anlamlar(conn, book_slug, satir["kimlik"])
-        if onceki == temiz:
-            return onceki
-        conn.execute(
-            "DELETE FROM sozluk_anlam WHERE book_slug = ? AND kimlik = ?", (book_slug, satir["kimlik"])
-        )
-        for no, a in enumerate(temiz, start=2):
-            conn.execute(
-                "INSERT INTO sozluk_anlam (book_slug, kimlik, anlam_no, target, kosul, ad_mi, etiket, ilk_bolum) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (book_slug, satir["kimlik"], no, a["target"], a["kosul"], int(a["ad_mi"]), a["etiket"],
-                 a["ilk_bolum"]),
-            )
-        _kayit_degisti(conn, book_slug, satir, "anlam", {"anlamlar": temiz})
+    if onceki is None:
         return temiz
+    gordugu = sorted(map(cift, onceki))
+    if gordugu == sorted(map(cift, eski)):
+        return temiz
+    gorunen = gorunur_anlamlar(eski, konum)
+    if gordugu == sorted(map(cift, gorunen)):
+        yazilan = set(map(cift, temiz))
+        return temiz + [a for a in eski if a not in gorunen and cift(a) not in yazilan]
+    if temiz in (eski, gorunen):
+        return eski  # yanıtı kaybolan isteğin yeniden gelişi: zaten yazılı
+    raise SurumCakismasi(satir)
 
-    return _islem(book_slug, source, taban_surum, is_)
+
+def _anlamlari_degistir(conn, book_slug: str, satir: dict, yeni: list[dict]) -> dict:
+    """Ek anlamları yaz; sürümü artmış satırı döndürür."""
+    conn.execute(
+        "DELETE FROM sozluk_anlam WHERE book_slug = ? AND kimlik = ?", (book_slug, satir["kimlik"])
+    )
+    for no, a in enumerate(yeni, start=2):
+        conn.execute(
+            "INSERT INTO sozluk_anlam (book_slug, kimlik, anlam_no, target, kosul, ad_mi, etiket, ilk_bolum) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (book_slug, satir["kimlik"], no, a["target"], a["kosul"], int(a["ad_mi"]), a["etiket"],
+             a["ilk_bolum"]),
+        )
+    return _kayit_degisti(conn, book_slug, satir, "anlam", {"anlamlar": yeni})
 
 
 def _anlam_satiri(r) -> dict:
@@ -2233,12 +2287,21 @@ def reddet(book_slug: str, source: str, taban_surum: int | None = None) -> dict 
     return delete_term(book_slug, source, taban_surum=taban_surum, yol="inceleme", reddi_kaydet=True)
 
 
-def onayla(book_slug: str, source: str) -> bool:
+def _ad_celiskileri(satirlar: list[dict]) -> list[dict]:
+    """Çeviride KURAL olan kayıtların ad çelişkileri (tutulan/eşik altı aday sayılmaz)."""
+    from . import sozluk_kapi
+
+    return sozluk_kapi.ad_celiskileri(
+        [r for r in satirlar if r.get("durum") != TUTULDU and not esik_altinda(r)])
+
+
+def onayla(book_slug: str, source: str, celiski: str | None = None) -> bool:
     """İnceleme kararı: kayıt olduğu gibi doğru.
 
     Kural olan kayıtta prompt değişmez, sürüm artmaz. Kapıda TUTULAN kayıt ise
     onayla KURALA dönüşür: prompt'a girmeye başlar — bu bir prompt değişikliğidir,
-    sürüm artar ve geçmişe yazılır (`_satiri_guncelle`)."""
+    sürüm artar ve geçmişe yazılır (`_satiri_guncelle`). `celiski`: okurun kartta
+    GÖRDÜĞÜ ad çelişkisinin anahtarı; yalnız o kabul edilmiş sayılır."""
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -2246,6 +2309,8 @@ def onayla(book_slug: str, source: str) -> bool:
         if satir is None:
             conn.rollback()
             return False
+        if celiski:
+            conn.execute("INSERT OR IGNORE INTO sozluk_celiski_kabul VALUES (?, ?)", (book_slug, celiski))
         if satir.get("durum") == TUTULDU:
             _satiri_guncelle(
                 conn, book_slug, satir, {"durum": None, "kapi": None, "inceleme": "onaylandi"},
@@ -2903,7 +2968,8 @@ def _ornek_cevirileri(book_slug: str, satirlar: list[dict], ek_bolumler=(),
 
 
 def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict], bool]:
-    """(liste, güncelleniyor). İncelenecek kayıtlar, NEDENLERİYLE. Onaylanmış kayıt listeye girmez.
+    """(liste, güncelleniyor). İncelenecek kayıtlar, NEDENLERİYLE. Onaylanmış kayıt listeye
+    yalnız ad çelişkisi ya da anlam nöbeti kartıyla girer.
 
     `bayat_kabul` (arayüz ucu): ağır parçaların saklı sonucu eskiyse beklemeden onunla
     döner ve `güncelleniyor=True` der; tazesi arka planda hesaplanır. Ucuz nedenler
@@ -2957,6 +3023,28 @@ def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict
             ekle(kaynak, sozluk_kapi.POLITIKA, sorun)
     for kaynak, n in sozluk_kapi.kalip_tutarsizliklari(satir_listesi).items():
         ekle(kaynak, n["tur"], n["aciklama"], n["ilgili"])
+    # AD ÇELİŞKİSİ: onaylı kayıtta da gösterilir (iki yanlış da onaylanmış olabilir). Çift başına
+    # TEK kart: önce onaysız, sonra otomatik, sonra en yeni kayıtta; "Doğru" çelişkiyi kapatır.
+    conn = _connect()
+    try:
+        kabul = {a for a, in conn.execute(
+            "SELECT anahtar FROM sozluk_celiski_kabul WHERE book_slug = ?", (book_slug,))}
+    finally:
+        conn.close()
+    for c in _ad_celiskileri(satir_listesi):
+        if c["anahtar"] in kabul:
+            continue
+        uyeler = [satirlar[k] for k in c["kaynaklar"]]
+        kart = min(uyeler, key=lambda r: (r.get("inceleme") == "onaylandi", r.get("origin") != "auto",
+                                          -(r.get("created_at") or 0)))
+        digerleri = [r for r in uyeler if r is not kart]
+        nedenler.setdefault(kart["source"], []).append({
+            "tur": sozluk_kapi.AD_CELISKISI,
+            "aciklama": "Aynı ad başka kayıtta farklı çevrilmiş: "
+                        + ", ".join(f"{r['source']} → {r['target']}" for r in digerleri)
+                        + ". Aynı şeyse karşılıkları eşitle; farklı şeylerse Doğru de.",
+            "ilgili": [r["source"] for r in digerleri], "anahtar": c["anahtar"],
+            "bolum": max(r.get("first_chapter") or 0 for r in uyeler)})
     ihlaller, grafik, taze = _agir_nedenler(book_slug, satir_listesi, set(satirlar), bayat_kabul)
     if not taze:
         _arka_planda_tazele(book_slug)
@@ -3009,6 +3097,7 @@ def inceleme_durumu(book_slug: str, bayat_kabul: bool = True) -> tuple[list[dict
     oncelik = {
         "yeni_anlam": 1, "iki_anlam": 2,
         "bicim": 0, "yasak_karsilik": 0, "karsilik_cakismasi": 1, "dogrulama": 1,
+        "ad_celiskisi": 1,
         "sozcuk_karismasi": 1, "ad_tutarliligi": 2, "grafik_celiski": 1,
         "grafik_takma_ad": 2, "grafik_kosul_onerisi": 2, "grafik_genel_sozcuk": 2,
         "ihlal_suphesi": 2, "karsilik_suphesi": 2, "sayi_uyumsuzlugu": 2, "politika": 2, "yakin_yazim": 3,

@@ -61,7 +61,7 @@ def test_tek_kaydet_karsilik_kosul_ve_ek_anlami_yazar(sayfa):
     assert veri["kosullar"]["Queen"] == "Sunny'nin ablası olarak"
     assert [(a["target"], a["kosul"]) for a in veri["ekler"]["Queen"]["anlamlar"]] == [
         ("Kraliçe", "unvan ya da hükümdar olarak")]
-    expect(sayfa.locator("#terimEkDurum")).to_contain_text("sunucuya kaydedildi")
+    expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi")
     expect(sayfa.locator("#terimAnlamNotu")).to_be_visible()
 
 
@@ -273,9 +273,16 @@ def test_baska_cihazin_ek_anlami_ezilmez(sayfa):
                                             "etiket": None, "ilk_bolum": 1}], k["surum"])
     _ek_satir(sayfa, "arı kraliçesi olarak", "Ana Arı")
     sayfa.locator("#terimKaydet").click()
-    expect(sayfa.locator("#terimEkDurum")).to_contain_text("kaydedilmedi")
+    expect(sayfa.locator("#terimDurum")).to_contain_text("Gönderilemedi")
     veri = js_bekle(sayfa, SOZLUK)
     assert [a["target"] for a in veri["ekler"]["Queen"]["anlamlar"]] == ["Kraliçe"]
+    # Çakışma satırı iki listeyi de söyler; okur görerek kendi listesini yazabilir.
+    sayfa.keyboard.press("Escape")
+    satir = sayfa.locator(".gloss-pending-hata")
+    expect(satir).to_contain_text("Ana Arı (arı kraliçesi olarak)")
+    expect(satir).to_contain_text("Kraliçe (hükümdar olarak)")
+    satir.get_by_role("button", name="Benimkini yaz").click()
+    js_bekle(sayfa, _sozlukte("v.ekler.Queen.anlamlar.length === 1 && v.ekler.Queen.anlamlar[0].target === 'Ana Arı'"))
 
 
 def test_cok_satirli_kosul_dokunulmadan_kaydedilince_degismez(sayfa):
@@ -290,3 +297,164 @@ def test_cok_satirli_kosul_dokunulmadan_kaydedilince_degismez(sayfa):
     sayfa.locator("#terimKaydet").click()
     veri = js_bekle(sayfa, _sozlukte("v.terms.Saint === 'Ermiş' && v"))
     assert veri["kosullar"]["Saint"] == "unvan olarak\ngündelik anlamda çevrilir"
+
+
+def _kosullu(sayfa, koken_var=True):
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Silver Tower": "Gümüş Kule"}, {"Silver Tower": "yapı olarak Gümüş Kule, han adıysa Gümüş Han"})
+    if koken_var:
+        glossary.alan_kokeni_yaz(SLUG, "Silver Tower", "kosul", 1)
+    _sozluge_git(sayfa)
+    _ac(sayfa, "Silver Tower")
+
+
+def test_kosulu_satirlara_ayir_oneriyi_yazar_kaydet_kaydeder(sayfa):
+    istekler = []
+    _oneriyi_sahtele(sayfa, {"tek_anlam": False, "satirlar": [
+        {"ne_zaman": "yapı olarak", "karsilik": "Gümüş Kule", "kayitli": True},
+        {"ne_zaman": "han adı olarak", "karsilik": "Gümüş Han", "kayitli": False}]}, istekler)
+    _kosullu(sayfa)
+    kart = sayfa.locator("#terimYeniAnlamKarti")
+    sayfa.locator("#terimKosulBol").click()
+    expect(kart).to_contain_text("yapı olarak → Gümüş Kule")
+    expect(kart).to_contain_text("han adı olarak → Gümüş Han")
+    assert istekler[0]["kosul"].startswith("yapı olarak Gümüş Kule")
+    # Onaylanana dek panel değişmez.
+    expect(sayfa.locator("#terimKosul")).to_have_value("yapı olarak Gümüş Kule, han adıysa Gümüş Han")
+    kart.get_by_role("button", name="Satırlara yaz").click()
+    expect(kart).to_be_hidden()
+    expect(sayfa.locator("#terimKosul")).to_have_value("yapı olarak")
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam-hedef")).to_have_value("Gümüş Han")
+    sayfa.locator("#terimKaydet").click()
+    js_bekle(sayfa, _sozlukte("v.ekler?.['Silver Tower']?.anlamlar?.[0]?.target === 'Gümüş Han'"))
+    assert js_bekle(sayfa, SOZLUK)["kosullar"]["Silver Tower"] == "yapı olarak"
+
+
+IKI_SATIR = {"tek_anlam": False, "atilan": [], "satirlar": [
+    {"ne_zaman": "yapı olarak", "karsilik": "Gümüş Kule", "kayitli": True},
+    {"ne_zaman": "han adı olarak", "karsilik": "Gümüş Han", "kayitli": False}]}
+ESKI_KOSUL = "yapı olarak Gümüş Kule, han adıysa Gümüş Han"
+
+
+def _db():
+    from core import glossary
+
+    r = glossary.kayit_bul(SLUG, "Silver Tower")
+    return r["kosul"], [(a["target"], a["kosul"]) for a in glossary.ek_anlamlar(SLUG, r["kimlik"])]
+
+
+def _yazimi_kes(sayfa):
+    sayfa.route("**/api/book/*/glossary", lambda r: r.abort() if r.request.method == "POST" else r.continue_())
+
+
+def _ayir_ve_kaydet(sayfa):
+    sayfa.locator("#terimKosulBol").click()
+    sayfa.get_by_role("button", name="Satırlara yaz").click()
+    sayfa.locator("#terimKaydet").click()
+
+
+def _yazildi(sayfa):
+    return sayfa.expect_response(
+        lambda r: r.request.method == "POST" and r.url.split("?")[0].endswith("/glossary") and r.ok)
+
+
+def test_baglanti_kopunca_ayrilan_kosul_ek_anlamiyla_birlikte_bekler(sayfa):
+    """Kısalan koşul gidip ek anlam yolda kalıyordu: ikisi tek işlemde bekler ve birlikte gider."""
+    _oneriyi_sahtele(sayfa, IKI_SATIR)
+    _kosullu(sayfa)
+    _yazimi_kes(sayfa)
+    _ayir_ve_kaydet(sayfa)
+    expect(sayfa.locator("#terimDurum")).to_contain_text("Cihazda bekliyor")
+    assert _db() == (ESKI_KOSUL, [])
+    sayfa.unroute("**/api/book/*/glossary")
+    with _yazildi(sayfa):
+        sayfa.reload()
+    assert _db() == ("yapı olarak", [("Gümüş Han", "han adı olarak")])
+
+
+def test_beklerken_ikinci_kaydet_kazanir_panel_bekleyeni_gosterir(sayfa):
+    _oneriyi_sahtele(sayfa, IKI_SATIR)
+    _kosullu(sayfa)
+    _yazimi_kes(sayfa)
+    _ayir_ve_kaydet(sayfa)
+    sayfa.keyboard.press("Escape")
+    expect(sayfa.locator("#terimPaneli")).to_be_hidden()
+    _ac(sayfa, "Silver Tower")
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam-hedef")).to_have_value("Gümüş Han")
+    sayfa.locator("#terimKosul").fill("yapı ya da kale olarak")
+    sayfa.locator("#terimAnlamlar .terim-anlam-kosul").fill("han")
+    sayfa.locator("#terimKaydet").click()
+    sayfa.unroute("**/api/book/*/glossary")
+    with _yazildi(sayfa):
+        sayfa.reload()
+    assert _db() == ("yapı ya da kale olarak", [("Gümüş Han", "han")])
+
+
+def test_bekleyen_kayit_baska_kitap_acikken_dogru_yazilir(sayfa):
+    from core import glossary
+
+    _oneriyi_sahtele(sayfa, IKI_SATIR)
+    _kosullu(sayfa)
+    tohum.kitap("oteki", "Öteki")
+    tohum.sozluk("oteki", {"Silver Tower": "BAŞKA KİTAP"}, {"Silver Tower": "x"})
+    _yazimi_kes(sayfa)
+    _ayir_ve_kaydet(sayfa)
+    sayfa.evaluate("async () => { const m = await import('/js/sozluk.js'); await m.fetchGlossary('oteki'); }")
+    sayfa.unroute("**/api/book/*/glossary")
+    with _yazildi(sayfa):
+        sayfa.evaluate("async () => { const m = await import('/js/sozluk.js'); await m.flushGlossQueue(); }")
+    assert _db() == ("yapı olarak", [("Gümüş Han", "han adı olarak")])
+    assert glossary.kayit_bul(SLUG, "Silver Tower")["target"] == "Gümüş Kule"
+    assert glossary.kayit_bul("oteki", "Silver Tower")["target"] == "BAŞKA KİTAP"
+
+
+def test_ayirma_karti_eski_kosula_uygulanmaz(sayfa):
+    _oneriyi_sahtele(sayfa, IKI_SATIR)
+    _kosullu(sayfa)
+    sayfa.locator("#terimKosulBol").click()
+    expect(sayfa.locator("#terimYeniAnlamKarti")).to_be_visible()
+    yeni = ESKI_KOSUL + "; gemi adıysa Gümüş Yelken"
+    sayfa.locator("#terimKosul").fill(yeni)
+    sayfa.get_by_role("button", name="Satırlara yaz").click()
+    expect(sayfa.locator("#terimKosul")).to_have_value(yeni)
+    expect(sayfa.locator("#terimDurum")).to_contain_text("değişti")
+
+
+def test_ayirma_var_olan_satirin_ne_zamanini_birlestirir_atilani_soyler(sayfa):
+    _oneriyi_sahtele(sayfa, {**IKI_SATIR, "atilan": ["Gümüş Yelken"]})
+    _kosullu(sayfa)
+    _ek_satir(sayfa, "1. bölümde", "Gümüş Han")
+    sayfa.locator("#terimKosulBol").click()
+    expect(sayfa.locator("#terimYeniAnlamKarti")).to_contain_text("Gümüş Yelken")
+    sayfa.get_by_role("button", name="Satırlara yaz").click()
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam")).to_have_count(1)
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam-kosul")).to_have_value("1. bölümde; han adı olarak")
+
+
+def test_kosul_tek_anlamliysa_ayrilmaz_kosulsuzda_dugme_yok(sayfa):
+    _oneriyi_sahtele(sayfa, {"tek_anlam": True, "atilan": [], "satirlar": IKI_SATIR["satirlar"][:1]})
+    _kosullu(sayfa)
+    sayfa.locator("#terimKosulBol").click()
+    expect(sayfa.locator("#terimDurum")).to_have_text("Koşul tek anlam anlatıyor; ayrılacak satır yok.")
+    expect(sayfa.locator("#terimKosulGizli")).to_be_hidden()
+    sayfa.locator("#terimKosul").fill("")
+    expect(sayfa.locator("#terimKosulBol")).to_be_hidden()
+
+
+def test_gizli_kosul_panelde_soylenir(sayfa):
+    _kosullu(sayfa, koken_var=False)
+    expect(sayfa.locator("#terimKosul")).to_have_value("")
+    expect(sayfa.locator("#terimKosulGizli")).to_be_visible()
+    expect(sayfa.locator("#terimKosulGizli")).to_contain_text("gizli bir koşul")
+    expect(sayfa.locator("#terimKosul")).not_to_have_attribute("placeholder", "her yerde")
+    expect(sayfa.locator("#terimKosulBol")).to_be_hidden()
+    # Kaydettikten sonra da: yazma yanıtı gizli alan bilgisini taşır.
+    sayfa.locator("#terimKarsilik").fill("Gümüş Burç")
+    sayfa.locator("#terimKaydet").click()
+    js_bekle(sayfa, _sozlukte("v.terms['Silver Tower'] === 'Gümüş Burç'"))
+    sayfa.keyboard.press("Escape")
+    expect(sayfa.locator("#terimPaneli")).to_be_hidden()
+    _ac(sayfa, "Silver Tower")
+    expect(sayfa.locator("#terimKosulGizli")).to_be_visible()

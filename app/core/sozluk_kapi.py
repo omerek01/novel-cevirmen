@@ -38,6 +38,7 @@ from functools import lru_cache
 
 from . import db
 from . import glossary
+from . import turkce_eslesme
 
 # ---------- neden türleri (inceleme ekranı etiketleri bunlarla eşleşir) ----------
 KARSILIK_CAKISMASI = "karsilik_cakismasi"
@@ -47,6 +48,7 @@ BICIM = "bicim"
 YASAK_KARSILIK = "yasak_karsilik"
 POLITIKA = "politika"
 KALIP = "kalip_tutarsizligi"
+AD_CELISKISI = "ad_celiskisi"
 IHLAL_SUPHESI = "ihlal_suphesi"
 DOGRULAMA = "dogrulama"
 COGUL_BICIM = "cogul_bicim"
@@ -639,6 +641,54 @@ def kalip_tutarsizliklari(satirlar: list[dict]) -> dict[str, dict]:
                                      f"({len(kaynaklar_a)} / {len(kaynaklar_b)} kayıt). Tek yazıma çek."),
                         "ilgili": [x for x in (kaynaklar_b if bicim == a else kaynaklar_a)][:5],
                     })
+    return out
+
+
+# ---------- aynı ad, iki ayrı çeviri ----------
+_TR_EK = re.compile(r"(?:l[ae]r)?(?:[ıiuü]|s[ıiuü]|[ny]?[ıiuü]n)?$")
+
+
+@lru_cache(maxsize=16384)
+def olasi_kokler(sozcuk: str) -> frozenset[str]:
+    """Sözcüğün çoğul/iyelik/tamlayan eki atılmış olası kökleri (`geçitleri` ~ `geçidi`, `oğlu` ~
+    `oğulları`). Bilerek geniş: fazla kök en çok bir uyarıyı kaçırtır, eksik kök boş uyarı üretir."""
+    s = re.sub(r"['’].*$", "", turkce_eslesme.tr_kucuk(sozcuk))
+    kokler = {s} | {s[:i] for i in range(2, len(s)) if _TR_EK.fullmatch(s, i)}
+    sert = {k[:-1] + turkce_eslesme._SERTLESME.get(k[-1], k[-1]) for k in kokler if k}
+    return frozenset(sert | {re.sub(r"[ıiuü](?=[^aeıioöuü]$)", "", k) for k in sert if len(k) > 3})
+
+
+def _ayni_ceviri(a: str, b: str) -> bool:
+    """İki karşılık aynı sözcüklerden mi kurulu (ek ve sözcük sırası farkı sayılmaz)."""
+    kalan = [olasi_kokler(s) for s in b.split()]
+    for s in a.split():
+        es = next((k for k in kalan if k & olasi_kokler(s)), None)
+        if es is None:
+            return False
+        kalan.remove(es)
+    return not kalan
+
+
+def ad_celiskileri(satirlar: list[dict]) -> list[dict]:
+    """Aynı ad iki kayıtta BAŞKA SÖZCÜKLERLE çevrilmiş: [{"kaynaklar", "anahtar"}].
+
+    Ölçülen (canlı, 2026-12-21): `Hollows of the First Rib -> Birinci Kaburga Çukurları` ile
+    `First Rib Hollow -> Birinci Kaburga Oyuğu`, `Prince of War -> Savaş Prensi` ile
+    `Princes of War -> Savaş Prensesi`. Çoğul (`Hunter`/`Hunters`) ve diziliş
+    (`Lord Shadow`/`Shadow Lord`) çiftleri aynı köklerden kurulduğu için işaretlenmez.
+    `anahtar` çelişkinin kimliğidir: karşılıklardan biri değişirse yeni çelişki sayılır."""
+    gruplar: dict[tuple[str, ...], list[dict]] = defaultdict(list)
+    for r in satirlar:
+        if r.get("target"):
+            gruplar[tekil_anahtari(r["source"])].append(r)
+    out = []
+    for grup in gruplar.values():
+        ilk = grup[0]
+        if any(not _ayni_ceviri(ilk["target"], r["target"])
+               and not (ingilizce_korunan(ilk["source"], ilk["target"]) and ingilizce_korunan(r["source"], r["target"]))
+               for r in grup[1:]):
+            out.append({"kaynaklar": [r["source"] for r in grup],
+                        "anahtar": "\n".join(sorted(f"{r['source']}={r['target']}" for r in grup))})
     return out
 
 

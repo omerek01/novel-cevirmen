@@ -373,3 +373,68 @@ test("terim türü işlem türüyle karışmaz ve birleşmede taşınır", () =>
   assert.equal(op.tur, "yaz");
   assert.equal(op.terim_turu, "rutbe");
 });
+
+
+test("ek anlamlar terimle aynı işlemde durur, birleşen kayıtta kaybolmaz", () => {
+  const k = kuyrukOlustur({ depo: bellekDepo(), gonder: async () => ({ durum: 200 }) });
+  const oyuk = [{ target: "Oyuk", kosul: "dağda" }];
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Kovan", anlamlar: oyuk, onceki_anlamlar: [] });
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Petek" });
+  let [op] = k.islemler("kitap");
+  assert.deepEqual([op.target, op.anlamlar, op.onceki_anlamlar], ["Petek", oyuk, []]);
+  assert.deepEqual(k.bekleyenAnlamlar("kitap", "hollow"), oyuk);
+  // Okur vazgeçip satırı sildi: son niyet kazanır.
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Petek", anlamlar: [], onceki_anlamlar: [] });
+  [op] = k.islemler("kitap");
+  assert.deepEqual(op.anlamlar, []);
+  assert.equal(k.bekleyenAnlamlar("baska", "Hollow"), null);
+});
+
+test("uçuştaki kayıttan sonraki düzenleme onun ek anlamlarını taban alır", async () => {
+  let birak;
+  const gidenler = [];
+  const k = kuyrukOlustur({
+    depo: bellekDepo(),
+    gonder: (op) => {
+      gidenler.push(structuredClone(op));
+      if (gidenler.length > 1) return Promise.resolve({ durum: 200, govde: { kayit: { surum: 5 } } });
+      return new Promise((coz) => { birak = () => coz({ durum: 200, govde: { kayit: { surum: 4 } } }); });
+    },
+  });
+  const a = [{ target: "Oyuk", kosul: "dağda" }];
+  const b = [{ target: "Çukur", kosul: "dağda" }];
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Kovan", anlamlar: a, onceki_anlamlar: [], taban_surum: 3 });
+  const bitti = k.bosalt();
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Kovan", anlamlar: b, onceki_anlamlar: [], taban_surum: 3 });
+  birak();
+  await bitti;
+  assert.deepEqual(gidenler[1].onceki_anlamlar, a);
+  assert.equal(gidenler[1].taban_surum, 4);
+});
+
+test("birleşen işlemde koşul ve ek anlam AYNI düzenlemeden gelir; Benimkini yaz sunucudaki listeyi taban alır", async () => {
+  const yanitlar = [new Error("ağ"), new Error("ağ"),
+    { durum: 409, guncel: { surum: 7, anlamlar: [{ target: "Boşluk", kosul: "x" }] } }, tamam()];
+  const gidenler = [];
+  const k = kuyrukOlustur({ depo: bellekDepo(), gonder: async (op) => {
+    gidenler.push(structuredClone(op));
+    const y = yanitlar.shift();
+    if (y instanceof Error) throw y;
+    return y;
+  } });
+  const a = [{ target: "Oyuk", kosul: "a" }];
+  const b = [{ target: "Çukur", kosul: "b" }];
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Kovan", kosul: "1", anlamlar: a, onceki_anlamlar: [], taban_surum: 3 });
+  const ucus = k.bosalt(); // ilk işlem uçuşta: ikincisi ayrı satır olur, ikisi de bekler
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Kovan", kosul: "2", anlamlar: b, onceki_anlamlar: [], taban_surum: 3 });
+  await ucus;
+  k.ekle("kitap", "Hollow", { tur: "yaz", target: "Petek" });
+  const [op] = k.islemler("kitap");
+  assert.deepEqual([op.kosul, op.anlamlar, op.onceki_anlamlar], ["2", b, []]);
+  await k.bosalt();
+  await k.bosalt();
+  assert.equal(k.islemler("kitap")[0].durum, "hata");
+  k.tabaniYenile(k.islemler("kitap")[0].id, 7);
+  await k.bosalt();
+  assert.deepEqual([gidenler.at(-1).taban_surum, gidenler.at(-1).onceki_anlamlar], [7, [{ target: "Boşluk", kosul: "x" }]]);
+});

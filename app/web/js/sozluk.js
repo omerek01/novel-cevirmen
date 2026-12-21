@@ -75,6 +75,10 @@ async function islemiGonder(op) {
     if (op.ornek) govde.ornek = op.ornek; // okurken eklenen terimin kökeni (boşsa yazılır)
     if (op.taban_surum !== undefined) govde.taban_surum = op.taban_surum; // çakışma denetimi
     if (op.terim_turu !== undefined) govde.tur = op.terim_turu; // kisi/yer/… (prompt'a girmez)
+    if (op.anlamlar !== undefined) {
+      govde.anlamlar = op.anlamlar;
+      govde.onceki_anlamlar = op.onceki_anlamlar;
+    }
     // Yanıttaki terim listesi GET ile aynı süzgeçten geçer (sunucu); bu ekran
     // spoiler'ları açtıysa yanıt da açık gelmeli, yoksa liste sessizce daralırdı.
     res = await fetchWithTimeout(`/api/book/${slug}/glossary${spoilerParam() ? "?" + spoilerParam() : ""}`, {
@@ -159,11 +163,20 @@ function islemiUygula(terms, kosullar, op) {
   }
 }
 
+function ekAnlamlariYaz({ kayit, anlamlar } = {}) {
+  if (kayit && anlamlar) glossEkler[kayit.source] = { yazimlar: [], ...glossEkler[kayit.source], anlamlar };
+}
+
+/* Terimin ek anlamları; sunucuya ulaşmamış düzenleme varsa o görünür. */
+export function ekAnlamlari(slug, source) {
+  return kuyruk.bekleyenAnlamlar(slug, source) ?? glossEkler[source]?.anlamlar ?? [];
+}
+
 function kuyrukOlayi(ad, veri) {
   if (ad === "gonderildi") {
     const op = veri.islem;
     gonderimSirasi += 1;
-    sonGonderimler.push({ sira: gonderimSirasi, islem: op, kayit: veri.govde?.kayit });
+    sonGonderimler.push({ sira: gonderimSirasi, islem: op, kayit: veri.govde?.kayit, anlamlar: veri.govde?.anlamlar });
     if (sonGonderimler.length > SON_GONDERIM_MAX) sonGonderimler.shift();
     sonKaydedilen.set(op.slug + "\u0000" + anahtarla(op.source), Date.now());
     setTimeout(refreshGlossPendingUi, KAYDEDILDI_MS + 50);
@@ -174,6 +187,7 @@ function kuyrukOlayi(ad, veri) {
       // Yazılan kaydın SÜRÜMÜ yerelde tazelenir: bir sonraki düzenlemenin çakışma
       // tabanı buradan okunur, eski tabanla kullanıcı kendi kaydıyla çakışırdı.
       if (veri.govde && veri.govde.kayit) glossRows[veri.govde.kayit.source] = veri.govde.kayit;
+      ekAnlamlariYaz(veri.govde);
       if (op.tur === "sil") {
         const ad = Object.keys(glossRows).find((s) => anahtarla(s) === anahtarla(op.source));
         if (ad !== undefined) delete glossRows[ad];
@@ -258,7 +272,7 @@ let glossGizlenen = 0;
 // Son liste isteği düştü: boş liste "terim yok" değil, "yüklenemedi"dir (2026-11-08: sunucu
 // yavaşken 1233 kayıtlı sözlük telefonda "Henüz terim yok" göründü).
 let glossYuklenemedi = false;
-const spoilerParam = () => (glossSpoiler ? "spoiler=1" : "");
+export const spoilerParam = () => (glossSpoiler ? "spoiler=1" : "");
 export let glossQuery = "";
 export let glossRows = {};       // kaynak -> {origin, created_at, first_chapter}
 export let glossTermsSonHal = {}; // sunucudan gelen HAM eşleme (süzgeç yerelde yeniden çizer)
@@ -408,6 +422,7 @@ export async function fetchGlossary(slug, { taze = false } = {}) {
     if (g.sira > istekSirasi && g.islem.slug === slug) {
       islemiUygula(terms, kosullar, g.islem);
       if (g.kayit) glossRows[g.kayit.source] = g.kayit;
+      ekAnlamlariYaz(g);
       if (g.islem.tur === "sil") {
         const ad = Object.keys(glossRows).find((s) => anahtarla(s) === anahtarla(g.islem.source));
         if (ad !== undefined) delete glossRows[ad];
@@ -423,8 +438,8 @@ export async function fetchGlossary(slug, { taze = false } = {}) {
    "Ekle" düğmesini saniyelerce dondururdu — kayıt zaten kuyrukta güvende.
    Döner: { id, kalici } — çağıran bu işlemin durumunu izleyebilir.
    `kosul`: undefined = sunucudaki koşul korunur, "" = temizlenir. */
-export function saveTerm(slug, source, target, kosul, ornek, tabanSurum, terimTuru) {
-  const alanlar = { tur: "yaz", target };
+export function saveTerm(slug, source, target, kosul, ornek, tabanSurum, terimTuru, ekler) {
+  const alanlar = { tur: "yaz", target, ...ekler }; // ekler: { anlamlar, onceki_anlamlar }
   if (terimTuru !== undefined) alanlar.terim_turu = terimTuru;
   if (kosul !== undefined) alanlar.kosul = kosul;
   if (ornek) alanlar.ornek = ornek;
@@ -627,6 +642,8 @@ export function updateGlossPendingNote() {
           ? `${op.source} geri alınması`
           : `${op.source} → ${op.target}`;
     const cakisma = op.hata.kod === 409;
+    const ekMetni = (xs) =>
+      xs && xs.length ? ` [ek anlamlar: ${xs.map((a) => `${a.target} (${a.kosul})`).join(", ")}]` : "";
     const dene = document.createElement("button");
     dene.type = "button";
     dene.className = "pill";
@@ -635,9 +652,9 @@ export function updateGlossPendingNote() {
       // görünür, karar kullanıcınındır.
       const g = op.hata.guncel;
       const sunucuda = g
-        ? `sunucuda şu an: ${g.target}${g.kosul ? " [koşul: " + g.kosul + "]" : ""}`
+        ? `sunucuda şu an: ${g.target}${g.kosul ? " [koşul: " + g.kosul + "]" : ""}${ekMetni(g.anlamlar)}`
         : "sunucuda silinmiş";
-      metin.textContent = `Başka bir cihazda değişti — senin değişikliğin: ${ne}; ${sunucuda}.`;
+      metin.textContent = `Başka bir cihazda değişti — senin değişikliğin: ${ne}${ekMetni(op.anlamlar)}; ${sunucuda}.`;
       dene.textContent = op.tur === "sil" ? "Yine de sil" : "Benimkini yaz";
       dene.addEventListener("click", () => {
         kuyruk.tabaniYenile(op.id, g ? g.surum : 0);

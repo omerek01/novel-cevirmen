@@ -131,3 +131,70 @@ def test_reddedilen_terim_belirtecli_ya_da_of_the_varyantiyla_geri_gelmez():
     assert glossary.merge_terms("kitap", {"The Lost": "Kayıplar",
                                           "Temple of Chalice": "Kadeh Tapınağı"}) == {}
     assert glossary.get_glossary("kitap") == {}
+
+
+def test_yazma_yaniti_gizli_kosulu_sizdirmaz_ve_gizli_ek_anlam_silinmez():
+    from fastapi.testclient import TestClient
+
+    import server
+    from core import glossary, library
+
+    kitap = "gizli-kitap"
+    library.upsert_book(kitap, "Kitap", f"https://y/{kitap}/2", "2", 2)
+    glossary.set_term(kitap, "Saint", "Aziz")
+    glossary.set_kosul(kitap, "Saint", "ilerideki sır")
+    glossary.anlamlari_yaz(kitap, "Saint", [
+        {"target": "Saint", "kosul": "gölge adı", "ilk_bolum": 1},
+        {"target": "Ermiş", "kosul": "9. bölümün sırrı", "ilk_bolum": 9}])
+    c = TestClient(server.app)
+    r = c.post(f"/api/book/{kitap}/glossary", json={"source": "Saint", "target": "Azize"})
+    assert "sır" not in r.text and "kosul" in r.json()["kayit"]["gizli_alanlar"]
+    r = c.put(f"/api/book/{kitap}/glossary/anlamlar", json={
+        "source": "Saint", "onceki": [{"target": "Saint", "kosul": "gölge adı"}],
+        "anlamlar": [{"target": "Evliya", "kosul": "yeni", "ilk_bolum": 1}]})
+    assert r.status_code == 200 and "sır" not in r.text
+    assert [a["target"] for a in r.json()["anlamlar"]] == ["Evliya"]
+    assert "kosul" in r.json()["kayit"]["gizli_alanlar"]
+    kimlik = glossary.kayit_bul(kitap, "Saint")["kimlik"]
+    assert [a["target"] for a in glossary.ek_anlamlar(kitap, kimlik)] == ["Evliya", "Ermiş"]
+    assert "sır" in c.put(f"/api/book/{kitap}/glossary/anlamlar?spoiler=1", json={
+        "source": "Saint", "anlamlar": [{"target": "Evliya", "kosul": "yeni", "ilk_bolum": 1}]}).text
+
+
+def test_kosul_ve_ek_anlamlar_tek_istekte_yazilir():
+    """Ayrı isteklerde koşul kısalıp ek anlam yolda kalabiliyordu (denetim, 2026-12-21)."""
+    from fastapi.testclient import TestClient
+
+    import server
+    from core import glossary, library
+
+    kitap = "tek-istek"
+    library.upsert_book(kitap, "Kitap", f"https://y/{kitap}/2", "2", 2)
+    glossary.set_term(kitap, "Hollow", "Kovan")
+    glossary.set_kosul(kitap, "Hollow", "dağda oyuk, ruhta kovan")
+    c = TestClient(server.app)
+    taban = glossary.kayit_bul(kitap, "Hollow")["surum"]
+    govde = {"source": "Hollow", "target": "Kovan", "kosul": "ruhta", "taban_surum": taban,
+             "anlamlar": [{"target": "Oyuk", "kosul": "dağda"}], "onceki_anlamlar": []}
+
+    def hal():
+        r = glossary.kayit_bul(kitap, "Hollow")
+        return r["kosul"], [a["target"] for a in glossary.ek_anlamlar(kitap, r["kimlik"])], r["surum"]
+
+    r = c.post(f"/api/book/{kitap}/glossary", json=govde)
+    assert r.status_code == 200 and [a["target"] for a in r.json()["anlamlar"]] == ["Oyuk"]
+    kosul, anlamlar, surum = hal()
+    assert (kosul, anlamlar) == ("ruhta", ["Oyuk"]) and r.json()["kayit"]["surum"] == surum
+    # Yanıtı kaybolan istek aynen yeniden gelirse çakışma değildir ve sürüm artmaz.
+    assert c.post(f"/api/book/{kitap}/glossary", json=govde).status_code == 200
+    assert hal()[2] == surum
+    # Başka cihazın ek anlamını görmemiş kayıt HİÇBİR şeyi yazmaz.
+    r = c.post(f"/api/book/{kitap}/glossary", json={**govde, "taban_surum": surum, "kosul": "x",
+               "anlamlar": [{"target": "Boşluk", "kosul": "y"}]})
+    assert r.status_code == 409 and hal() == (kosul, anlamlar, surum)
+    # Yeni terim de ek anlamıyla birlikte doğar; `anlamlar` yoksa ek anlamlara dokunulmaz.
+    c.post(f"/api/book/{kitap}/glossary", json={"source": "Saint", "target": "Aziz", "anlamlar": [
+        {"target": "Saint", "kosul": "ad olarak"}], "onceki_anlamlar": [], "taban_surum": 0})
+    c.post(f"/api/book/{kitap}/glossary", json={"source": "Saint", "target": "Azize"})
+    kimlik = glossary.kayit_bul(kitap, "Saint")["kimlik"]
+    assert [a["target"] for a in glossary.ek_anlamlar(kitap, kimlik)] == ["Saint"]

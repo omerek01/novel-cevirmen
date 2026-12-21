@@ -114,6 +114,8 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
   /* Değişikliği kuyruğa al. `alanlar`:
        { tur: "yaz", target, kosul }  — kosul undefined = GÖNDERİLMEZ (sunucu
                                         mevcut koşulu korur), "" = temizle
+         + anlamlar, onceki_anlamlar  — ek anlamlar koşulla AYNI işlemde gider;
+                                        onceki: okurun düzenlerken gördüğü liste
        { tur: "sil" }
        { tur: "geri", kayit }         — silinen kaydı TAM hâliyle geri yaz
                                         (koşul + köken; sunucunun döndürdüğü satır)
@@ -130,6 +132,7 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
     let taban = alanlar.taban_surum;
     // `terim_turu` (kisi/yer/…): işlem TÜRÜ olan `tur` alanıyla karışmasın diye ayrı ad.
     let terimTuru = alanlar.terim_turu;
+    let { anlamlar, onceki_anlamlar: oncekiAnlamlar } = alanlar;
     const kalanlar = [];
     for (const op of d.islemler) {
       const ayniTerim = op.slug === slug && anahtarla(op.source) === anahtar;
@@ -139,7 +142,7 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
       }
       // Birleşen eski işlemin koşulu, yeni işlem koşul VERMİYORSA taşınır:
       // karşılığı düzelten kullanıcı az önce yazdığı koşulu kaybetmemeli.
-      if (alanlar.tur === "yaz" && kosul === undefined && op.tur === "yaz" && op.kosul !== undefined) {
+      if (alanlar.tur === "yaz" && alanlar.kosul === undefined && op.tur === "yaz" && op.kosul !== undefined) {
         kosul = op.kosul;
       }
       // Köken örneği de taşınır: okurken eklenip hemen düzeltilen terim, eklendiği
@@ -147,8 +150,13 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
       if (alanlar.tur === "yaz" && ornek === undefined && op.tur === "yaz" && op.ornek) {
         ornek = op.ornek;
       }
-      if (alanlar.tur === "yaz" && terimTuru === undefined && op.tur === "yaz" && op.terim_turu !== undefined) {
+      if (alanlar.tur === "yaz" && alanlar.terim_turu === undefined && op.tur === "yaz" && op.terim_turu !== undefined) {
         terimTuru = op.terim_turu;
+      }
+      if (alanlar.tur === "yaz" && op.tur === "yaz" && op.anlamlar !== undefined) {
+        if (alanlar.anlamlar === undefined) anlamlar = op.anlamlar;
+        // Tabanla aynı kural: bekleyen işlemin gördüğü liste kazanır, reddedilmişinki bayattır.
+        if (op.durum === "bekliyor" || alanlar.anlamlar === undefined) oncekiAnlamlar = op.onceki_anlamlar;
       }
       // ÇAKIŞMA TABANI: bekleyen eski işlemin tabanı KAZANIR — kullanıcı düzenlemeye
       // o sürümü görerek başladı; birleşen ara yazımlar sunucuya hiç gitmedi.
@@ -166,6 +174,10 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
       if (kosul !== undefined) yeni.kosul = kosul;
       if (ornek) yeni.ornek = ornek;
       if (terimTuru !== undefined) yeni.terim_turu = terimTuru;
+      if (anlamlar !== undefined) {
+        yeni.anlamlar = anlamlar;
+        if (oncekiAnlamlar !== undefined) yeni.onceki_anlamlar = oncekiAnlamlar;
+      }
     } else if (alanlar.tur === "geri") {
       yeni.kayit = alanlar.kayit;
     }
@@ -189,6 +201,18 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
       if (op.slug === slug && anahtarla(op.source) === anahtar) son = op;
     }
     return son ? son.durum : null;
+  }
+
+  /* Terimin sunucuya ulaşmamış ek anlamları (son işlem kazanır); yoksa null. */
+  function bekleyenAnlamlar(slug, source) {
+    const anahtar = anahtarla(source);
+    let son = null;
+    for (const op of oku().islemler) {
+      if (op.slug !== slug || anahtarla(op.source) !== anahtar) continue;
+      if (op.tur !== "yaz") son = null;
+      else if (op.anlamlar !== undefined) son = op.anlamlar;
+    }
+    return son;
   }
 
   function islemDurumu(id) {
@@ -285,6 +309,13 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
             }
           }
         }
+        if (op.anlamlar !== undefined) {
+          for (const o of d.islemler) {
+            if (o.id > op.id && o.slug === op.slug && anahtarla(o.source) === anahtar && o.onceki_anlamlar) {
+              o.onceki_anlamlar = (yanit.govde && yanit.govde.anlamlar) || op.anlamlar;
+            }
+          }
+        }
         yaz(d);
         sonuc.gonderilen += 1;
         olay("gonderildi", { islem: op, govde: yanit.govde });
@@ -337,6 +368,7 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
   function tabaniYenile(id, surum) {
     guncelle(id, (o) => {
       o.taban_surum = surum;
+      if (o.onceki_anlamlar) o.onceki_anlamlar = (o.hata && o.hata.guncel && o.hata.guncel.anlamlar) || [];
       o.durum = "bekliyor";
       delete o.hata;
     });
@@ -352,6 +384,7 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
     ekle,
     islemler,
     kaynakDurumu,
+    bekleyenAnlamlar,
     islemDurumu,
     bindir,
     bosalt,

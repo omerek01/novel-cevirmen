@@ -104,7 +104,8 @@ def test_alternatif_yazim_ve_ek_anlam_panelden_eklenir(sayfa):
     expect(sayfa.locator("#terimDurum")).to_contain_text("alanı boş")
     satir.locator(".terim-anlam-kosul").fill("gündelik ünlem")
     sayfa.locator("#terimKaydet").click()
-    expect(sayfa.locator("#terimEkDurum")).to_contain_text("sunucuya kaydedildi")
+    expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi")
+    expect(sayfa.locator("#terimEkDurum")).to_be_empty()
     veri = js_bekle(sayfa, SOZLUK)
     ek = veri["ekler"]["Great"]
     assert ek["yazimlar"] == ["Grate"]
@@ -308,8 +309,10 @@ def test_duzenle_ile_kaynagi_tekile_cevirmek_kokeni_korur(sayfa):
     from core import glossary
 
     tohum.kitap()
-    glossary.merge_terms(SLUG, {"Chaos Beings": "Kaos Varlıkları"}, "auto", 1,
-                         {"Chaos Beings": "The Chaos Beings swarmed the gate."})
+    # İkinci bölüm şart: görülme eşiği (9edb857) tek bölümde önerilen adayı incelemeye almaz.
+    for bolum in (1, 2):
+        glossary.merge_terms(SLUG, {"Chaos Beings": "Kaos Varlıkları"}, "auto", bolum,
+                             {"Chaos Beings": "The Chaos Beings swarmed the gate."})
     _sozluge_git(sayfa)
     kutu = sayfa.locator("#glossReviewBox")
     kutu.locator("summary").click()
@@ -427,3 +430,26 @@ def test_kosul_onerisi_satirinda_kitaba_bak(sayfa):
     expect(sayfa.locator("#terimPaneli")).to_be_visible()
     expect(sayfa.locator("#terimDurum")).to_have_text("Kitapta yeni bir anlam bulunmadı.")
     assert istekler and istekler[0]["source"] == "Great"
+
+
+def test_onayli_kaydin_celiski_kartinda_reddet_yok_dogru_kapatir(sayfa):
+    """Reddet kaydı SİLER; onaylanmış kayıtta yalnız Doğru ve Düzenle sunulur."""
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Blessing of Dusk": "Alacakaranlık Kutsaması", "Blessing Dusk": "Alacakaranlık Lütfu"})
+    conn = glossary._connect()
+    conn.execute("UPDATE glossary SET inceleme = 'onaylandi'")
+    conn.commit()
+    conn.close()
+    _sozluge_git(sayfa)
+    kutu = sayfa.locator("#glossReviewBox")
+    kutu.locator("summary").first.click()
+    kart = kutu.locator(".inceleme-kart")
+    expect(kart).to_have_count(1)
+    expect(kart).to_contain_text("ÇELİŞEN AD")
+    expect(kart).to_contain_text("Alacakaranlık Kutsaması")
+    expect(kart.get_by_role("button", name="Reddet")).to_have_count(0)
+    kart.get_by_role("button", name="Doğru").click()
+    expect(kart).to_have_count(0)
+    assert not glossary.inceleme_listesi(SLUG)

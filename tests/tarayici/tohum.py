@@ -20,7 +20,7 @@ TABLOLAR = (
     # Karakter defteri çıkarımı ve varlık grafiği.
     "defter_iddia", "defter_isleme", "defter_hitap_karar", "varlik_bag", "varlik_deger",
     # Anlam nöbeti (kartlar ve kullanım sayımı).
-    "anlam_nobeti", "sozluk_kullanim",
+    "anlam_nobeti", "sozluk_kullanim", "sozluk_celiski_kabul",
 )
 
 TR = [

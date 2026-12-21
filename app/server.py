@@ -257,6 +257,16 @@ class RetranslateRequest(BaseModel):
     urls: list[str]  # yeniden çevrilecek, bu kitabın ÇEVRİLMİŞ bölümleri
 
 
+class GlossaryAnlam(BaseModel):
+    target: str
+    kosul: str
+    # Ek anlam bir varlığın ADI mı (grafikte ikinci düğüm + geçiş sınıflayıcısı)?
+    # Prompt'a girmez; verilmezse eski davranış (yalnız koşullu karşılık).
+    ad_mi: bool = False
+    etiket: str | None = None
+    ilk_bolum: int | None = None
+
+
 class GlossaryTerm(BaseModel):
     source: str
     target: str | None = None
@@ -275,6 +285,10 @@ class GlossaryTerm(BaseModel):
     # TÜR (kisi/yer/orgut/rutbe/yetenek/nesne/diger): yalnız saklama ve süzme,
     # prompt'a girmez. None = dokunma.
     tur: str | None = None
+    # EK ANLAMLAR koşulla aynı işlemde yazılır. None = dokunma. `onceki_anlamlar`: okurun
+    # düzenlemeye başlarken gördüğü liste; sunucudaki farklıysa 409.
+    anlamlar: list[GlossaryAnlam] | None = None
+    onceki_anlamlar: list[dict] | None = None
 
 
 class GlossaryYazim(BaseModel):
@@ -287,16 +301,6 @@ class GlossaryKaynak(BaseModel):
     source: str
     yeni: str
     taban_surum: int | None = None
-
-
-class GlossaryAnlam(BaseModel):
-    target: str
-    kosul: str
-    # Ek anlam bir varlığın ADI mı (grafikte ikinci düğüm + geçiş sınıflayıcısı)?
-    # Prompt'a girmez; verilmezse eski davranış (yalnız koşullu karşılık).
-    ad_mi: bool = False
-    etiket: str | None = None
-    ilk_bolum: int | None = None
 
 
 class GlossaryAnlamlar(BaseModel):
@@ -312,6 +316,7 @@ class GlossaryKarar(BaseModel):
     source: str
     karar: str  # onayla | reddet
     taban_surum: int | None = None
+    celiski: str | None = None  # onayla: kartta görünen ad çelişkisinin anahtarı
 
 
 class ProfilKarar(BaseModel):
@@ -367,6 +372,7 @@ class AnlamOnerisiIstegi(BaseModel):
     source: str
     target: str | None = None  # yeni terimde okurun yazdığı ya da önerilen karşılık
     paragraf: str | None = None  # okurken eklendiği İngilizce paragraf
+    kosul: str | None = None  # verilirse kitaba bakılmaz, bu koşul anlam satırlarına bölünür
 
 
 class GlossarySuggestRequest(BaseModel):
@@ -887,15 +893,23 @@ def set_book_glossary(slug: str, term: GlossaryTerm, spoiler: bool = Query(False
     # arada yarım bir kayıt demekti. KOŞUL yalnız ALANI GÖNDERİLDİĞİNDE yazılır —
     # okuyucunun çevrimdışı kuyruğu çoğu zaman {source, target} gönderiyor.
     onceki = _kayit(slug, term.source)
+    konum = _okuma_konumu(slug)
     try:
-        kayit = glossary.terimi_yaz(
+        glossary.terimi_yaz(
             slug, term.source, term.target,
             kosul=glossary.KORU if term.kosul is None else term.kosul,
             taban_surum=term.taban_surum,
             tur=term.tur,
+            anlamlar=None if term.anlamlar is None else [a.model_dump() for a in term.anlamlar],
+            onceki_anlamlar=term.onceki_anlamlar, konum=konum,
         )
     except glossary.SurumCakismasi as exc:
+        if exc.guncel and term.anlamlar is not None:
+            # Okur iki listeyi yan yana görsün; "Benimkini yaz" da bunu taban alır.
+            exc.guncel = {**exc.guncel, "anlamlar": _gorunur_ek(slug, exc.guncel, spoiler)}
         raise _surum_cakismasi(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     # Karşılık değiştiyse eski bölümler de güncellensin (arka planda, ücretsiz).
     sonraki = _kayit(slug, term.source)
     if onceki and sonraki and onceki.get("target") != sonraki.get("target"):
@@ -904,12 +918,13 @@ def set_book_glossary(slug: str, term: GlossaryTerm, spoiler: bool = Query(False
         glossary.ornek_doldur(slug, term.source, term.ornek.kaynak_cumle, term.ornek.bolum)
     if term.kosul:
         # Elle yazılan koşul YAZANIN okuma konumundaki bilgiyle yazılmıştır.
-        glossary.alan_kokeni_yaz(slug, term.source, "kosul", _okuma_konumu(slug))
-        kayit = _kayit(slug, term.source) or kayit
+        glossary.alan_kokeni_yaz(slug, term.source, "kosul", konum)
+    kayit = _kayit(slug, term.source)
     return {
         **_gorunur_terimler(slug, spoiler),
         # İstemci bir sonraki düzenlemenin tabanını buradan alır.
-        "kayit": kayit,
+        "kayit": _gorunur_kayit(slug, term.source, spoiler),
+        **({"anlamlar": _gorunur_ek(slug, kayit, spoiler)} if kayit and term.anlamlar is not None else {}),
     }
 
 
@@ -936,6 +951,18 @@ def _kayit(slug: str, source: str) -> dict | None:
     return glossary.kayit_bul(slug, source)
 
 
+def _gorunur_kayit(slug: str, source: str, spoiler: bool) -> dict | None:
+    """Yazma yanıtının kaydı, GET ile aynı süzgeçten: gizli koşul sızmasın, panel de
+    koşulun gizli olduğunu (`gizli_alanlar`) bilmeye devam etsin."""
+    kayit = _kayit(slug, source)
+    return glossary.gorunur_satir(kayit, None if spoiler else _okuma_konumu(slug)) if kayit else None
+
+
+def _gorunur_ek(slug: str, kayit: dict, spoiler: bool) -> list[dict]:
+    return glossary.gorunur_anlamlar(glossary.ek_anlamlar(library.resolve_slug(slug), kayit["kimlik"]),
+                                     None if spoiler else _okuma_konumu(slug))
+
+
 @app.post("/api/book/{slug}/glossary/kaynak")
 def rename_glossary_source(slug: str, req: GlossaryKaynak) -> dict:
     """Kaydın kaynak adını değiştir (Chaos Beings -> Chaos Being); kayıt aynı kalır:
@@ -952,7 +979,7 @@ def rename_glossary_source(slug: str, req: GlossaryKaynak) -> dict:
 
 
 @app.post("/api/book/{slug}/glossary/yazim")
-def add_glossary_spelling(slug: str, req: GlossaryYazim) -> dict:
+def add_glossary_spelling(slug: str, req: GlossaryYazim, spoiler: bool = Query(False)) -> dict:
     """Onaylı alternatif yazım ekle (aynı varlığın kaynak sitedeki öteki yazımı)."""
     ayri = _kayit(slug, req.yazim)  # yazım ayrı bir kayıtsa ekleme onu siler
     try:
@@ -963,7 +990,7 @@ def add_glossary_spelling(slug: str, req: GlossaryYazim) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if yazimlar is None:
         raise _kayit_bulunamadi()
-    kayit = _kayit(slug, req.source)
+    kayit = _gorunur_kayit(slug, req.source, spoiler)
     silinen = ayri["source"] if ayri and kayit and ayri["kimlik"] != kayit["kimlik"] else None
     return {"yazimlar": yazimlar, "kayit": kayit, "silinen": silinen}
 
@@ -971,7 +998,7 @@ def add_glossary_spelling(slug: str, req: GlossaryYazim) -> dict:
 @app.delete("/api/book/{slug}/glossary/yazim")
 def delete_glossary_spelling(
     slug: str, source: str = Query(...), yazim: str = Query(...),
-    taban_surum: int | None = Query(None),
+    taban_surum: int | None = Query(None), spoiler: bool = Query(False),
 ) -> dict:
     try:
         yazimlar = glossary.yazim_sil(slug, source, yazim, taban_surum=taban_surum)
@@ -979,37 +1006,28 @@ def delete_glossary_spelling(
         raise _surum_cakismasi(exc) from exc
     if yazimlar is None:
         raise _kayit_bulunamadi()
-    return {"yazimlar": yazimlar, "kayit": _kayit(slug, source)}
+    return {"yazimlar": yazimlar, "kayit": _gorunur_kayit(slug, source, spoiler)}
 
 
 @app.put("/api/book/{slug}/glossary/anlamlar")
-def set_glossary_senses(slug: str, req: GlossaryAnlamlar) -> dict:
-    """Kaydın EK anlamlarını (2., 3. …) tümüyle değiştir; her birinin koşulu zorunlu."""
+def set_glossary_senses(slug: str, req: GlossaryAnlamlar, spoiler: bool = Query(False)) -> dict:
+    """Kaydın EK anlamlarını (2., 3. …) tümüyle değiştir; her birinin koşulu zorunlu.
+    Panel artık `POST glossary` ile koşulla birlikte yazıyor; bu uç eski açık sekmeler için durur."""
     # Köken: koşul/tanımla AYNI kural — elle yazılan ek anlam yazanın okuma konumunu alır
     # (`_okuma_konumu`). Eksikti: `ilk_bolum` None kalınca spoiler süzgeci anlamı gizliyor,
     # kullanıcı "Sunucuya kaydedildi" görüp eklediği anlamı listede bulamıyordu.
     konum = _okuma_konumu(slug)
-    if req.onceki is not None:
-        kayit = _kayit(slug, req.source)
-        if kayit:
-            ciftler = lambda xs: sorted(((a.get("target") or "").strip(), (a.get("kosul") or "").strip()) for a in xs)  # noqa: E731
-            mevcut = glossary.ek_anlamlar(library.resolve_slug(slug), kayit["kimlik"])
-            gorunen = [a for a in mevcut if a.get("ilk_bolum") is not None and a["ilk_bolum"] <= konum]
-            if ciftler(req.onceki) not in (ciftler(mevcut), ciftler(gorunen)):
-                raise HTTPException(status_code=409, detail="Ek anlamlar başka bir cihazda değişti.")
-    liste = [a.model_dump() for a in req.anlamlar]
-    for a in liste:
-        if a.get("ilk_bolum") is None:
-            a["ilk_bolum"] = konum
     try:
-        anlamlar = glossary.anlamlari_yaz(slug, req.source, liste, taban_surum=req.taban_surum)
+        anlamlar = glossary.anlamlari_yaz(slug, req.source, [a.model_dump() for a in req.anlamlar],
+                                          taban_surum=req.taban_surum, onceki=req.onceki, konum=konum)
     except glossary.SurumCakismasi as exc:
         raise _surum_cakismasi(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if anlamlar is None:
         raise _kayit_bulunamadi()
-    return {"anlamlar": anlamlar, "kayit": _kayit(slug, req.source)}
+    return {"anlamlar": glossary.gorunur_anlamlar(anlamlar, None if spoiler else konum),
+            "kayit": _gorunur_kayit(slug, req.source, spoiler)}
 
 
 @app.get("/api/book/{slug}/glossary/uyari")
@@ -1046,16 +1064,16 @@ def glossary_review(
     # burada görünüyor, Düzenle paneli (süzülmüş sözlük) onu bulamayıp "kayıt yok" diyordu.
     etkin = _okur_bolumu(slug, None, spoiler)
     liste = [x for x in liste if not glossary.gelecekte_mi(x, etkin)]
-    # Nöbet kartı okurun gelmediği bölümdeyse düşer; başka nedeni kalmayan kayıt listeden çıkar.
+    # Nöbet ya da çelişki kartı okurun gelmediği bölümden söz ediyorsa düşer; başka nedeni kalmayan kayıt listeden çıkar.
     if etkin is not None:
         for x in liste:
             x["nedenler"] = [n for n in x["nedenler"]
-                             if n["tur"] not in _NOBET_TURLERI or (n.get("bolum") or 0) <= etkin]
+                             if n["tur"] not in _BOLUMLU_TURLER or (n.get("bolum") or 0) <= etkin]
         liste = [x for x in liste if x["nedenler"]]
     return {"liste": liste, "red": glossary.red_listesi(canonical), "guncelleniyor": guncelleniyor}
 
 
-_NOBET_TURLERI = ("yeni_anlam", "iki_anlam")
+_BOLUMLU_TURLER = ("yeni_anlam", "iki_anlam", "ad_celiskisi")
 
 
 class AnlamKarariIstegi(BaseModel):
@@ -1087,7 +1105,7 @@ def glossary_review_decision(slug: str, req: GlossaryKarar) -> dict:
     # okuma ucu kanoniği kullanırken karar ucu kullanmıyordu: liste görünür, karar 404.
     slug = library.resolve_slug(slug)
     if req.karar == "onayla":
-        if not glossary.onayla(slug, req.source):
+        if not glossary.onayla(slug, req.source, celiski=req.celiski):
             raise _kayit_bulunamadi()
         return {"ok": True}
     if req.karar == "reddet":
@@ -1407,6 +1425,8 @@ def glossary_anlam_onerisi(slug: str, req: AnlamOnerisiIstegi) -> dict:
         raise HTTPException(status_code=400, detail="Karşılık bilinmiyor: önce karşılığı yaz.")
     kaynak = kayit["source"] if kayit else req.source.strip()
     try:
+        if (req.kosul or "").strip():
+            return anlam_onerisi.kosulu_bol(kaynak, hedef, req.kosul.strip())
         sonuc = anlam_onerisi.oner(canonical, kaynak, hedef, okunan=req.paragraf or "",
                                    son_bolum=_okuma_konumu(canonical))  # 0 = okunmamış kitap: örnek yok
     except TranslateError as exc:

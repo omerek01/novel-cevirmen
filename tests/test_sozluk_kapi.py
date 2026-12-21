@@ -160,6 +160,91 @@ def test_kalip_tutarsizligi_azinlik_bicimi_isaretler():
     assert set(sonuc) == {"Dormant Ability", "Mirror Beast"}
 
 
+# ---------- aynı ad iki kayıtta farklı çevrilmiş ----------
+def _celisen(*ciftler):
+    return [set(g["kaynaklar"]) for g in sozluk_kapi.ad_celiskileri([_m(k, h) for k, h in ciftler])]
+
+
+def test_ad_celiskisi_ayni_adin_iki_ayri_cevirisini_bulur():
+    assert _celisen(
+        ("Hollows of the First Rib", "Birinci Kaburga Çukurları"), ("First Rib Hollow", "Birinci Kaburga Oyuğu"),
+        ("Blessing of Dusk", "Alacakaranlık Kutsaması"), ("Blessing Dusk", "Alacakaranlık Lütfu"),
+        ("Prince of War", "Savaş Prensi"), ("Princes of War", "Savaş Prensesi"),
+    ) == [{"Hollows of the First Rib", "First Rib Hollow"}, {"Blessing of Dusk", "Blessing Dusk"},
+          {"Prince of War", "Princes of War"}]
+
+
+def test_ad_celiskisi_cogul_ek_ve_dizilis_farkini_isaretlemez():
+    """Canlı sözlükteki meşru çiftler (2026-12-21): yalnız çoğul, ek ya da sözcük sırası farkı."""
+    assert _celisen(
+        ("Gate of Shadow", "Gölge Geçidi"), ("Gates of Shadow", "Gölge Geçitleri"),
+        ("God of Shadows", "Gölgelerin Tanrısı"), ("Shadow God", "Gölge Tanrısı"),
+        ("Estuary Key", "Nehir Ağzı Anahtarı"), ("Key of the Estuary", "Nehir Ağzı'nın Anahtarı"),
+        ("King of Swords", "Kılıçların Kralı"), ("Sword King", "Kılıç Kralı"),
+        ("Lord Shadow", "Lord Gölge"), ("Shadow Lord", "Gölge Lordu"),
+        ("Memory Enchantment", "Anı Efsunu"), ("Memory Enchantments", "Anı Efsunları"),
+        ("Son of Night", "Gecenin Oğlu"), ("Sons of Night", "Gecenin Oğulları"),
+        ("Soul Arrow", "Ruh Oku"), ("Soul Arrows", "Ruh Okları"),
+        ("God of Water", "Suyun Tanrısı"), ("Water God", "Su Tanrısı"),
+        ("sleeping pod", "uyku kapsülü"), ("sleeping pods", "uyku kapsülleri"),
+        ("Sleeping Pod", "Uyku Kapsülü"),
+    ) == []
+
+
+def test_ad_celiskisi_onayli_kayitta_da_tek_kart_dogru_deyince_bir_daha_cikmaz():
+    glossary.set_term(KITAP, "Blessing of Dusk", "Alacakaranlık Kutsaması")
+    glossary.set_term(KITAP, "Blessing Dusk", "Alacakaranlık Lütfu")
+    glossary.onayla(KITAP, "Blessing of Dusk")
+    glossary.onayla(KITAP, "Blessing Dusk")
+
+    def kartlar():
+        return [(x["source"], n) for x in glossary.inceleme_listesi(KITAP) for n in x["nedenler"]
+                if n["tur"] == sozluk_kapi.AD_CELISKISI]
+
+    (kaynak, neden), = kartlar()
+    assert kaynak == "Blessing Dusk" and "Alacakaranlık Kutsaması" in neden["aciklama"]
+    # Okurun GÖRMEDİĞİ çelişki kabul edilmiş sayılmaz: yalnız kartın yolladığı anahtar kapatır.
+    glossary.onayla(KITAP, "Blessing of Dusk")
+    assert len(kartlar()) == 1
+    assert glossary.onayla(KITAP, kaynak, celiski=neden["anahtar"])
+    assert kartlar() == []
+    # Karşılık değişince yeni bir çelişkidir.
+    glossary.set_term(KITAP, "Blessing Dusk", "Alacakaranlık Bereketi")
+    assert len(kartlar()) == 1
+
+
+def test_ad_celiskisi_onaysiz_kaydin_kartinda_gorunur_tutulan_kayit_sayilmaz():
+    glossary.set_term(KITAP, "Hollows of the First Rib", "Birinci Kaburga Çukurları")
+    glossary.onayla(KITAP, "Hollows of the First Rib")
+    glossary.set_term(KITAP, "First Rib Hollow", "Birinci Kaburga Oyuğu")
+    liste = {x["source"]: [n["tur"] for n in x["nedenler"]] for x in glossary.inceleme_listesi(KITAP)}
+    assert sozluk_kapi.AD_CELISKISI in liste["First Rib Hollow"]
+    assert "Hollows of the First Rib" not in liste
+    conn = glossary._connect()
+    conn.execute("UPDATE glossary SET durum = ? WHERE source = 'First Rib Hollow'", (glossary.TUTULDU,))
+    conn.commit()
+    conn.close()
+    assert sozluk_kapi.AD_CELISKISI not in [n["tur"] for x in glossary.inceleme_listesi(KITAP) for n in x["nedenler"]]
+
+
+def test_ad_celiskisi_okurun_gelmedigi_bolumdeki_kaydi_soylemez():
+    from fastapi.testclient import TestClient
+
+    import server
+    from core import library
+
+    glossary.set_term(KITAP, "Blessing of Dusk", "Alacakaranlık Kutsaması")
+    glossary.set_term(KITAP, "Blessing Dusk", "Alacakaranlık Lütfu")
+    conn = glossary._connect()
+    conn.execute("UPDATE glossary SET first_chapter = CASE source WHEN 'Blessing Dusk' THEN 9 ELSE 1 END")
+    conn.commit()
+    conn.close()
+    library.upsert_book(KITAP, "Kitap", f"https://y/{KITAP}/2", "2", 2)
+    uc = f"/api/book/{KITAP}/glossary/review"
+    assert "Lütfu" not in TestClient(server.app).get(uc).text
+    assert "Lütfu" in TestClient(server.app).get(uc + "?spoiler=true").text
+
+
 # ---------- sözlüğe bağlantı ----------
 def test_kapiya_takilan_aday_tutulur_prompta_girmez():
     eklenen = glossary.merge_terms(KITAP, {"Weaver": "Weaver’s", "Abyss": "Uçurum"}, "auto", 5)

@@ -48,6 +48,7 @@ const NEDEN_ETIKETI = {
   yasak_karsilik: "YASAK",
   politika: "POLİTİKA",
   kalip_tutarsizligi: "KALIP",
+  ad_celiskisi: "ÇELİŞEN AD",
   ihlal_suphesi: "MODELLER UYMUYOR",
   karsilik_suphesi: "FARKLI KARŞILIK",
   dogrulama: "DOĞRULAMA",
@@ -542,10 +543,11 @@ function satir(slug, x) {
   // Yalnız nöbet nedeni taşıyan kartta Doğru/Reddet YOK: Reddet kaydı siler, kayıt ise çoğunlukla
   // onaylı ya da elle yazılmış; karar nöbet bloğundaki Ekle/Gerek yok'tur.
   if (!x.nedenler.every((n) => NOBET.has(n.tur))) {
-    eylem.append(
-      dugme("Doğru", () => karar(slug, x, "onayla", kart), "pill"),
-      dugme("Reddet", () => karar(slug, x, "reddet", kart), "pill terim-sil")
-    );
+    eylem.append(dugme("Doğru", () => karar(slug, x, "onayla", kart), "pill"));
+    // Onaylı kayıt buraya yalnız ad çelişkisiyle düşer; Reddet onu sözlükten silerdi.
+    if (x.inceleme !== "onaylandi") {
+      eylem.append(dugme("Reddet", () => karar(slug, x, "reddet", kart), "pill terim-sil"));
+    }
   }
   eylem.append(dugme("Düzenle", () => terimPaneliAc({ slug, source: x.source }), "pill"));
   // İki karşılık / sıradan sözcük şüphesinde model kitaptan anlamları önersin.
@@ -686,6 +688,8 @@ function izle(slug, satir, durumMetni, baslat, durdur, oto, elle = false) {
 
 async function karar(slug, x, tur, kart) {
   const govde = { source: x.source, karar: tur };
+  // Yalnız okurun GÖRDÜĞÜ çelişki kapanır.
+  if (tur === "onayla") govde.celiski = x.nedenler?.find((n) => n.tur === "ad_celiskisi")?.anahtar;
   // Taban sürüm İNCELEME satırının kendi sürümüdür: sözlük ekranının satırı (glossRows)
   // tazelenmemiş olabiliyordu ve her denemede 409 dönüyordu.
   const surum = Number.isFinite(x.surum) ? x.surum : (glossRows[x.source] || {}).surum;
