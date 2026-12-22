@@ -131,3 +131,85 @@ def test_sirada_beklerken_iptal_edilen_istek_gonderilmez(calistir, monkeypatch):
     with pytest.raises(api_durum.Iptal):
         translate._abonelik_uret(OPUS, "metin", "sistem", 100)
     assert not cagrilar
+
+
+NEON = "abonelik/gemini-4-neon"
+
+
+@pytest.fixture
+def agy(calistir, monkeypatch, tmp_path):
+    ayar = tmp_path / "settings.json"
+    ayar.write_text(json.dumps({"permissions": {"deny": sorted(translate._AGY_YASAKLARI)}}), encoding="utf-8")
+    asil = translate.os.path.expanduser
+    monkeypatch.setattr(translate.os.path, "expanduser",
+                        lambda y: y.replace("~/.gemini/antigravity-cli", str(tmp_path))
+                        .replace("~/.gemini", str(tmp_path)) if ".gemini" in y else asil(y))
+    monkeypatch.setenv("GEMINI_API_KEY", "ucretli")
+
+    def kur(yanit=None, **ek):
+        return calistir(yanit, **({"status": "SUCCESS", "response": '```json\n{"a": 1}\n```',
+                                   "usage": {"input_tokens": 7, "output_tokens": 3}} | ek))
+    kur.ayar = ayar
+    return kur
+
+
+def _neon():
+    return translate._generate_with_fallback(None, translate.zincir_kur(NEON), "metin", "sistem")
+
+
+def test_gemini_aboneligi_yedeksiz_ve_api_anahtarsiz_calisir(agy):
+    cagrilar = agy()
+    yanit, model = _neon()
+    assert (yanit.text, yanit.finish_reason, model) == ('{"a": 1}', "STOP", NEON)
+    assert translate._token_sayilari(yanit) == (7, 3)
+    komut, kw = cagrilar[0]
+    assert komut[komut.index("--model") + 1] == "gemini-4-neon-medium" and kw["input"] == "sistem\n\nmetin"
+    assert komut[komut.index("--agent") + 1] == "ceviri"
+    ajan = (agy.ayar.parent / "config/agents/ceviri/agent.md").read_text(encoding="utf-8")
+    assert "tools: []" in ajan and "excludeDefaultComponents: true" in ajan
+    assert not {"ucretli", "abone"} & set(kw["env"].values()) and kw["env"]["SSH_CONNECTION"]
+    assert translate.motor_adi(NEON) == "gemini" and translate.motor_adi(OPUS) == "claude"
+
+
+@pytest.mark.parametrize("ayar", [
+    "{}", "bozuk", '{"permissions": {"deny": ["command(*)"]}}',
+    json.dumps({"permissions": {"deny": sorted(translate._AGY_YASAKLARI), "allow": ["command(ls)"]}})])
+def test_arac_yasagi_eksikse_gemini_calismaz(agy, ayar):
+    cagrilar = agy()
+    agy.ayar.write_text(ayar, encoding="utf-8")
+    with pytest.raises(translate.TranslateError, match="araç yasağı"):
+        _neon()
+    assert not cagrilar
+
+
+@pytest.mark.parametrize("ek, mesaj", [
+    ({"status": "ERROR", "error": "quota exhausted, resets 5pm"}, "resets 5pm"),
+    ({"denied_actions": [{"action": "command"}]}, "araç kullanmaya"),
+    ({"response": '```json\n{"translation": "[[1]] Bir. [[2]] Yarım kal'}, "yarıda kesildi")])
+def test_gemini_hatasi_tek_istekte_gorunur(agy, ek, mesaj):
+    cagrilar = agy(**ek)
+    with pytest.raises(translate.TranslateError, match=mesaj):
+        _neon()
+    assert len(cagrilar) == 1
+
+
+def test_gemini_yalniz_kendi_sohbet_kaydini_siler(agy, tmp_path):
+    kimlik = "4acf0ec8-479b-4a59-968a-302bb0dae931"
+    for ad in (kimlik, "baska"):
+        (tmp_path / "brain" / ad).mkdir(parents=True)
+        (tmp_path / "conversations").mkdir(exist_ok=True)
+        (tmp_path / "conversations" / f"{ad}.db").write_text("x")
+    agy(conversation_id=kimlik)
+    _neon()
+    assert [y.name for y in (tmp_path / "brain").iterdir()] == ["baska"]
+    assert [y.name for y in (tmp_path / "conversations").iterdir()] == ["baska.db"]
+    agy(conversation_id="../baska")
+    _neon()
+    assert (tmp_path / "brain" / "baska").exists()
+
+
+def test_gemini_gecici_hatada_yeniden_dener(agy):
+    cagrilar = agy(status="ERROR", error="503 Service Unavailable")
+    with pytest.raises(translate.TranslateError):
+        _neon()
+    assert len(cagrilar) == translate.MAX_RETRIES

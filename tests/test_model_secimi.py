@@ -141,6 +141,8 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "claude-fable-5-2",  # 2026-11-21: ÜCRETLİ, düşünme hep açık
         "abonelik/claude-opus-5-6",  # 2026-12-22: Claude Code, abonelik limitinden
         "abonelik/claude-sonnet-5-6",
+        "abonelik/gemini-4-neon",  # 2026-12-22: Antigravity CLI, Google AI Pro kotasından
+        "abonelik/gemini-helium",
     )
     for m in translate.SECILEBILIR_MODELLER:
         assert m["etiket"] and m["not"], m  # etiket ve ölçüm notu okuyucuya çıkıyor

@@ -9,6 +9,7 @@ sıradaki modele düşülür.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 from types import SimpleNamespace
 import logging
@@ -221,6 +222,22 @@ CLAUDE_MODELLER = {
         "kisa": "Sonnet 5.6",
         "not": "API ücreti yok, Claude limitinden harcar.",
         "abonelik": True,
+    },
+    # Google AI Pro, sunucudaki Antigravity CLI (`agy`) ile (2026-12-22, kullanıcı isteği). Zincir
+    # kuralı Claude aboneliğiyle aynı olduğu için bu tabloda. `agy`: `agy models` listesindeki ad.
+    "abonelik/gemini-4-neon": {
+        "etiket": "Gemini 4 Neon (abonelik)",
+        "kisa": "Gemini 4 Neon",
+        "not": "API ücreti yok, Google AI Pro kotasından harcar. Bir bölümde 72 sn sürdü.",
+        "abonelik": True,
+        "agy": "gemini-4-neon-medium",
+    },
+    "abonelik/gemini-helium": {
+        "etiket": "Gemini Helium (abonelik)",
+        "kisa": "Gemini Helium",
+        "not": "API ücreti yok, Google AI Pro kotasından harcar. Bir bölümde 30 sn sürdü.",
+        "abonelik": True,
+        "agy": "gemini-helium-medium",
     },
 }
 ABONELIK_ONEKI = "abonelik/"
@@ -1368,7 +1385,7 @@ GRUP_BEDROCK = "Bedrock · AWS kredisi (ücretli)"
 GRUP_WAYFINDER = "Wayfinder · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
-GRUP_ABONELIK = "Claude · abonelik limiti"
+GRUP_ABONELIK = "Abonelik · Claude ve Gemini"
 
 
 def _secenek(ad: str, bilgi: dict, grup: str, ucretli: bool = False) -> dict:
@@ -1945,7 +1962,7 @@ def motor_adi(model: str | None) -> str | None:
     # kunye uretmez, ama kural tek yerde dursun diye ayrim burada yapilir.
     def _saglayici(m: str) -> str:
         if _claude_modeli(m):
-            return "claude"
+            return "gemini" if CLAUDE_MODELLER[m].get("agy") else "claude"
         if _nvidia_modeli(m):
             return "nvidia"
         if _sandbase_modeli(m):
@@ -5364,10 +5381,100 @@ def _abonelik_hatasi(mesaj: str) -> _Retryable:
     return hata
 
 
+def _abonelik_programi(ad: str) -> str | None:
+    return shutil.which(ad) or shutil.which(ad, path=os.path.expanduser("~/.local/bin"))
+
+
+def _abonelik_calistir(ad: str, komut: list[str], girdi: str, ek_ortam: dict) -> dict:
+    """Abonelik programını sırayla çalıştırır, JSON yanıtını döndürür."""
+    if choom := shutil.which("choom"):
+        # Bellek biterse çekirdek uygulamayı değil bu süreci kapatsın.
+        komut = [choom, "-n", "1000", "--", *komut]
+    ortam = {a: os.environ[a] for a in _ABONELIK_ORTAMI if a in os.environ} | ek_ortam
+    try:
+        with _ABONELIK_KILIDI:
+            api_durum.iptal_kontrol()  # sırada beklerken iptal edildiyse limitten yemesin
+            surec = subprocess.run(komut, input=girdi, capture_output=True, text=True, encoding="utf-8",
+                                   env=ortam, cwd=tempfile.gettempdir(), timeout=ABONELIK_SURE_SN)
+    except subprocess.TimeoutExpired as exc:
+        raise _abonelik_hatasi(f"{ad} {ABONELIK_SURE_SN // 60} dakikada yanıt vermedi.") from exc
+    try:
+        veri = json.loads(surec.stdout)
+    except ValueError:
+        veri = None
+    if not isinstance(veri, dict):
+        raise _abonelik_hatasi(f"{ad} yanıt vermeden kapandı (çıkış kodu {surec.returncode}).")
+    return veri
+
+
+# Roman metni güvenilmez girdidir: içindeki bir cümle ajana sunucuda dosya okutamasın, komut
+# çalıştıramasın. Yasak `agy` ayarında durur; ayar yoksa Gemini hiç çalıştırılmaz.
+_AGY_YASAKLARI = {f"{arac}(*)" for arac in (
+    "read_file", "write_file", "read_url", "execute_url", "download_url", "command", "mcp")}
+# Yasaklar web aramasını ve alt ajanı kapsamıyor (ölçüldü); bu ajan tanımı araçların tümünü kaldırır.
+_AGY_AJANI = """---
+name: ceviri
+description: Novel Çevirmen için araçsız metin yanıtı
+tools: []
+excludeDefaultComponents: true
+---
+Yalnız iletideki talimata uy ve istenen biçimde yanıt ver.
+"""
+
+
+def _agy_uret(model: str, user: str, system: str) -> _MetinYanit:
+    """Antigravity CLI'yi (`agy`) araçsız, tek yanıtlık çalıştırır; Google AI Pro kotasından harcar."""
+    program = _abonelik_programi("agy")
+    if not program:
+        raise _abonelik_hatasi("Gemini aboneliği bu sunucuda bağlı değil: Antigravity CLI kurulu değil.")
+    try:
+        with open(os.path.expanduser("~/.gemini/antigravity-cli/settings.json"), encoding="utf-8") as f:
+            ayar = json.load(f)
+        izinler = ayar["permissions"]
+        guvenli = (_AGY_YASAKLARI <= set(izinler["deny"]) and not izinler.get("allow")
+                   and not ayar.get("useG1Credits"))
+        ajan = os.path.expanduser("~/.gemini/config/agents/ceviri/agent.md")
+        os.makedirs(os.path.dirname(ajan), exist_ok=True)
+        with open(ajan, "w", encoding="utf-8") as f:
+            f.write(_AGY_AJANI)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        guvenli = False
+    if not guvenli:
+        raise _abonelik_hatasi("Gemini çalıştırılmadı: Antigravity ayarında araç yasağı eksik ya da ek kredi açık.")
+    # Sistem istemi bayrağı yok, ikisi tek metin gider. SSH_CONNECTION: sunucuda anahtarlık yok ve
+    # `agy` giriş dosyasına yalnız SSH oturumunda bakıyor (ölçüldü); servis SSH dışında çalışır.
+    veri = _abonelik_calistir(
+        "Gemini", [program, "--agent", "ceviri", "--model", CLAUDE_MODELLER[model]["agy"],
+                   "--output-format", "json", "--no-server"],
+        f"{system}\n\n{user}", {"SSH_CONNECTION": "127.0.0.1"})
+    # `agy` her isteğin sohbetini diske yazar (~0,6 MB) ve kapatma bayrağı yok: birikmesin.
+    if re.fullmatch(r"[0-9a-f-]{36}", kimlik := str(veri.get("conversation_id") or "")):
+        kok = os.path.expanduser("~/.gemini/antigravity-cli")
+        for ek in ("", "-wal", "-shm"):
+            with contextlib.suppress(OSError):
+                os.remove(f"{kok}/conversations/{kimlik}.db{ek}")
+        shutil.rmtree(f"{kok}/brain/{kimlik}", ignore_errors=True)
+    metin = str(veri.get("response") or "").strip()
+    if veri.get("status") != "SUCCESS":
+        hata = str(veri.get("error") or veri.get("status"))[:200]
+        if re.search(r"\b50[0234]\b|unavailable|overloaded", hata, re.I):
+            raise _KodluHata(503, hata)  # geçici: geri çekilerek yeniden denenir
+        raise _abonelik_hatasi(f"Gemini aboneliği hatası: {hata}")
+    if veri.get("denied_actions"):
+        raise _abonelik_hatasi("Gemini çeviri yerine araç kullanmaya çalıştı; yanıt kaydedilmedi.")
+    metin = re.sub(r"^```(?:json)?\s*|\s*```$", "", metin)
+    # `agy` bitiş nedenini bildirmiyor: kapanmamış JSON kesilmiş yanıttır, kurtarılırsa son kaybolur.
+    if metin[:1] in ("{", "[") and metin[-1:] != {"{": "}", "[": "]"}[metin[0]]:
+        raise _abonelik_hatasi("Gemini'nin yanıtı yarıda kesildi; eksik metin kaydedilmedi.")
+    kullanim_ = veri.get("usage") or {}
+    return _MetinYanit(metin, "STOP", {"prompt_tokens": kullanim_.get("input_tokens") or 0,
+                                       "completion_tokens": kullanim_.get("output_tokens") or 0})
+
+
 def _abonelik_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
     """Claude Code'u (`claude -p`) araçsız, tek yanıtlık çalıştırır; abonelik limitinden harcar."""
     anahtar = abonelik_anahtari()
-    program = shutil.which("claude") or shutil.which("claude", path=os.path.expanduser("~/.local/bin"))
+    program = _abonelik_programi("claude")
     if not anahtar or not program:
         raise _abonelik_hatasi(
             "Claude aboneliği bu sunucuda bağlı değil: "
@@ -5376,28 +5483,12 @@ def _abonelik_uret(model: str, user: str, system: str, max_tokens: int) -> _Meti
     komut = [program, "-p", "--model", model.removeprefix(ABONELIK_ONEKI), "--effort", "medium",
              "--system-prompt", system, "--tools", "", "--safe-mode", "--strict-mcp-config",
              "--no-session-persistence", "--output-format", "json"]
-    if choom := shutil.which("choom"):
-        # Bellek biterse çekirdek uygulamayı değil bu süreci kapatsın.
-        komut = [choom, "-n", "1000", "--", *komut]
-    ortam = {ad: os.environ[ad] for ad in _ABONELIK_ORTAMI if ad in os.environ}
-    ortam |= {ABONELIK_ANAHTAR_ENVI: anahtar, "DISABLE_AUTOUPDATER": "1",
-              # Claude Code kesintide kendisi 11 kez dener (~3 dk); tekrar burada yapılır.
-              "CLAUDE_CODE_MAX_RETRIES": "1",
-              # Düşünme de bu tavandan yer.
-              "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max(max_tokens, 16384))}
-    try:
-        with _ABONELIK_KILIDI:
-            api_durum.iptal_kontrol()  # sırada beklerken iptal edildiyse limitten yemesin
-            surec = subprocess.run(komut, input=user, capture_output=True, text=True, encoding="utf-8",
-                                   env=ortam, cwd=tempfile.gettempdir(), timeout=ABONELIK_SURE_SN)
-    except subprocess.TimeoutExpired as exc:
-        raise _abonelik_hatasi(f"Claude {ABONELIK_SURE_SN // 60} dakikada yanıt vermedi.") from exc
-    try:
-        veri = json.loads(surec.stdout)
-    except ValueError:
-        veri = None
-    if not isinstance(veri, dict):
-        raise _abonelik_hatasi(f"Claude Code yanıt vermeden kapandı (çıkış kodu {surec.returncode}).")
+    veri = _abonelik_calistir("Claude", komut, user, {
+        ABONELIK_ANAHTAR_ENVI: anahtar, "DISABLE_AUTOUPDATER": "1",
+        # Claude Code kesintide kendisi 11 kez dener (~3 dk); tekrar burada yapılır.
+        "CLAUDE_CODE_MAX_RETRIES": "1",
+        # Düşünme de bu tavandan yer.
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max(max_tokens, 16384))})
     metin = str(veri.get("result") or "")
     if veri.get("is_error"):
         kod = veri.get("api_error_status")
@@ -5432,6 +5523,8 @@ def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     zaten onları 400 ile reddediyor. Kopyalamaya çalışmak `TypeError` veriyordu —
     ölçülen vaka, bu entegrasyonun ilk gerçek çağrısı.
     """
+    if CLAUDE_MODELLER[model].get("agy"):
+        return _agy_uret(model, user, system)
     if model.startswith(ABONELIK_ONEKI):
         return _abonelik_uret(model, user, system, max_tokens)
     import anthropic  # tembel: Claude seçilmedikçe bağımlılık yüklenmesin

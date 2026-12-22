@@ -29,6 +29,7 @@ export function modelAdi(ham) {
   if (ad.startsWith("openrouter/")) return `${kisa} (OpenRouter)`; // aynı model Gemini'de de var
   if (ad.startsWith("cloudflare/")) return `${kisa} (Cloudflare)`; // Gemma 4 26B üç yoldan da var
   if (ad.startsWith("bedrock/")) return `${kisa} (Bedrock${onarimli ? ", Gemma onarımlı" : ""})`; // AWS kredisinden
+  if (ad.startsWith("abonelik/")) return `${kisa} (abonelik)`; // aynı model API'den de var
   return ucretli ? `${kisa} (ücretli)` : kisa;
 }
 

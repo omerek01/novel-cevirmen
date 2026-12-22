@@ -14,6 +14,7 @@ test("süre saniye, dakika ve saat olarak okunur yazılır", () => {
 test("ham model kimliği okunur ada döner, ücretli olan işaretlenir", () => {
   assert.equal(modelAdi("vertex/gemini-4-argon"), "4 Argon (ücretli)");
   assert.equal(modelAdi("gemini-3.6-flash"), "3.6 Flash");
+  assert.equal(modelAdi("abonelik/gemini-4-neon"), "4 Neon (abonelik)");
   assert.equal(modelAdi("mistral:mistral-medium-latest"), "Mistral Medium Latest");
   assert.equal(modelAdi("gemma-4-31b-it"), "Gemma 4 31B");
   assert.equal(modelAdi("openrouter/google/gemma-4-31b-it:free"), "Gemma 4 31B (OpenRouter)");

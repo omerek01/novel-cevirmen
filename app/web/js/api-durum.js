@@ -182,7 +182,7 @@ function ozetCiz() {
   satir("Kayıt başlangıcı", `${tarihSaat(v.kayit_baslangici)} (öncesi bilinmiyor)`);
   const not = el("apiNot");
   not.textContent = v.claude_secili
-    ? "Claude seçili: aşağıdaki Gemini havuzu şu an çeviride KULLANILMIYOR."
+    ? "Claude ya da abonelik modeli seçili: aşağıdaki Gemini havuzu şu an çeviride KULLANILMIYOR."
     : "";
   not.hidden = !v.claude_secili;
 }
