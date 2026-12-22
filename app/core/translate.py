@@ -175,6 +175,14 @@ CLAUDE_MODELLER = {
         "not": "ÜCRETLİ ~$0,066/bölüm. Haiku'nun iki katı. Kalitesi ölçülmedi.",
         "dusunme": {"type": "disabled"},
     },
+    # SONNET 5.6 (2026-12-22, kullanıcı isteği). Token fiyatı Sonnet 5 ile aynı ama düşünme
+    # kapatılamaz (`disabled` 400 verir): Fable gibi `thinking` verilmez, efor en düşük.
+    "claude-sonnet-5-6": {
+        "etiket": "Sonnet 5.6",
+        "not": "ÜCRETLİ ~$0,066+/bölüm (Sonnet 5 fiyatı, düşünme hariç). Kalitesi ölçülmedi.",
+        "dusunme": None,
+        "efor": "low",
+    },
     # FABLE 5.2 (2026-11-21, kullanıcı isteği). Düşünme HEP AÇIK: `thinking`
     # verilmez (`disabled` 400). Derinliği yalnız `efor` belirler; düşünme de
     # $40/M çıkış tokenı, o yüzden en düşük düzey. Fiyat 8/40 $ (Sonnet 5'in 4 katı).
@@ -5345,6 +5353,8 @@ def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
         govde["thinking"] = bilgi["dusunme"]
     if bilgi.get("efor"):
         govde["output_config"] = {"effort": bilgi["efor"]}
+        # Düşünme bu tavandan yer; kısa istekler (Öner 512) yanıta yer kalmadan kesilmesin.
+        govde["max_tokens"] = max(max_tokens, 8192)
 
     client = (anthropic.AnthropicBedrockMantle(api_key=anahtar, aws_region="us-east-1")
               if bedrock else anthropic.Anthropic(api_key=anahtar))

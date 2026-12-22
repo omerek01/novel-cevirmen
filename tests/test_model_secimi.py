@@ -137,6 +137,7 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "vertex/gemini-2.5-pro",  # 2026-11-20: ÜCRETLİ; ücretsiz katmanda 404/limit 0
         "claude-haiku-4-5",
         "claude-sonnet-5",
+        "claude-sonnet-5-6",  # 2026-12-22: ÜCRETLİ, düşünme hep açık
         "claude-fable-5-2",  # 2026-11-21: ÜCRETLİ, düşünme hep açık
     )
     for m in translate.SECILEBILIR_MODELLER:
@@ -310,14 +311,32 @@ def _sahte_claude(monkeypatch, stop_reason, metin="yarım çeviri"):
     return gonderilen
 
 
-def test_fable_dusunme_gondermez_efor_dusuk(monkeypatch):
-    """Fable 5.2'de `thinking: disabled` 400 verir; derinlik yalnız eforla iner.
-    Düşünme $40/M çıkış tokenı olarak faturalandığı için efor `low`."""
+@pytest.mark.parametrize("model", ["claude-fable-5-2", "claude-sonnet-5-6"])
+def test_dusunmesi_kapanmayan_claude_yalniz_dusuk_efor_gonderir(monkeypatch, model):
+    """Bu modellerde `thinking: disabled` 400 verir; derinlik yalnız eforla iner.
+    Düşünme çıkış tokenı olarak faturalandığı için efor `low`."""
     govde = _sahte_claude(monkeypatch, "end_turn")
-    yanit = translate._claude_uret("claude-fable-5-2", "u", "s", 32768)
+    yanit = translate._claude_uret(model, "u", "s", 32768)
+    assert govde["model"] == model and govde["max_tokens"] == 32768
     assert "thinking" not in govde
     assert govde["output_config"] == {"effort": "low"}
     assert yanit.text == "yarım çeviri" and yanit.finish_reason == "STOP"
+
+
+@pytest.mark.parametrize("model, tavan", [
+    ("claude-fable-5-2", 8192), ("claude-sonnet-5-6", 8192), ("claude-sonnet-5", 512)])
+def test_dusunen_claude_kisa_istekte_dusunme_payi_alir(monkeypatch, model, tavan):
+    """Düşünme `max_tokens`tan yer: "Öner" 512 tokenla ister, hepsi düşünmeye giderse
+    yanıt boş ya da yarım JSON gelir. Düşünmesi kapalı modelin sınırı değişmez."""
+    govde = _sahte_claude(monkeypatch, "end_turn")
+    translate._claude_uret(model, "u", "s", 512)
+    assert govde["max_tokens"] == tavan
+
+
+def test_secilebilir_claude_modellerinin_fiyati_var():
+    """Fiyatı yazılmayan model maliyet tahmininde 0 $ sayılır (`kullanim._maliyet`)."""
+    claude = {ad for ad in translate.SECILEBILIR_ADLAR if translate._claude_modeli(ad)}
+    assert "claude-sonnet-5-6" in claude and claude <= set(translate.kullanim.FIYAT)
 
 
 def test_claude_reti_yarim_metni_basari_saymaz(monkeypatch):
