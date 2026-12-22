@@ -1819,6 +1819,8 @@ def get_ceviri_modeli() -> dict:
         "kalite_secenekler": translate_mod.kalite_secenekleri(),
         # Paragrafı yeniden yazan model; seçenekler kalite listesiyle aynı. Boş = eski düzen.
         "onarim_secili": settings.get(translate_mod.PARAGRAF_ONARIM_AYAR_ANAHTARI, "") or "",
+        # Türkçe cilalama; seçenekler kalite listesiyle aynı. Boş = çeviri modeli cilalar.
+        "cilalama_secili": settings.get(translate_mod.CILALAMA_AYAR_ANAHTARI, "") or "",
         # Boş = sözlük doğrulamasını çeviri modeli yapar. Kayıtlı ad artık tanınmıyorsa
         # (model kaldırıldı) ekran bunu söyler; sessizce çeviri modeline düşüldüğü görünür.
         "dogrulama_secili": settings.get(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "") or "",
@@ -1852,6 +1854,15 @@ def set_kalite_modeli(req: CeviriModeliRequest) -> dict:
         raise HTTPException(status_code=400, detail="Bilinmeyen kalite modeli.")
     settings.set(translate_mod.KALITE_AYAR_ANAHTARI, req.model)
     return {"kalite_secili": req.model}
+
+
+@app.post("/api/settings/cilalama-modeli")
+def set_cilalama_modeli(req: CeviriModeliRequest) -> dict:
+    """Türkçe cilalama modelini seç; boş ad cilalamayı çeviri modeline geri verir."""
+    if req.model and req.model not in {m["ad"] for m in translate_mod.kalite_secenekleri()}:
+        raise HTTPException(status_code=400, detail="Bilinmeyen cilalama modeli.")
+    settings.set(translate_mod.CILALAMA_AYAR_ANAHTARI, req.model)
+    return {"cilalama_secili": req.model}
 
 
 @app.post("/api/settings/onarim-modeli")

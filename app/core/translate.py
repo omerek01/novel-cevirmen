@@ -1537,6 +1537,17 @@ def paragraf_onarim_modeli_ayarla(ad: str) -> None:
         raise ValueError(ad)
     _ayarlar.set(PARAGRAF_ONARIM_AYAR_ANAHTARI, ad)
 
+
+# Türkçe cilalama modeli (2026-12-22, kullanıcı isteği): boşsa çeviri zinciri kendi metnini cilalar.
+CILALAMA_AYAR_ANAHTARI = "cilalama_modeli"
+
+
+def cilalama_zinciri(models) -> tuple[str, ...]:
+    zincir = _secimli_zincir(CILALAMA_AYAR_ANAHTARI, models)
+    # Abonelik limiti dolunca ücretli modele düşülmesin: cilalama atlanır, çeviri olduğu gibi kalır.
+    return zincir[:1] if zincir and zincir[0].startswith(ABONELIK_ONEKI) else zincir
+
+
 # Anahtar yokluğu TEK yerden anlatılır: mesaj beş ayrı çağrı yerinde kopyalanmıştı ve
 # sağlayıcılar kaldırılınca hepsi "ya da MISTRAL_API_KEY ekleyin" demeye devam ederdi.
 ANAHTAR_YOK_MESAJI = (
@@ -3094,7 +3105,7 @@ def _translate_chapter_impl(
         cilalama_oncesi = list(tr_paras)
         def cilala_uret(user, system, asama):
             with api_durum.baglam(asama=asama):
-                return _izli_uret(client_factory, models, user, system=system,
+                return _izli_uret(client_factory, cilalama_zinciri(models), user, system=system,
                                   max_tokens=MAX_OUTPUT_TOKENS)
         sapma_oncesi = karsilik_sapmasi_paragraflari(glossary, tr_paras, en_paras, kosullar)
         def cilala_ihlalleri(paragraflar):

@@ -24,6 +24,15 @@ satma/yayınlama yok (yasal gri alan). Tasarım gerekçesi: `TASARIM.md`.
 - Sunucuya bakarken ve canlıya alırken `Desktop\Yonetici\.claude\skills\canli-dagitim\SKILL.md` izlenir.
 - Bu kopyada `.venv` yok: `..\..\.venv\Scripts\python.exe`. Bütün testler uzun sürer; dosyalar altı parçaya
   bölünüp aynı anda koşulur (~45 sn). `DURUM.md` ve `progress.md` eskidir.
+- Tarayıcı testleri (`NOVEL_TARAYICI_TEST=1`) üç-dört parçada ~100 sn sürer. Makine çok yüklüyken
+  `test_sozluk_inceleme.py`deki iki test, İncelenecekler listesi 5 sn'de gelmediği için düşebilir; eski sürümde
+  de aynıdır (2026-12-21 ölçüldü). Düşen parçayı tek başına yeniden koş.
+- Sıradaki iş `TODOS.md` "Kalan / sıradaki" başlığında: silinen terim GERİ AL ile ek anlamlarını da getirsin.
+- Shadow Slave sözlük kararı (kullanıcı, 2026-12-22): "Hollow" yer adları **Oyuk** ile çevrilir (Birinci Kaburga
+  Oyuğu, Birinci Kaburga Oyukları, Oyuk Dağı, Büyük Oyuk); "Çukur" kullanılmaz. Princes of War = Savaş Prensleri,
+  Blessing Dusk = Alacakaranlık Kutsaması. Canlı kayıtlar 2026-12-22'de buna göre düzeltildi.
+- Çeviri skill'i `senshinji/claude-translation-skill` incelendi (2026-12-21), kurulmadı: resmî belge çevirisi
+  için. Alınabilecek fikir: çeviriyi iki yönlü denetlemek (uydurulan metin / atlanan metin).
 
 ## Komutlar
 
@@ -1645,6 +1654,12 @@ katlanır; uydurma alıntı yine geçmez).
 `POST /api/settings/yedek-modeli`), boş ya da tanınmıyorsa `ONARIM_YEDEK_VARSAYILAN` = Muse Ember 1.1
 (OpenRouter `:free`). Bedrock kapandığı için Kimi K2.5 (`ONARIM_YEDEK_MODELI`) yalnız seçenek olarak kaldı.
 
+**Cilalama modeli (2026-12-22, kullanıcı isteği):** `translate.cilalama_zinciri(zincir)` seçili modeli öne alır. Ayar
+`cilalama_modeli` (ayarlar ekranı "Türkçe cilalama", `POST /api/settings/cilalama-modeli`, seçenekler
+`kalite_secenekleri()`); boş ya da tanınmıyorsa çeviri zinciri cilalar. Yalnız cilalama aşaması açıkken çalışır.
+Abonelik modeli seçiliyse yedek yoktur: limit dolarsa cilalama atlanır, ücretli modele düşülmez.
+Test `tests/test_ceviri_cilala.py`.
+
 **Paragraf onarım modeli (2026-12-17, kullanıcı isteği):** paragrafı yeniden yazan her yol
 `translate.paragraf_onarim_zinciri(zincir)` ile seçili modeli öne alır: kalite onarımı (`kalite_onarimi`
 aşaması; denetim, doğrulama ve karşılaştırma kalite zincirinde kalır), kalıntı/alfabe/sözlük/karşılık/sayı
@@ -2130,6 +2145,19 @@ Dört kural:
   varsa sessizce kaybolur. (Dosyalar scp ile gittiği için sunucuda CRLF, repoda
   LF — satır sonunu yok saymazsan HER dosya "değişmiş" görünür.)
 (Tailscale ile 7/24 sunucu kurulumu ve sorun giderme).
+
+### Abonelik modelleri (2026-12-22)
+
+`abonelik/…` modelleri API yerine sunucudaki iki programı çalıştırır (`_abonelik_uret`, `_agy_uret`). Yedeksizdir:
+limit dolarsa çeviri durur ve sebebi yazar. Kullanıcı, aboneliğiyle yapılabilen adımlara API ücreti ödemek istemiyor.
+
+- **Claude** (Opus 5.6, Sonnet 5.6): `~/.local/bin/claude`. Anahtar `.env`de `CLAUDE_CODE_OAUTH_TOKEN`, bir yıl
+  geçerli. Yenilemek: bilgisayarda `claude setup-token`, sonra sunucuda `~/claude-bagla.sh`.
+- **Gemini** (4 Neon, Helium): `~/.local/bin/agy`, Google AI Pro. Yeniden giriş: sunucuda `agy login --no-browser`.
+  Kota: `agy usage`. Araç yasağı `~/.gemini/antigravity-cli/settings.json` içindedir; eksikse Gemini çalışmaz.
+  Google şartları `agy`yi "ham model vekili" yapmayı yasaklar; kullanıcı erişimin askıya alınabileceğini bilerek istedi.
+- Windows'un `ssh`i anahtar dosyasını reddeder; giriş için `C:\Program Files\Git\usr\bin\ssh.exe -t` kullanılır.
+- Bellek biterse site kapanmasın diye serviste `OOMPolicy=continue` var (`novel-cevirmen.service.d/oom.conf`).
 
 ## Test yazımı
 

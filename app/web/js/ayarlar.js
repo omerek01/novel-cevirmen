@@ -143,6 +143,12 @@ export function cizKaliteSecim(secenekler, secili) {
     `Kayıtlı kalite modeli (${secili}) artık yok; denetimi çeviri modeli yapıyor.`);
 }
 
+/* Türkçe cilalama: boşsa çeviri modeli kendi metnini cilalar. */
+export function cizCilalamaSecim(secenekler, secili) {
+  cizSecimListesi("cilalamaSecim", "cilalamaNotu", secenekler, secili, "Çeviri modeli",
+    `Kayıtlı cilalama modeli (${secili}) artık yok; cilalamayı çeviri modeli yapıyor.`);
+}
+
 /* Paragraf onarımı: boşsa kalite onarımını kalite modeli, ötekileri çeviri modeli yapar. */
 export function cizOnarimSecim(secenekler, secili) {
   cizSecimListesi("onarimSecim", "onarimNotu", secenekler, secili, "Kalite / çeviri modeli",
@@ -207,6 +213,7 @@ export async function loadModelSecim() {
     const data = await res.json();
     modelSecenekleri = data.secenekler || [];
     cizModelSecim(data.secili);
+    cizCilalamaSecim(data.kalite_secenekler || [], data.cilalama_secili || ""); // aynı liste
     cizKaliteSecim(data.kalite_secenekler || [], data.kalite_secili || "");
     cizOnarimSecim(data.kalite_secenekler || [], data.onarim_secili || ""); // aynı liste
     cizDogrulamaSecim(data.dogrulama_secenekler || [], data.dogrulama_secili || "");
@@ -497,6 +504,22 @@ export function kur() {
     } catch {
       if (onceki) cizModelSecim(onceki.ad); // yazılamadı: gerçeğe geri dön
       setStatus("Model kaydedilemedi — sunucuya ulaşılamadı.");
+    }
+  });
+
+  el("cilalamaSecim")?.addEventListener("change", async (ev) => {
+    try {
+      const res = await fetch("/api/settings/cilalama-modeli", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: ev.target.value }),
+      });
+      if (!res.ok) throw new Error(`sunucu ${res.status}`);
+      el("cilalamaNotu").hidden = true;
+      setStatus("Cilalama modeli seçildi — Türkçe cilalama açıkken yeni çevrilen bölümlerde geçerli.");
+    } catch {
+      setStatus("Cilalama modeli kaydedilemedi — sunucuya ulaşılamadı.");
+      loadModelSecim(); // yazılamadı: gerçeğe geri dön
     }
   });
 

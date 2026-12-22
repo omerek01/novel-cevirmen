@@ -169,3 +169,47 @@ def test_ceviri_akisi_cilalama_oncesini_kaliteye_tasir(monkeypatch):
     assert gorulen == [(["Sunny taş kıyıya sessizce çıktı."], ["Sunny sessizce taş kıyıya çıktı."])]
     assert asamalar.count("kalite_denetimi") == 1
     assert sonuc["translation"] == gorulen[0][0][0]
+
+
+def test_abonelik_limiti_dolunca_cilasiz_metin_kalir_baska_model_denenmez(monkeypatch):
+    translate._ayarlar.set(translate.CILALAMA_AYAR_ANAHTARI, "abonelik/claude-sonnet-5-6")
+    asil, denenen = translate._izli_uret, []
+
+    def uret(f, models, *a, **k):
+        if translate.api_durum.mevcut_baglam().get("asama") == "cilalama":
+            denenen.append(tuple(models))
+            raise translate._abonelik_hatasi("Claude kullanım limiti doldu")
+        return asil(f, models, *a, **k)
+
+    monkeypatch.setattr(translate, "_izli_uret", uret)
+    sonuc, _ = _akis(monkeypatch, "1")
+    assert sonuc["translation"] == "Sunny sessizce taş kıyıya çıktı."
+    assert denenen == [("abonelik/claude-sonnet-5-6",)]
+
+
+def test_secili_cilalama_modeli_yalniz_cilalamayi_yapar(monkeypatch):
+    """2026-12-22: cilalama modeli ayrı seçilir; çeviri kendi zincirinde kalır."""
+    from fastapi.testclient import TestClient
+
+    import server
+
+    c, sonnet = TestClient(server.app), "abonelik/claude-sonnet-5-6"
+    uc, zincir = "/api/settings/cilalama-modeli", ("gemini-3.6-flash",)
+    assert c.get("/api/settings/model").json()["cilalama_secili"] == ""
+    assert translate.cilalama_zinciri(zincir) == zincir
+    assert c.post(uc, json={"model": "uydurma"}).status_code == 400
+    assert c.post(uc, json={"model": sonnet}).json() == {"cilalama_secili": sonnet}
+    assert c.get("/api/settings/model").json()["cilalama_secili"] == sonnet
+
+    gelen = {}
+    asil = translate._izli_uret
+    monkeypatch.setattr(translate, "_izli_uret", lambda f, models, *a, **k: (
+        gelen.setdefault(translate.api_durum.mevcut_baglam().get("asama") or "ceviri", tuple(models)),
+        asil(f, models, *a, **k))[1])
+    _akis(monkeypatch, "1")
+    assert gelen["cilalama"] == (sonnet,)  # abonelik limiti dolunca ücretli modele düşmez
+    assert gelen["ceviri"] == zincir
+    c.post(uc, json={"model": "claude-sonnet-5"})
+    assert translate.cilalama_zinciri(zincir) == ("claude-sonnet-5", *zincir)
+    c.post(uc, json={"model": ""})
+    assert translate.cilalama_zinciri(zincir) == zincir

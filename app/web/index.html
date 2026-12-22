@@ -763,6 +763,10 @@
       <!-- AWS kredisi (/api/settings/aws-kredi): Bedrock çevirileri ve sunucu aynı
            krediden harcar; rakam AWS'nin kendi ölçümü. Anahtar yoksa satır gizli. -->
       <p id="awsKredi" class="gloss-hint aws-kredi" hidden></p>
+      <label for="cilalamaSecim">Türkçe cilalama</label>
+      <!-- Yalnız "Türkçe cilalama" aşaması açıkken çalışır. Seçilmezse çeviri modeli cilalar. -->
+      <select id="cilalamaSecim" class="dogrulama-secim"></select>
+      <p id="cilalamaNotu" class="gloss-hint" hidden></p>
       <span>Kalite denetimi</span>
       <!-- Seçilmezse denetimi çeviri modeli yapar; seçenekler sunucudan gelir. -->
       <select id="kaliteSecim" class="dogrulama-secim" aria-label="Kalite denetimi modeli"></select>
