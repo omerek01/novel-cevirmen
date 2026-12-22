@@ -207,7 +207,9 @@ def _model_etiketi(model: str) -> str:
 
     for s in translate.SECILEBILIR_MODELLER:
         if s["ad"] == model:
-            return f"{s['kisa']} · {'ücretli' if s.get('ucretli') else 'ücretsiz'}"
+            ucret = ("abonelik" if s["grup"] == translate.GRUP_ABONELIK
+                     else "ücretli" if s.get("ucretli") else "ücretsiz")
+            return f"{s['kisa']} · {ucret}"
     kisa = model.split("/")[-1].removeprefix("gemini-").replace("-", " ").title()
     return f"{kisa} · {'ücretli' if '/' in model else 'ücretsiz'}"
 

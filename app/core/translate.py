@@ -14,7 +14,11 @@ from types import SimpleNamespace
 import logging
 import os
 import re
+import shutil
 import sqlite3
+import subprocess
+import tempfile
+import threading
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -202,7 +206,31 @@ CLAUDE_MODELLER = {
         "dusunme": {"type": "disabled"},
         "yalniz_kalite": True,
     },
+    # ABONELİK (2026-12-22, kullanıcı isteği): API yerine sunucudaki Claude Code, kullanıcının
+    # kendi Claude aboneliğiyle. API ücreti yok, planın kullanım limitinden düşer. Claude
+    # kuralları aynen geçerli: yalnız seçilince çalışır, yedeği yoktur.
+    "abonelik/claude-opus-5-6": {
+        "etiket": "Opus 5.6 (abonelik)",
+        "kisa": "Opus 5.6",
+        "not": "API ücreti yok, Claude limitinden harcar. 3 bölüm okundu (kör değil): Gemma'dan "
+               "belirgin iyi, Sonnet 5.6'ya yakın.",
+        "abonelik": True,
+    },
+    "abonelik/claude-sonnet-5-6": {
+        "etiket": "Sonnet 5.6 (abonelik)",
+        "kisa": "Sonnet 5.6",
+        "not": "API ücreti yok, Claude limitinden harcar.",
+        "abonelik": True,
+    },
 }
+ABONELIK_ONEKI = "abonelik/"
+# `claude setup-token` çıktısı; adı Claude Code belirler. Bir yıl geçerli.
+ABONELIK_ANAHTAR_ENVI = "CLAUDE_CODE_OAUTH_TOKEN"
+ABONELIK_SURE_SN = 540
+
+
+def abonelik_anahtari() -> str:
+    return (os.getenv(ABONELIK_ANAHTAR_ENVI) or "").strip()
 
 
 def _claude_modeli(model: str | None) -> bool:
@@ -1340,6 +1368,7 @@ GRUP_BEDROCK = "Bedrock · AWS kredisi (ücretli)"
 GRUP_WAYFINDER = "Wayfinder · ücretsiz"
 GRUP_VERTEX = "Vertex · Cloud kredisi (ücretli)"
 GRUP_CLAUDE = "Claude · ücretli"
+GRUP_ABONELIK = "Claude · abonelik limiti"
 
 
 def _secenek(ad: str, bilgi: dict, grup: str, ucretli: bool = False) -> dict:
@@ -1367,7 +1396,8 @@ SECILEBILIR_MODELLER = (
             if not b.get("yalniz_kalite"))
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items()
-            if not b.get("yalniz_kalite"))
+            if not b.get("yalniz_kalite") and not b.get("abonelik"))
+    + tuple(_secenek(ad, b, GRUP_ABONELIK) for ad, b in CLAUDE_MODELLER.items() if b.get("abonelik"))
 )
 SECILEBILIR_ADLAR = tuple(m["ad"] for m in SECILEBILIR_MODELLER)
 # Ayarın DB anahtarı. Varsayılan, zinciri bugünkü hâlinde bırakan seçimdir —
@@ -1549,7 +1579,7 @@ def anahtar_degiskenleri() -> list[str]:
         + ORCA_ANAHTAR_ENVLERI + COHERE_ANAHTAR_ENVLERI + EXPLABS_ANAHTAR_ENVLERI
         + OPENROUTER_ANAHTAR_ENVLERI + BEDROCK_ANAHTAR_ENVLERI
         + CLOUDFLARE_ANAHTAR_ENVLERI + CLOUDFLARE_HESAP_ENVLERI + OPENAI_ANAHTAR_ENVLERI
-        + (VERTEX_PROJE_ENV,)
+        + (VERTEX_PROJE_ENV, ABONELIK_ANAHTAR_ENVI)
         if (os.getenv(ad) or "").strip()
     ]
 
@@ -1951,6 +1981,7 @@ def ceviri_anahtari_var_mi(api_key: str | None = None) -> bool:
     return (
         bool(gemini_anahtarlari(api_key))
         or bool(claude_anahtari())
+        or bool(abonelik_anahtari())
         or bool(nvidia_anahtari())
         or bool(sandbase_anahtari())
         or bool(orca_anahtari())
@@ -5319,6 +5350,74 @@ class _MetinYanit:
         ) if usage else None
 
 
+# Sunucu 2 GB: her Claude Code süreci yüzlerce MB tutar, aynı anda tek süreç çalışır.
+_ABONELIK_KILIDI = threading.Lock()
+# Alt sürece YALNIZ bunlar geçer. Uygulamanın API anahtarları özellikle dışarıda: Claude Code
+# `ANTHROPIC_API_KEY` görürse aboneliği bırakıp ücretli API'ye geçer.
+_ABONELIK_ORTAMI = ("HOME", "PATH", "LANG", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "TEMP")
+
+
+def _abonelik_hatasi(mesaj: str) -> _Retryable:
+    """Beklemeyle açılmayan hata: tekrarlanmaz, yedek varsa ona geçilir, yoksa okur bunu görür."""
+    hata = _Retryable()
+    hata.acik_mesaj = hata.detay = mesaj
+    return hata
+
+
+def _abonelik_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
+    """Claude Code'u (`claude -p`) araçsız, tek yanıtlık çalıştırır; abonelik limitinden harcar."""
+    anahtar = abonelik_anahtari()
+    program = shutil.which("claude") or shutil.which("claude", path=os.path.expanduser("~/.local/bin"))
+    if not anahtar or not program:
+        raise _abonelik_hatasi(
+            "Claude aboneliği bu sunucuda bağlı değil: "
+            + (f".env dosyasında {ABONELIK_ANAHTAR_ENVI} yok." if not anahtar else "Claude Code kurulu değil.")
+        )
+    komut = [program, "-p", "--model", model.removeprefix(ABONELIK_ONEKI), "--effort", "medium",
+             "--system-prompt", system, "--tools", "", "--safe-mode", "--strict-mcp-config",
+             "--no-session-persistence", "--output-format", "json"]
+    if choom := shutil.which("choom"):
+        # Bellek biterse çekirdek uygulamayı değil bu süreci kapatsın.
+        komut = [choom, "-n", "1000", "--", *komut]
+    ortam = {ad: os.environ[ad] for ad in _ABONELIK_ORTAMI if ad in os.environ}
+    ortam |= {ABONELIK_ANAHTAR_ENVI: anahtar, "DISABLE_AUTOUPDATER": "1",
+              # Claude Code kesintide kendisi 11 kez dener (~3 dk); tekrar burada yapılır.
+              "CLAUDE_CODE_MAX_RETRIES": "1",
+              # Düşünme de bu tavandan yer.
+              "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max(max_tokens, 16384))}
+    try:
+        with _ABONELIK_KILIDI:
+            api_durum.iptal_kontrol()  # sırada beklerken iptal edildiyse limitten yemesin
+            surec = subprocess.run(komut, input=user, capture_output=True, text=True, encoding="utf-8",
+                                   env=ortam, cwd=tempfile.gettempdir(), timeout=ABONELIK_SURE_SN)
+    except subprocess.TimeoutExpired as exc:
+        raise _abonelik_hatasi(f"Claude {ABONELIK_SURE_SN // 60} dakikada yanıt vermedi.") from exc
+    try:
+        veri = json.loads(surec.stdout)
+    except ValueError:
+        veri = None
+    if not isinstance(veri, dict):
+        raise _abonelik_hatasi(f"Claude Code yanıt vermeden kapandı (çıkış kodu {surec.returncode}).")
+    metin = str(veri.get("result") or "")
+    if veri.get("is_error"):
+        kod = veri.get("api_error_status")
+        if kod == 429 or (kod is None and "limit" in metin.lower()):
+            raise _abonelik_hatasi(f"Claude kullanım limiti doldu: {metin[:200]}")
+        if isinstance(kod, int) and kod >= 500:
+            raise _KodluHata(503, str(kod))
+        raise _abonelik_hatasi(f"Claude Code hatası: {metin[:200] or kod}")
+    if (veri.get("num_turns") or 1) > 1:
+        # Tavan dolunca Claude Code devam ister ama `result` yalnız son parçayı taşır (ölçüldü):
+        # kabul edilseydi metnin başı sessizce kaybolurdu.
+        raise _abonelik_hatasi("Claude'un yanıtı çıkış sınırına sığmadı; eksik metin kaydedilmedi.")
+    kullanim_ = veri.get("usage") or {}
+    bitis = veri.get("stop_reason")
+    return _MetinYanit("" if bitis == "refusal" else metin, "STOP" if bitis == "end_turn" else bitis, {
+        "prompt_tokens": sum(kullanim_.get(ad) or 0 for ad in (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
+        "completion_tokens": kullanim_.get("output_tokens") or 0})
+
+
 def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinYanit:
     """Claude ile üret; kullanılan tokenları GÖSTERGE deposuna yazar.
 
@@ -5333,6 +5432,8 @@ def _claude_uret(model: str, user: str, system: str, max_tokens: int) -> _MetinY
     zaten onları 400 ile reddediyor. Kopyalamaya çalışmak `TypeError` veriyordu —
     ölçülen vaka, bu entegrasyonun ilk gerçek çağrısı.
     """
+    if model.startswith(ABONELIK_ONEKI):
+        return _abonelik_uret(model, user, system, max_tokens)
     import anthropic  # tembel: Claude seçilmedikçe bağımlılık yüklenmesin
 
     bedrock = model.startswith(BEDROCK_ONEKI)  # aynı Messages API, AWS kredisinden
@@ -5813,6 +5914,8 @@ def _zincir_hatasi(
     Her dal "kullanıcı bu mesaja uyarsa ne yapar" sorusuyla yazıldı: beklemek
     yalnız GEÇİCİ arızada doğru cevaptır.
     """
+    if mesaj := getattr(last_exc, "acik_mesaj", ""):
+        return TranslateError(mesaj)
     if anahtarsiz and models and not blocked:
         return TranslateError(ANAHTAR_YOK_MESAJI)
     if modelsiz and models and not blocked:

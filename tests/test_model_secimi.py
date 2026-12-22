@@ -139,6 +139,8 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "claude-sonnet-5",
         "claude-sonnet-5-6",  # 2026-12-22: ÜCRETLİ, düşünme hep açık
         "claude-fable-5-2",  # 2026-11-21: ÜCRETLİ, düşünme hep açık
+        "abonelik/claude-opus-5-6",  # 2026-12-22: Claude Code, abonelik limitinden
+        "abonelik/claude-sonnet-5-6",
     )
     for m in translate.SECILEBILIR_MODELLER:
         assert m["etiket"] and m["not"], m  # etiket ve ölçüm notu okuyucuya çıkıyor
@@ -215,7 +217,8 @@ def test_ucretli_modeller_isaretli():
     """Okuyucu ücretliyi ücretsizden AYIRT edebilmeli: rozetsiz bir liste,
     kullanıcının farkında olmadan para harcayan bir model seçmesine yol açardı."""
     ucretli = {m["ad"] for m in translate.SECILEBILIR_MODELLER if m.get("ucretli")}
-    claude = {ad for ad, b in translate.CLAUDE_MODELLER.items() if not b.get("yalniz_kalite")}
+    claude = {ad for ad, b in translate.CLAUDE_MODELLER.items()
+              if not b.get("yalniz_kalite") and not b.get("abonelik")}
     bedrock = {ad for ad, b in translate.BEDROCK_MODELLER.items() if not b.get("yalniz_kalite")}
     assert ucretli == (claude | set(translate.VERTEX_MODELLER) | bedrock
                        | set(translate.OPENROUTER_UCRETLI_MODELLER))
@@ -335,7 +338,8 @@ def test_dusunen_claude_kisa_istekte_dusunme_payi_alir(monkeypatch, model, tavan
 
 def test_secilebilir_claude_modellerinin_fiyati_var():
     """Fiyatı yazılmayan model maliyet tahmininde 0 $ sayılır (`kullanim._maliyet`)."""
-    claude = {ad for ad in translate.SECILEBILIR_ADLAR if translate._claude_modeli(ad)}
+    claude = {ad for ad in translate.SECILEBILIR_ADLAR
+              if translate._claude_modeli(ad) and not translate.CLAUDE_MODELLER[ad].get("abonelik")}
     assert "claude-sonnet-5-6" in claude and claude <= set(translate.kullanim.FIYAT)
 
 
