@@ -133,3 +133,73 @@ def test_uc_baska_kitabin_ya_da_cevrilmemis_bolumu_reddeder(monkeypatch):
                   json={"urls": ["https://ornek.test/a/2"]}).status_code == 400
     r = c.post(f"/api/book/{KITAP}/retranslate", json={"urls": ["https://ornek.test/a/1"]})
     assert r.status_code == 200 and r.json()["job_id"] == "is"
+
+
+def _yarim_is(urls, bitti):
+    """Sunucu yeniden başlamadan önce `bitti` bölümü tamamlanmış, süren iş."""
+    is_ = {
+        "id": "yarim", "slug": KITAP, "start_url": urls[0], "count": len(urls),
+        "done": bitti, "translated": bitti, "state": "running", "message": "m",
+        "next_url": None, "updated_at": 1.0, "type": "retranslate",
+        "params": {"urls": urls, "sonuclar": {u: {"durum": "tamam"} for u in urls[:bitti]}},
+    }
+    jobs._persist(is_)
+
+
+def test_yeniden_baslatmada_biten_bolumler_tekrar_cevrilmez(monkeypatch):
+    """Biten bölümü baştan çevirmek ücretli modelde aynı işi ikinci kez ödetir."""
+    cagrilar = []
+    monkeypatch.setattr(jobs.pipeline, "get_or_translate", _sahte_ceviri(cagrilar))
+    _yarim_is(["u1", "u2", "u3"], bitti=2)
+    assert jobs.resume_running("k") == ["yarim"]
+    s = _wait("yarim", {"done"})
+    assert [u for u, _ in cagrilar] == ["u3"]
+    assert (s["done"], s["translated"]) == (3, 3)
+    assert set(s["params"]["sonuclar"]) == {"u1", "u2", "u3"}  # önceki sonuçlar da raporda
+
+
+def test_durdurunca_kalan_bolumler_cevrilmez(monkeypatch):
+    cagrilar = []
+
+    def ilk_bolumde_durdurulur(url, api_key, **kw):
+        cagrilar.append(url)
+        with jobs._LOCK:
+            kimlik = next(iter(jobs._JOBS))
+        jobs.stop(kimlik)
+        return {"title": url, "source": "x", "cached": False}
+
+    monkeypatch.setattr(jobs.pipeline, "get_or_translate", ilk_bolumde_durdurulur)
+    job_id = jobs.start_retranslate(KITAP, ["u1", "u2", "u3"], None)
+    with jobs._LOCK:
+        worker = jobs._THREADS.get(job_id)
+    if worker:
+        worker.join(3)
+    s = jobs.get_status(job_id)
+    assert cagrilar == ["u1"]
+    assert s["state"] == "stopped" and s["done"] == 1
+    assert s["params"]["sonuclar"]["u1"]["durum"] == "tamam"  # biten iş kaybolmaz
+
+
+def test_model_mesgulken_beklerken_durdurulabilir(monkeypatch):
+    cagrilar = []
+
+    def mesgul(url, api_key, **kw):
+        cagrilar.append(url)
+        raise TranslateError("model yoğun")
+
+    def uyurken_durdur(_sn):
+        with jobs._LOCK:
+            kimlik = next(iter(jobs._JOBS))
+        jobs.stop(kimlik)
+
+    monkeypatch.setattr(jobs.pipeline, "get_or_translate", mesgul)
+    monkeypatch.setattr(jobs, "BULK_GECICI_BEKLEME", (5.0, 5.0))
+    monkeypatch.setattr(jobs, "time", type("Saat", (), {
+        "time": staticmethod(time.time), "sleep": staticmethod(uyurken_durdur)}))
+    job_id = jobs.start_retranslate(KITAP, ["u1", "u2"], None)
+    son = time.monotonic() + 3
+    while time.monotonic() < son and jobs._THREADS.get(job_id):
+        time.sleep(0.01)
+    s = jobs.get_status(job_id)
+    assert cagrilar == ["u1"]  # durdurulduktan sonra yeni model isteği yok
+    assert s["state"] == "stopped" and s["done"] == 0

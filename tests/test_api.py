@@ -201,3 +201,66 @@ def test_static_shell_served_with_no_cache():
         assert res.headers.get("cache-control") == "no-cache"
     res = client.get("/api/books")
     assert res.headers.get("cache-control") != "no-cache"
+
+
+def test_medya_ucu_medya_klasorunun_disina_cikmaz():
+    """Veritabanı medya klasörünün hemen yanındadır; adres oynayarak indirilememeli."""
+    from core import cache, db, media
+
+    cache.list_chapters("k")  # veritabanı dosyası oluşsun
+    media.write_bytes("k", "sayfa.png", b"\x89PNG")
+    kardes = media.media_root().with_name("media-yedek")  # adı "media" ile BAŞLAYAN komşu
+    kardes.mkdir()
+    (kardes / "gizli.txt").write_text("gizli", encoding="utf-8")
+    client = _client()
+
+    assert client.get("/media/k/sayfa.png").content == b"\x89PNG"
+    for yol in (
+        f"..%2F{db.db_path().name}", f"k%2F..%2F..%2F{db.db_path().name}",
+        f"..%5C{db.db_path().name}", "..%2Fmedia-yedek%2Fgizli.txt",
+        str(db.db_path()).replace("\\", "%5C").replace("/", "%2F"),
+    ):
+        assert client.get(f"/media/{yol}").status_code == 404, yol
+
+
+def test_kitap_silme_ucu_birlesik_kitabi_eski_adresinden_de_siler():
+    from core import cache, library
+
+    for slug, url in (("eski", "uE"), ("asil", "uA")):
+        cache.save_chapter(url, {
+            "book_slug": slug, "book_title": slug, "title": "B1", "chapter_no": 1,
+            "translation": "x", "next_url": None, "prev_url": None,
+            "detected_names": [], "chunk_count": 1,
+        })
+        library.upsert_book(slug, slug, url, "B1", 1)
+    library.merge_books("eski", "asil")
+    client = _client()
+
+    assert client.delete("/api/book/eski").json() == {"ok": True}
+    assert cache.get_chapter("uE") is None and cache.get_chapter("uA") is None
+    assert client.delete("/api/book/asil").status_code == 404
+
+
+def test_iptal_ucu_suren_ceviriyi_durdurur_ve_yeni_istegi_bekletmez(monkeypatch):
+    """İptal düğmesi: süren işlem durur, bölüm hemen yeniden istenebilir."""
+    import pytest
+
+    import server
+    from core import api_durum, pipeline
+
+    url = "https://ornek.test/iptal"
+    client = _client()
+    monkeypatch.setitem(pipeline._FLIGHTS, url, object())
+    server._PREFETCH_INFLIGHT.add(url)
+    try:
+        with api_durum.islem("okuma", url):
+            api_durum.canli_guncelle(model="m")
+            r = client.post("/api/chapter/iptal", json={"url": url})
+            assert r.json() == {"ok": True, "iptal": True}
+            with pytest.raises(api_durum.Iptal):
+                api_durum.iptal_kontrol()
+        assert url not in pipeline._FLIGHTS
+        assert url not in server._PREFETCH_INFLIGHT
+    finally:
+        server._PREFETCH_INFLIGHT.discard(url)
+    assert client.post("/api/chapter/iptal", json={"url": url}).json()["iptal"] is False
