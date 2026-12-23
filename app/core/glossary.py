@@ -181,6 +181,14 @@ def _connect() -> sqlite3.Connection:
         "source TEXT NOT NULL, target TEXT, model_karari TEXT NOT NULL, karar TEXT NOT NULL, "
         "yeni_target TEXT, zaman REAL NOT NULL, PRIMARY KEY (book_slug, kimlik))"
     )
+    # SİLME NUMARASI (2026-12-23): okurun her silmesi kendi numarasını taşır, silinen kayıt ekleriyle burada
+    # durur. Yanıt yolda kalsa da GERİ AL kendi silmesini bulur; ikinci kez gelen ya da geri alındıktan
+    # sonra ulaşan silme bir daha silmez. `kayit` NULL: geri alma silmeden önce geldi. `geri` NULL: geri
+    # alınmadı; sayı: geri yazılan kaydın sürümü, hiçbir şey yazılmadıysa 0.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sozluk_silme (istek TEXT PRIMARY KEY, book_slug TEXT NOT NULL, "
+        "kayit TEXT, geri INTEGER)"
+    )
     # ALTERNATİF YAZIM: aynı varlığın kullanıcı ONAYLI ikinci yazımı (`Orc Empire`
     # kayıtlıyken kaynak sitenin `Ore Empire` yazımı). Otomatik birleştirme YOK —
     # `Orc`/`Ore` farklı anlam da taşıyabilir. Anahtar kitapta tekildir.
@@ -987,8 +995,8 @@ YEDEK_ALANLARI = (
 IMPORT_STRATEJILERI = ("mevcut", "dosya")
 _METIN_SINIRI = {
     "source": 200, "target": 500, "kosul": 2000, "origin": 40, "kaynak_cumle": 2000,
-    "inceleme": 20, "tur": 20, "tanim": 2000, "kosul_koken": 2000, "tanim_koken": 2000,
-    "oneri_bolumleri": 2000,
+    "inceleme": 20, "tur": 40, "tanim": 2000, "kosul_koken": 2000, "tanim_koken": 2000,
+    "oneri_bolumleri": 20000,
 }
 
 
@@ -1075,98 +1083,101 @@ def ice_aktar(book_slug: str, kayitlar: list, strateji: str = "mevcut") -> dict:
     """
     if strateji not in IMPORT_STRATEJILERI:
         raise ValueError(f"Bilinmeyen strateji: {strateji!r}")
-    sonuc = {"gelen": len(kayitlar), "eklenen": 0, "guncellenen": 0, "atlanan": 0, "gecersiz": 0}
+    gecerli = [k for k in map(_yedek_kaydi, kayitlar) if k]
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        mevcut = {
-            fold_term(r["source"]): r
-            for r in (
-                dict(zip(_SATIR_ALANLARI, s))
-                for s in conn.execute(
-                    f"SELECT {_SATIR_SUTUNLARI} FROM glossary WHERE book_slug = ?", (book_slug,)
-                )
-            )
-        }
-        kimlikler = {r["kimlik"] for r in mevcut.values()}
-        kitap_surumu = None
-
-        def surum_al() -> int:
-            nonlocal kitap_surumu
-            if kitap_surumu is None:
-                kitap_surumu = _kitap_surumunu_artir(conn, book_slug)
-            return kitap_surumu
-
-        dosyada: set[str] = set()
-        for ham in kayitlar:
-            kayit = _yedek_kaydi(ham)
-            if kayit is None:
-                sonuc["gecersiz"] += 1
-                continue
-            anahtar = fold_term(kayit["source"])
-            if anahtar in dosyada:
-                sonuc["atlanan"] += 1  # dosyada aynı terimin ikinci yazımı: ilki kazanır
-                continue
-            dosyada.add(anahtar)
-            kayitli = mevcut.get(anahtar)
-            if kayitli is None:
-                yeni = {
-                    "source": kayit["source"],
-                    "target": kayit.get("target") or kayit["source"],  # boş = aynen koru
-                    "created_at": kayit.get("created_at") or time.time(),
-                    "origin": kayit.get("origin") or "import",
-                    "first_chapter": kayit.get("first_chapter"),
-                    "kosul": kayit.get("kosul") or None,
-                    "kaynak_cumle": kayit.get("kaynak_cumle") or None,
-                    "inceleme": kayit.get("inceleme") or None,
-                    "tur": _tur(kayit.get("tur"), book_slug),
-                    "tanim": kayit.get("tanim") or None,
-                    "kosul_koken": kayit.get("kosul_koken") or None,
-                    "tanim_koken": kayit.get("tanim_koken") or None,
-                    "oneri_bolumleri": kayit.get("oneri_bolumleri") or None,
-                    "kimlik": kayit.get("kimlik") if kayit.get("kimlik") not in kimlikler else None,
-                    "surum": (kayit.get("surum") or 0) + 1,
-                    "inceleme": kayit.get("inceleme") or None,  # içe aktarılan kayıt beklemez
-                }
-                satir = _satir_ekle(conn, book_slug, yeni)
-                kimlikler.add(satir["kimlik"])
-                _gecmise_yaz(conn, book_slug, "ekle", None, satir, "import", surum_al())
-                mevcut[anahtar] = satir
-                sonuc["eklenen"] += 1
-            elif strateji == "dosya":
-                degisen = {}
-                for a in YEDEK_ALANLARI:
-                    if a not in kayit:
-                        continue
-                    deger = kayit[a]
-                    if a == "target":
-                        deger = deger or kayitli["source"]
-                    elif a in ("kosul", "kaynak_cumle", "origin", "inceleme", "tanim", "kosul_koken", "tanim_koken",
-                               "oneri_bolumleri"):
-                        deger = deger or None
-                    elif a == "tur":
-                        deger = _tur(deger, book_slug)
-                    degisen[a] = deger
-                satir = _satiri_guncelle(conn, book_slug, kayitli, degisen, "import", surum_al)
-                sonuc["guncellenen"] += 1
-            else:
-                sonuc["atlanan"] += 1
-                continue
-            # Ekleri yalnız `silinen` (geri alma) taşır. O türden eki olan kayda yazılmaz: geri alma
-            # geç ya da ikinci kez gelebilir, arada eklenen silinmesin.
-            if kayit["anlamlar"] and not _anlamlar(conn, book_slug, satir["kimlik"]):
-                satir = _anlamlari_degistir(conn, book_slug, satir, kayit["anlamlar"])
-            if kayit["yasaklar"] and satir["source"] not in _yasaklar(conn, book_slug):
-                _yasaklari_degistir(conn, book_slug, satir, kayit["yasaklar"])
-            for yazim in kayit["yazimlar"]:
-                if fold_term(yazim) not in mevcut:  # bu arada ayrı kayıt olduysa ona dokunulmaz
-                    _yazim_bagla(conn, book_slug, satir["source"], yazim, "import")
+        sonuc = _kayitlari_yaz(conn, book_slug, gecerli, strateji)
         conn.commit()
     except BaseException:
         conn.rollback()
         raise
     finally:
         conn.close()
+    return {"gelen": len(kayitlar), **sonuc, "gecersiz": len(kayitlar) - len(gecerli)}
+
+
+def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str) -> dict:
+    """`ice_aktar`ın yazan yarısı: doğrulanmış kayıtları çağıranın işlemine yazar."""
+    sonuc = {"eklenen": 0, "guncellenen": 0, "atlanan": 0}
+    mevcut = {
+        fold_term(r["source"]): r
+        for r in (
+            dict(zip(_SATIR_ALANLARI, s))
+            for s in conn.execute(
+                f"SELECT {_SATIR_SUTUNLARI} FROM glossary WHERE book_slug = ?", (book_slug,)
+            )
+        )
+    }
+    kimlikler = {r["kimlik"] for r in mevcut.values()}
+    kitap_surumu = None
+
+    def surum_al() -> int:
+        nonlocal kitap_surumu
+        if kitap_surumu is None:
+            kitap_surumu = _kitap_surumunu_artir(conn, book_slug)
+        return kitap_surumu
+
+    dosyada: set[str] = set()
+    for kayit in kayitlar:
+        anahtar = fold_term(kayit["source"])
+        if anahtar in dosyada:
+            sonuc["atlanan"] += 1  # dosyada aynı terimin ikinci yazımı: ilki kazanır
+            continue
+        dosyada.add(anahtar)
+        kayitli = mevcut.get(anahtar)
+        if kayitli is None:
+            yeni = {
+                "source": kayit["source"],
+                "target": kayit.get("target") or kayit["source"],  # boş = aynen koru
+                "created_at": kayit.get("created_at") or time.time(),
+                "origin": kayit.get("origin") or "import",
+                "first_chapter": kayit.get("first_chapter"),
+                "kosul": kayit.get("kosul") or None,
+                "kaynak_cumle": kayit.get("kaynak_cumle") or None,
+                "inceleme": kayit.get("inceleme") or None,
+                "tur": _tur(kayit.get("tur"), book_slug),
+                "tanim": kayit.get("tanim") or None,
+                "kosul_koken": kayit.get("kosul_koken") or None,
+                "tanim_koken": kayit.get("tanim_koken") or None,
+                "oneri_bolumleri": kayit.get("oneri_bolumleri") or None,
+                "kimlik": kayit.get("kimlik") if kayit.get("kimlik") not in kimlikler else None,
+                "surum": (kayit.get("surum") or 0) + 1,
+                "inceleme": kayit.get("inceleme") or None,  # içe aktarılan kayıt beklemez
+            }
+            satir = _satir_ekle(conn, book_slug, yeni)
+            kimlikler.add(satir["kimlik"])
+            _gecmise_yaz(conn, book_slug, "ekle", None, satir, "import", surum_al())
+            mevcut[anahtar] = satir
+            sonuc["eklenen"] += 1
+        elif strateji == "dosya":
+            degisen = {}
+            for a in YEDEK_ALANLARI:
+                if a not in kayit:
+                    continue
+                deger = kayit[a]
+                if a == "target":
+                    deger = deger or kayitli["source"]
+                elif a in ("kosul", "kaynak_cumle", "origin", "inceleme", "tanim", "kosul_koken", "tanim_koken",
+                           "oneri_bolumleri"):
+                    deger = deger or None
+                elif a == "tur":
+                    deger = _tur(deger, book_slug)
+                degisen[a] = deger
+            satir = _satiri_guncelle(conn, book_slug, kayitli, degisen, "import", surum_al)
+            sonuc["guncellenen"] += 1
+        else:
+            sonuc["atlanan"] += 1
+            continue
+        # Ekleri yalnız `silinen` (geri alma) taşır. O türden eki olan kayda yazılmaz: geri alma
+        # geç ya da ikinci kez gelebilir, arada eklenen silinmesin.
+        if kayit["anlamlar"] and not _anlamlar(conn, book_slug, satir["kimlik"]):
+            satir = _anlamlari_degistir(conn, book_slug, satir, kayit["anlamlar"])
+        if kayit["yasaklar"] and satir["source"] not in _yasaklar(conn, book_slug):
+            _yasaklari_degistir(conn, book_slug, satir, kayit["yasaklar"])
+        for yazim in kayit["yazimlar"]:
+            if fold_term(yazim) not in mevcut:  # bu arada ayrı kayıt olduysa ona dokunulmaz
+                _yazim_bagla(conn, book_slug, satir["source"], yazim, "import")
     return sonuc
 
 
@@ -1285,25 +1296,28 @@ def delete_term(
     source: str,
     taban_surum: int | None = None,
     yol: str = "manual",
-    *, reddi_kaydet: bool = False,
+    *, reddi_kaydet: bool = False, istek: str | None = None,
 ) -> dict | None:
     """Terimi sil; silinen satırı TAM hâliyle döndür (yoksa None).
 
-    Dönüş değeri GERİ ALMA içindir: okuyucu silinen kaydı içe aktarma ucuyla
-    (dosya stratejisi) geri yazar ve koşul + köken + KİMLİK + EKLER (ek anlam,
-    öteki yazım, yasak karşılık) kaybolmaz. Yalnız
+    Dönüş değeri GERİ ALMA içindir (`silmeyi_geri_al`): koşul + köken + KİMLİK +
+    EKLER (ek anlam, öteki yazım, yasak karşılık) kaybolmaz. Yalnız
     karşılık geri gelseydi geri alınan kayıt "elle, şimdi eklendi" görünür ve
     prompt'taki bağlam kuralı sessizce yok olurdu.
 
     Eşleştirme `fold_term` ile: "OreEmpire" silme isteği "Ore Empire" kaydını
     bulur — `set_term` de aynı kuralla yazıyor. `taban_surum` verilirse ve kayıt
     o sürümde değilse `SurumCakismasi` fırlar (öteki cihazın düzeltmesi sessizce
-    silinmesin).
+    silinmesin). `istek`: okurun silmesinin numarası (`sozluk_silme`).
     """
     anahtar = normalize_source(source) or source
     conn = _connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
+        onceki = conn.execute("SELECT kayit, geri FROM sozluk_silme WHERE istek = ?", (istek,)).fetchone()
+        if onceki:  # aynı silme ikinci kez geldi ya da okur geri aldı
+            conn.rollback()
+            return json.loads(onceki[0]) if onceki[1] is None else None
         bulunan = _bul(conn, book_slug, anahtar)
         if bulunan is None:
             # Silinmek istenen kayıt zaten yok: zaman aşımından sonra yinelenen silme
@@ -1341,6 +1355,9 @@ def delete_term(
                 (book_slug, bulunan["kimlik"]),
             )
         _gecmise_yaz(conn, book_slug, "sil", bulunan, None, yol, _kitap_surumunu_artir(conn, book_slug))
+        if istek:
+            conn.execute("INSERT INTO sozluk_silme (istek, book_slug, kayit) VALUES (?, ?, ?)",
+                         (istek, book_slug, json.dumps(silinen, ensure_ascii=False)))
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -1348,6 +1365,51 @@ def delete_term(
     finally:
         conn.close()
     return silinen
+
+
+def silmeyi_geri_al(book_slug: str, source: str, istek: str | None = None,
+                    kayit: dict | None = None) -> tuple[dict | None, int | None]:
+    """Okurun geri aldığı silme. Döner: (terimin son hâli ya da None, arkadan gelen düzenlemenin tabanı).
+
+    Silinen kayıt silmenin numarasından (`istek`) bulunur, ada göre ARANMAZ: aynı adla daha önce silinmiş ya da
+    reddedilmiş kayıt geri gelmesin. Silme hiç ulaşmadıysa terime dokunulmaz; numara geri alınmış sayıldığı için
+    yolda kalan silme sonradan gelse de silmez. `kayit`: numarasız silmenin (inceleme reddi, eski istemcinin
+    kuyruğu) istemcideki kaydı.
+
+    Taban (`sozluk_silme.geri`): geri yazılan kaydın sürümü; yerinde okurun görmediği bir kayıt duruyorsa 0
+    ("kayıt YOK sanıyorum", çakışır). Silme ulaşmadıysa None: istemcinin gördüğü sürüm geçerli."""
+    source = normalize_source(source) or source
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        silinen, taban = conn.execute(
+            "SELECT kayit, geri FROM sozluk_silme WHERE istek = ?", (istek,)).fetchone() or (None, None)
+        if silinen:
+            kayit = json.loads(silinen)
+        elif kayit is not None:
+            kayit = _yedek_kaydi(kayit)
+            if kayit is None:
+                raise ValueError("Silinen kayıt geri yazılamadı: alanlarından biri geçersiz.")
+        mevcut = _bul(conn, book_slug, source)
+        # Yerinde yalnız onaysız aday varsa üstüne yazılır. Okurun bu arada yazdığı kayda ve silinenin
+        # kendisine (istek ikinci kez geldi) dokunulmaz.
+        if kayit and taban is None and (mevcut is None or (
+                mevcut["origin"] == "auto" and mevcut["inceleme"] != "onaylandi"
+                and mevcut["kimlik"] != kayit.get("kimlik"))):
+            _kayitlari_yaz(conn, book_slug, [kayit], "dosya")
+            mevcut = _bul(conn, book_slug, source)
+            taban = mevcut["surum"]
+        taban = taban or 0
+        if istek:
+            conn.execute("INSERT INTO sozluk_silme (istek, book_slug, geri) VALUES (?, ?, ?) "
+                         "ON CONFLICT (istek) DO UPDATE SET geri = excluded.geri", (istek, book_slug, taban))
+        conn.commit()
+        return mevcut, taban if kayit else None
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _tablo_var(conn, ad: str) -> bool:

@@ -295,6 +295,12 @@ class GlossaryTerm(BaseModel):
     onceki_anlamlar: list[dict] | None = None
 
 
+class GlossaryGeriAl(BaseModel):
+    source: str
+    istek: str | None = None  # geri alınan silmenin numarası
+    kayit: dict | None = None  # numarasız silmede silinen kayıt (`glossary.silmeyi_geri_al`)
+
+
 class GlossaryYazim(BaseModel):
     source: str
     yazim: str
@@ -957,15 +963,40 @@ def set_book_glossary(slug: str, term: GlossaryTerm, spoiler: bool = Query(False
 @app.delete("/api/book/{slug}/glossary")
 def delete_book_glossary(
     slug: str, source: str = Query(...), taban_surum: int | None = Query(None),
+    istek: str | None = Query(None, description="Silmenin numarası: GERİ AL bununla bulur"),
     spoiler: bool = Query(False),
 ) -> dict:
-    # `silinen` GERİ ALMA içindir: okuyucu onu içe aktarma ucuyla (dosya
-    # stratejisi) geri yazar; koşul, köken, kimlik ve ekler kaybolmaz. Terim yoksa null.
+    # `silinen` null: silinecek kayıt yoktu.
     try:
-        silinen = glossary.delete_term(slug, source, taban_surum=taban_surum)
+        silinen = glossary.delete_term(slug, source, taban_surum=taban_surum, istek=istek)
     except glossary.SurumCakismasi as exc:
         raise _surum_cakismasi(exc) from exc
+    if silinen and istek:
+        # Ekran GERİ AL beklerken bunu gösterir: GET ile aynı süzgeç. Numara göndermeyen eski istemci
+        # kaydı kendisi geri yazar, ona TAM hâli gider.
+        bolum = _okur_bolumu(slug, None, spoiler)
+        silinen = {**glossary.gorunur_satir(silinen, bolum),
+                   "anlamlar": glossary.gorunur_anlamlar(silinen["anlamlar"], bolum)}
     return {"terms": _gorunur_terimler(slug, spoiler)["terms"], "silinen": silinen}
+
+
+@app.post("/api/book/{slug}/glossary/geri-al")
+def undo_glossary_delete(slug: str, req: GlossaryGeriAl, spoiler: bool = Query(False)) -> dict:
+    """Okurun silmesini geri al. Yanıt `POST glossary` ile aynı biçimdedir; `taban_surum` arkasından
+    gelen düzenlemenin çakışma tabanıdır (null: istemcininki geçerli)."""
+    canonical = library.resolve_slug(slug)
+    try:
+        kayit, taban = glossary.silmeyi_geri_al(canonical, req.source, req.istek, req.kayit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if kayit is None:
+        raise HTTPException(status_code=404, detail="Silinen kayıt sunucuda bulunamadı.")
+    return {
+        **_gorunur_terimler(canonical, spoiler),
+        "kayit": _gorunur_kayit(canonical, req.source, spoiler),
+        "anlamlar": _gorunur_ek(canonical, kayit, spoiler),
+        "taban_surum": taban,
+    }
 
 
 def _kayit_bulunamadi() -> HTTPException:

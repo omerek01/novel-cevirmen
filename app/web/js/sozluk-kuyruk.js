@@ -41,6 +41,12 @@ function gecerliDurum(d) {
   return d && d.surum === 2 && Array.isArray(d.islemler) && Number.isFinite(d.sayac);
 }
 
+/* GERİ AL'ı gelen silme hiç olmamış sayılır: ekranda uygulanmaz, bir daha gönderilmez. Sunucuya
+   ulaştıysa "geri" işlemi onarır, ulaşmadıysa terim (varlık bağlarıyla) yerinde durur. */
+function geriAlinmis(op, islemler) {
+  return op.tur === "sil" && op.istek && islemler.some((o) => o.tur === "geri" && o.istek === op.istek);
+}
+
 export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = () => {} }) {
   let bellek = null; // son bilinen durum (depolama okunamaz/yazılamazsa tek kaynak)
   let kalici = true; // son yazım depolamaya ulaştı mı
@@ -116,17 +122,26 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
                                         mevcut koşulu korur), "" = temizle
          + anlamlar, onceki_anlamlar  — ek anlamlar koşulla AYNI işlemde gider;
                                         onceki: okurun düzenlerken gördüğü liste
-       { tur: "sil" }
-       { tur: "geri", kayit }         — silinen kaydı TAM hâliyle geri yaz
-                                        (koşul + köken; sunucunun döndürdüğü satır)
+       { tur: "sil" }                 — kendi numarasını (`istek`) alır; sunucu silinen
+                                        kaydı bu numarayla saklar
+       { tur: "geri", istek, kayit }  — o numaralı silmeyi geri al. `kayit` sunucunun
+                                        döndürdüğü satırdır, ekran onu gösterir;
+                                        silmenin yanıtı gelmediyse yoktur
        `taban_surum` (yaz/sil): kullanıcının düzenlemeye başlarken gördüğü kayıt
        sürümü; sunucu uyuşmazlıkta 409 döner (öteki cihazın düzeltmesi ezilmez).
        Verilmezse denetim yok.
      Aynı terimin henüz gönderilmemiş işlemi YENİSİYLE birleşir (yazarken her
-     tuşa ayrı istek gitmesin); UÇUŞTAKİ işleme DOKUNULMAZ — yarışın kaynağı buydu. */
+     tuşa ayrı istek gitmesin); UÇUŞTAKİ işleme DOKUNULMAZ — yarışın kaynağı buydu.
+     Bekleyen "geri" de yerinde kalır ve ÖNCE gider: silinen kaydın koşulunu ve ek
+     anlamlarını o taşır. Bekleyen silme yeniden istenirse AYNI işlem döner: sunucuya
+     ulaşmış olabilir, yeni numarayla giden silme "kayıt yok" yanıtı alırdı. */
   function ekle(slug, source, alanlar) {
     const d = oku();
     const anahtar = anahtarla(source);
+    const son = d.islemler.filter((op) => op.slug === slug && anahtarla(op.source) === anahtar).pop();
+    if (alanlar.tur === "sil" && son && son.tur === "sil" && son.durum === "bekliyor") {
+      return { id: son.id, istek: son.istek, kalici };
+    }
     let kosul = alanlar.kosul;
     let ornek = alanlar.ornek;
     let taban = alanlar.taban_surum;
@@ -136,7 +151,7 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
     const kalanlar = [];
     for (const op of d.islemler) {
       const ayniTerim = op.slug === slug && anahtarla(op.source) === anahtar;
-      if (!ayniTerim || op.id === ucustakiId) {
+      if (!ayniTerim || op.id === ucustakiId || op.tur === "geri") {
         kalanlar.push(op);
         continue;
       }
@@ -179,13 +194,16 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
         if (oncekiAnlamlar !== undefined) yeni.onceki_anlamlar = oncekiAnlamlar;
       }
     } else if (alanlar.tur === "geri") {
+      yeni.istek = alanlar.istek;
       yeni.kayit = alanlar.kayit;
+    } else {
+      yeni.istek = crypto.getRandomValues(new Uint32Array(4)).join("-");
     }
     kalanlar.push(yeni);
     d.islemler = kalanlar;
     yaz(d);
     olay("eklendi", { islem: yeni, kalici });
-    return { id: yeni.id, kalici };
+    return { id: yeni.id, istek: yeni.istek, kalici };
   }
 
   function islemler(slug) {
@@ -209,8 +227,8 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
     let son = null;
     for (const op of oku().islemler) {
       if (op.slug !== slug || anahtarla(op.source) !== anahtar) continue;
-      if (op.tur !== "yaz") son = null;
-      else if (op.anlamlar !== undefined) son = op.anlamlar;
+      if (op.tur === "yaz" && op.anlamlar === undefined) continue;
+      son = (op.tur === "geri" ? op.kayit?.anlamlar : op.anlamlar) || null;
     }
     return son;
   }
@@ -226,13 +244,16 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
   function bindir(slug, terms, kosullar = {}) {
     const t = { ...terms };
     const k = { ...kosullar };
-    for (const op of islemler(slug)) {
+    const hepsi = islemler(slug);
+    for (const op of hepsi) {
+      if (geriAlinmis(op, hepsi)) continue;
       const kayitli = Object.keys(t).find((s) => anahtarla(s) === anahtarla(op.source));
       const ad = kayitli === undefined ? op.source : kayitli;
       if (op.tur === "sil") {
         delete t[ad];
         delete k[ad];
       } else if (op.tur === "geri") {
+        if (!op.kayit) continue; // silme kesinleşmedi: terim zaten sunucu listesinde
         t[ad] = op.kayit.target || op.kayit.source;
         if (op.kayit.kosul) k[ad] = op.kayit.kosul;
         else delete k[ad];
@@ -267,8 +288,13 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
     const sonuc = { gonderilen: 0, hatali: 0, kaldi: 0, yenidenDenenecek: false };
     for (;;) {
       // Her tur TAZE okunur: gönderim sürerken eklenen işlem aynı turda gider.
-      const op = oku().islemler.find((o) => o.durum === "bekliyor");
+      const hepsi = oku().islemler;
+      const op = hepsi.find((o) => o.durum === "bekliyor");
       if (!op) break;
+      if (geriAlinmis(op, hepsi)) {
+        cikar(op.id);
+        continue;
+      }
       ucustakiId = op.id;
       let yanit;
       try {
@@ -298,15 +324,22 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
         );
         // Bu işlem uçuştayken aynı terime yazılan SONRAKİ işlemler, onun etkisini
         // yerelde görerek oluşturuldu: tabanları sunucunun yeni sürümüne taşınır.
-        // Taşınmasaydı kullanıcı KENDİ önceki kaydıyla çakışırdı.
+        // Taşınmasaydı kullanıcı KENDİ önceki kaydıyla çakışırdı. Geri almanın tabanını sunucu
+        // söyler: hiçbir şey yazmadıysa yanıttaki kayıt öteki cihazındır, kullanıcı onu görmedi.
         const yeniSurum =
-          op.tur === "sil" ? 0 : yanit.govde && yanit.govde.kayit ? yanit.govde.kayit.surum : undefined;
-        if (yeniSurum !== undefined) {
+          op.tur === "sil" ? 0 : op.tur === "geri" ? yanit.govde?.taban_surum : yanit.govde?.kayit?.surum;
+        if (yeniSurum != null) {
           for (const o of d.islemler) {
             if (o.id > op.id && o.slug === op.slug && anahtarla(o.source) === anahtar &&
                 o.taban_surum !== undefined) {
               o.taban_surum = yeniSurum;
             }
+          }
+        }
+        const silinen = op.tur === "sil" && op.istek && yanit.govde && yanit.govde.silinen;
+        if (silinen) {
+          for (const o of d.islemler) {
+            if (o.tur === "geri" && o.istek === op.istek) o.kayit = silinen;
           }
         }
         if (op.anlamlar !== undefined) {
@@ -318,7 +351,7 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
         }
         yaz(d);
         sonuc.gonderilen += 1;
-        olay("gonderildi", { islem: op, govde: yanit.govde });
+        olay("gonderildi", { islem: op, govde: yanit.govde, taban: yeniSurum });
         continue;
       }
       if (kod >= 500 || YENIDEN_DENENIR.has(kod)) {

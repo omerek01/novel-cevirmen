@@ -26,16 +26,42 @@ def _sunucu_terimleri(sayfa):
     return sayfa.evaluate("async () => (await (await fetch('/api/book/gumus-kule/glossary')).json()).terms")
 
 
-def test_baska_cihazin_degisikligi_ezilmez_kullanici_karar_verir(sayfa):
+def _listeyi_tazele(sayfa):
+    """Panel açıkken arka plan çekimi (tür yöneticisi de bu olayla tazeler)."""
+    sayfa.evaluate("document.dispatchEvent(new Event('sozluk-turler-degisti'))")
+
+
+@pytest.mark.parametrize("liste_tazelenir, acilirken_yolda", [(False, False), (True, False), (True, True)])
+def test_baska_cihazin_degisikligi_ezilmez_kullanici_karar_verir(sayfa, liste_tazelenir, acilirken_yolda):
     from core import glossary
 
     tohum.kitap()
     tohum.sozluk(SLUG, {"Saint": "Aziz"})
     _sozluge_git(sayfa)
+    expect(sayfa.locator("#glossList .gloss-row")).to_be_visible()
+    bekleyen = []
+    if acilirken_yolda:  # panel, listenin yeni yanıtı yoldayken açılıyor
+        sayfa.route("**/api/book/gumus-kule/glossary",
+                    lambda r: r.continue_() if bekleyen else bekleyen.append(r))
+        with sayfa.expect_request("**/api/book/gumus-kule/glossary"):
+            _listeyi_tazele(sayfa)
     sayfa.locator("#glossList .gloss-row").first.click()
     expect(sayfa.locator("#terimKarsilik")).to_have_value("Aziz")
+    if acilirken_yolda:
+        with sayfa.expect_response("**/api/book/gumus-kule/glossary"):
+            bekleyen[0].continue_()
     # Panel açıkken başka bir cihaz aynı terimi değiştirdi.
     glossary.set_term(SLUG, "Saint", "Evliya")
+    if liste_tazelenir:  # liste yeni kaydı aldı, panel eskisini gösteriyor
+        _listeyi_tazele(sayfa)
+        expect(sayfa.locator("#glossList .gloss-target-metin")).to_have_text("Evliya")
+        # Okurun başka terimi ve başka kitabı da kaydoldu: bu kaydı görmüş sayılmaz.
+        sayfa.evaluate("""async (slug) => {
+            const { saveTerm } = await import('/js/sozluk.js');
+            saveTerm(slug, 'Mira', 'Mira');
+            saveTerm('baska-kitap', 'Saint', 'Sen');
+        }""", SLUG)
+        js_bekle(sayfa, "() => !JSON.parse(localStorage.getItem('novellink:glossQueue2')).islemler.length")
     sayfa.locator("#terimKarsilik").fill("Ermiş")
     sayfa.locator("#terimKaydet").click()
     expect(sayfa.locator("#terimDurum")).to_contain_text("Gönderilemedi", timeout=10000)
@@ -48,6 +74,26 @@ def test_baska_cihazin_degisikligi_ezilmez_kullanici_karar_verir(sayfa):
     js_bekle(sayfa, "async () => (await (await fetch('/api/book/gumus-kule/glossary')).json()).terms.Saint === 'Ermiş'"
     )
     expect(sayfa.locator("#glossPending")).to_be_hidden()
+
+
+def test_baska_kitaba_gecince_eski_kitabin_satirlari_kalmaz(sayfa):
+    """Kalsaydı yanıt gelmeden eklenen terim, öteki kitaptaki aynı adlı kaydın sürümünü taban alırdı.
+    Yeni kitabın listesi yüklenemezse eski kitap da bellekte sayılmaz."""
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Saint": "Aziz"})
+    glossary.anlamlari_yaz(SLUG, "Saint", [{"target": "Ermiş", "kosul": "dinî metinde", "ilk_bolum": 1}])
+    _sozluge_git(sayfa)
+    expect(sayfa.locator("#glossList .gloss-row")).to_be_visible()
+    sayfa.route("**/api/book/baska-kitap/glossary", lambda r: r.abort())
+    assert sayfa.evaluate("""async () => {
+        const s = await import('/js/sozluk.js');
+        const yolda = s.fetchGlossary('baska-kitap');
+        const kalan = Object.keys({ ...s.glossRows, ...s.glossEkler });
+        await yolda;
+        return [kalan, s.sozlukBellekte('gumus-kule')];
+    }""") == [[], False]
 
 
 def test_cakismada_sunucudakini_kullanmak_yerel_degeri_birakir(sayfa):
@@ -67,6 +113,54 @@ def test_cakismada_sunucudakini_kullanmak_yerel_degeri_birakir(sayfa):
     expect(sayfa.locator("#glossPending")).to_be_hidden()
 
 
+@pytest.mark.parametrize("degisen, dugme", [
+    ("kosul", "#terimKaydet"), ("ek_anlam", "#terimKaydet"), ("kosul", "#terimSil")])
+def test_listeyle_gelen_kosul_ve_ek_anlam_uyarisiz_ezilmez(sayfa, degisen, dugme):
+    """Karşılık aynı; öteki cihaz koşulu ya da ek anlamı değiştirdi, panel eskisini gösteriyor."""
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Saint": "Aziz"})
+    _sozluge_git(sayfa)
+    sayfa.locator("#glossList .gloss-row").first.click()
+    if degisen == "kosul":
+        glossary.set_kosul(SLUG, "Saint", "rütbe")
+        glossary.alan_kokeni_yaz(SLUG, "Saint", "kosul", 1)  # kökeni bilinmeyen koşul okurdan gizlenir
+    else:
+        glossary.anlamlari_yaz(SLUG, "Saint", [{"target": "Ermiş", "kosul": "dinî metinde", "ilk_bolum": 1}])
+    oteki = glossary.kayit_bul(SLUG, "Saint"), glossary.ekler(SLUG)
+    _listeyi_tazele(sayfa)
+    js_bekle(sayfa, "async () => (await import('/js/sozluk.js')).glossRows.Saint?.surum === 2")
+    sayfa.locator("#terimKarsilik").fill("Azize")
+    sayfa.locator(dugme).click()
+    expect(sayfa.locator("#glossPending")).to_contain_text("Başka bir cihazda değişti")
+    assert (glossary.kayit_bul(SLUG, "Saint"), glossary.ekler(SLUG)) == oteki
+    if dugme == "#terimKaydet":  # okur yalnız karşılığı değiştirdi: koşul ve ek anlam ötekinin kalır
+        sayfa.keyboard.press("Escape")
+        sayfa.get_by_role("button", name="Benimkini yaz").click()
+        expect(sayfa.locator("#glossPending")).to_be_hidden()
+        yeni = glossary.kayit_bul(SLUG, "Saint")
+        assert (yeni["target"], yeni["kosul"]) == ("Azize", oteki[0]["kosul"])
+        assert glossary.ekler(SLUG) == oteki[1]
+
+
+def test_yalniz_surumu_artan_kayit_uyarisiz_kaydedilir(sayfa):
+    """Panel açıkken kayda yazım eklendi (çeviri de ekler): okurun gördüğü karşılık aynı."""
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Saint": "Aziz"})
+    _sozluge_git(sayfa)
+    sayfa.locator("#glossList .gloss-row").first.click()
+    glossary.yazim_ekle(SLUG, "Saint", "Sainte")
+    _listeyi_tazele(sayfa)
+    expect(sayfa.locator("#glossList .gloss-cip-yazim")).to_have_text("+1 YAZIM")
+    sayfa.locator("#terimKarsilik").fill("Ermiş")
+    sayfa.locator("#terimKaydet").click()
+    expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi")
+    assert _sunucu_terimleri(sayfa)["Saint"] == "Ermiş"
+
+
 def test_ardisik_iki_kayit_kendi_kendiyle_cakismaz(sayfa):
     tohum.kitap()
     tohum.sozluk(SLUG, {"Saint": "Aziz"})
@@ -75,6 +169,11 @@ def test_ardisik_iki_kayit_kendi_kendiyle_cakismaz(sayfa):
     sayfa.locator("#terimKarsilik").fill("Ermiş")
     sayfa.locator("#terimKaydet").click()
     expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi", timeout=10000)
+    # Yazım eklemek de sürümü artırır.
+    sayfa.locator("#terimGelismis > summary").click()
+    sayfa.locator("#terimYazimYeni").fill("Sainte")
+    sayfa.locator("#terimYazimEkle").click()
+    expect(sayfa.locator("#terimYazimlar .terim-aday")).to_have_text("Sainte ×")
     sayfa.locator("#terimKarsilik").fill("Evliya")
     sayfa.locator("#terimKaydet").click()
     expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi", timeout=10000)

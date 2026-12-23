@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from playwright.sync_api import expect
 
 import tohum
@@ -231,6 +232,35 @@ def test_panel_sozlugu_bir_kez_ceker_sonra_beklemeden_acilir(sayfa):
     _sec(sayfa, secici, "Gümüş Kule")
     sayfa.locator("#selGlossBtn").click()
     expect(aday).to_have_text("Silver Tower → Gümüş Kule", timeout=1500)
+
+
+@pytest.mark.parametrize("yaziyor", [False, True])
+def test_liste_yoldayken_yazilan_terim_kayitliysa_panel_kayda_gecer(sayfa, yaziyor):
+    """Okur "Sözlükte yok" görüp yazdı, liste sonra geldi: kaydı görmeden üstüne yazmasın. Kaynağı hâlâ
+    yazıyorsa ("Silver" › "Silver Crown") panel yarım ada geçmesin: sonu ad değiştirmeye dönerdi."""
+    _okuyucuya_gir(sayfa)
+    tohum.sozluk(SLUG, {"Silver Tower": "Gümüş Kule", "Silver": "Gümüş"})
+    bekleyen = []
+    sayfa.route("**/api/book/gumus-kule/glossary", lambda r: r.continue_() if bekleyen else bekleyen.append(r))
+    _sec(sayfa, "#readerBody article.chapter p[data-idx='2']", "Gümüş Kule")
+    sayfa.locator("#selGlossBtn").click()
+    kaynak, karsilik, durum = (sayfa.locator(s) for s in ("#terimKaynak", "#terimKarsilik", "#terimDurum"))
+    if yaziyor:
+        kaynak.press_sequentially("Silver")
+    else:
+        kaynak.fill("Silver Tower")
+        karsilik.fill("Kule")
+        expect(durum).to_contain_text("Sözlükte yok")
+    with sayfa.expect_response("**/api/book/gumus-kule/glossary"):
+        bekleyen[0].continue_()
+    js_bekle(sayfa, "async () => (await import('/js/sozluk.js')).sozlukBellekte('gumus-kule')")
+    if yaziyor:
+        kaynak.press_sequentially(" Crown")
+        karsilik.click()
+        expect(durum).to_contain_text("Sözlükte yok")
+    else:
+        expect(karsilik).to_have_value("Gümüş Kule")
+        expect(sayfa.locator("#terimSil")).to_be_visible()
 
 
 def test_bekleyen_kayit_acilista_gider_reddedilen_okurken_bildirilir(sayfa):

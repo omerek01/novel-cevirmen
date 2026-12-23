@@ -82,7 +82,7 @@ function gorunenSozluk(slug) {
 
 export async function terimPaneliAc({ slug, source = "", secim = null, kitabaBak = false }) {
   if (!slug) return;
-  panel = { slug, secim, kayitli: null, eskiKosul: "", ornek: null };
+  panel = { slug, secim, kayitli: null, eskiKosul: "", eskiAnlamlar: [], ornek: null, gorulen: {} };
   formuSifirla();
   diyalogAc(PANEL);
   baglamiCiz();
@@ -110,6 +110,7 @@ export async function terimPaneliAc({ slug, source = "", secim = null, kitabaBak
   adaylariCiz();
   const baslangic = source || (secim && secim.kaynaktan ? secim.terim : "");
   if (baslangic) kaynagiSec(baslangic, { oner: !!secim });
+  else if (el("terimKaynak").value.trim()) tazeSozlukGeldi(slug); // liste yoldayken yazıldı
   else el("terimKaynak").focus();
   // İnceleme kartından "Kitaba bak": kayıtlı terimde bakış kendiliğinden başlar.
   if (kitabaBak && panel && panel.kayitli) kitabaBakIste();
@@ -120,12 +121,14 @@ export async function terimPaneliAc({ slug, source = "", secim = null, kitabaBak
 const ARKADA_TAZELEME_MS = 60000;
 
 /* Arka plan tazelemesi bitti: aday çipleri yenilenir; yazılı terim bu arada başka
-   cihazdan kaydedildiyse panel kayda geçer. Kayıtlı terimde kullanıcının girdisine dokunmaz. */
+   cihazdan kaydedildiyse panel kayda geçer. Kayıtlı terimde kullanıcının girdisine dokunmaz.
+   Henüz aranmamış (hâlâ yazılan) kaynakta da beklenir, alandan çıkınca aranır: yarım ada geçen
+   panel sonunda o kaydı yeniden adlandırırdı ("Silver" › "Silver Crown"). */
 function tazeSozlukGeldi(slug) {
   if (!panel || panel.slug !== slug || !diyalogAcikMi(PANEL)) return;
   adaylariCiz();
   const kaynak = el("terimKaynak").value.trim();
-  if (kaynak && !panel.kayitli && !panel.kaydetti &&
+  if (kaynak && kaynak === panel.kaynak && !panel.kayitli && !panel.kaydetti &&
       kayitliAnahtar(gorunenSozluk(slug).terms, kaynak) !== undefined) {
     panel.kaynak = null; // aynı kaynak kısa devresini aş: kayıt yüklensin
     kaynagiSec(kaynak);
@@ -233,6 +236,7 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
   el("terimEtki").hidden = true;
   el("terimGecmis").hidden = true;
   panel.kayitli = kayitli || null;
+  goruldu(kayitli || kaynak);
   const s = panel.secim;
   panel.ornek =
     s && s.enParagraf ? { kaynak_cumle: cumleBul(s.enParagraf, kaynak), bolum: s.no } : null;
@@ -257,6 +261,7 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
     durumuIzle(kayitli);
   } else {
     panel.eskiKosul = "";
+    panel.eskiAnlamlar = [];
     panel.eskiTur = "";
     el("terimKarsilik").value = "";
     el("terimKarsilik").disabled = false;
@@ -598,7 +603,7 @@ function kaydet() {
     el("terimKaynak").focus();
     return;
   }
-  const { terms, kosullar } = gorunenSozluk(panel.slug);
+  const { terms } = gorunenSozluk(panel.slug);
   const kayitli = kayitliAnahtar(terms, kaynak);
   // Var olan kaydın ADI değiştirildi (Chaos Beings -> Chaos Being): yeni kayıt açılmaz,
   // kayıt yeniden adlandırılır; köken cümlesi, ilk bölüm, yazımlar korunur.
@@ -621,9 +626,9 @@ function kaydet() {
   const ad = kayitli || kaynak;
   const hedef = el("terimAynen").checked ? ad : el("terimKarsilik").value.trim() || ad;
   const { kosul: yeniKosul, anlamlar } = satirlardanKayit(ad, satirlar);
-  // Koşul YALNIZ değiştiyse gönderilir: undefined = sunucu mevcut koşulu korur.
-  const eskiKosul = kayitli ? kosullar[kayitli] || "" : "";
-  const kosul = yeniKosul !== eskiKosul ? yeniKosul : undefined;
+  // Koşul YALNIZ değiştiyse gönderilir: undefined = sunucu mevcut koşulu korur. Koşulun ve ek anlamların
+  // farkı panelin GÖSTERDİĞİNE göredir: liste arkada tazelendiyse okur görmediğini silmiş sayılmaz.
+  const kosul = yeniKosul !== panel.eskiKosul ? yeniKosul : undefined;
   const ornek =
     !kayitli && panel.ornek && panel.ornek.kaynak_cumle ? panel.ornek : undefined;
   // Tür yalnız DEĞİŞTİYSE gönderilir ("" = temizle): prompt'a girmez, sürüm artırmaz.
@@ -634,9 +639,9 @@ function kaydet() {
   yaz("terimEkDurum", "");
   // Ek anlamlar koşulla AYNI işlemde gider: koşul kısalıp ek anlam yolda kalırsa öteki anlam
   // kaybolurdu. Bekleyen düzenleme varsa liste sunucudakiyle aynı olsa da gönderilir (son niyet).
-  const sunucudaki = glossEkler[ad]?.anlamlar || [];
-  const ekler = kuyruk.bekleyenAnlamlar(panel.slug, ad) || anlamlarDegisti(sunucudaki, anlamlar)
-    ? { anlamlar, onceki_anlamlar: sunucudaki.map((a) => ({ target: a.target, kosul: a.kosul })) }
+  const bekleyen = kuyruk.islemler(panel.slug).some((o) => o.anlamlar && anahtarla(o.source) === anahtarla(ad));
+  const ekler = bekleyen || anlamlarDegisti(panel.eskiAnlamlar, anlamlar)
+    ? { anlamlar, onceki_anlamlar: panel.eskiAnlamlar.map((a) => ({ target: a.target, kosul: a.kosul })) }
     : undefined;
   const { kalici } = saveTerm(panel.slug, ad, hedef, kosul, ornek, cakismaTabani(ad), terimTuru, ekler);
   panel.kayitli = ad;
@@ -682,13 +687,34 @@ async function adiDegistirVeKaydet(eski, yeni) {
     yaz("terimDurum", "Ad değişti; sözlük tazelenemedi, paneli yeniden aç.");
     return;
   }
+  // Eski adla kuyrukta kalan düzenleme yeni ada ulaşmaz: fark sunucudaki kayda göre alınır, formdakinin tamamı gider.
+  if (kuyruk.kaynakDurumu(slug, eski)) {
+    panel.eskiKosul = gorunenSozluk(slug).kosullar[ad] || "";
+    panel.eskiAnlamlar = glossEkler[ad]?.anlamlar || [];
+  }
   kaydet(); // artık kayıtlı: karşılık / koşul / tür normal yoldan yazılır
 }
 
-/* Çakışma tabanı: kullanıcının GÖRDÜĞÜ kayıt sürümü. Sunucuda kaydı olmayan terim
-   için 0 ("yok sanıyorum"); satır bilgisi hiç yüklenemediyse (çevrimdışı ilk açılış)
-   denetim istenmez — yanlış bir taban, kullanıcıyı kendi kaydıyla çakıştırırdı. */
+/* Çakışma tabanı: kullanıcının panelde GÖRDÜĞÜ kaydın sürümü. Panel açıkken liste arkada
+   tazelenir; görmediği bir karşılık, koşul ya da ek anlam geldiyse ESKİ sürüm gider, sunucu
+   çakışmayı söyler. Yalnız sürüm arttıysa (yazım eklendi, aday serbest kaldı) yenisi geçerli. */
 function cakismaTabani(ad) {
+  const { surum, icerik } = panel.gorulen;
+  return surum === undefined || icerik === listedekiIcerik(ad) ? listedekiSurum(ad) : surum;
+}
+
+function goruldu(ad, surum = listedekiSurum(ad)) {
+  panel.gorulen = { surum, icerik: surum ? listedekiIcerik(ad) : null };
+}
+
+function listedekiIcerik(ad) {
+  return JSON.stringify([glossRows[ad]?.target, glossRows[ad]?.kosul, glossEkler[ad]?.anlamlar || []]);
+}
+
+/* Sunucuda kaydı olmayan terim için 0 ("yok sanıyorum"); satır bilgisi hiç yüklenemediyse
+   (çevrimdışı ilk açılış) denetim istenmez — yanlış bir taban, kullanıcıyı kendi kaydıyla
+   çakıştırırdı. */
+function listedekiSurum(ad) {
   const satir = glossRows[ad];
   if (satir && Number.isFinite(satir.surum)) return satir.surum;
   if (kayitliAnahtar(glossTermsSonHal || {}, ad) !== undefined) return undefined;
@@ -698,8 +724,9 @@ function cakismaTabani(ad) {
 function sil() {
   if (!panel || !panel.kayitli) return;
   const { slug, kayitli } = panel;
+  const tabanSurum = cakismaTabani(kayitli);
   diyalogKapat(PANEL);
-  terimiSilGeriAlinabilir(slug, kayitli, { geriAlindi: yenidenSuz, tabanSurum: cakismaTabani(kayitli) });
+  terimiSilGeriAlinabilir(slug, kayitli, { geriAlindi: yenidenSuz, tabanSurum });
   yenidenSuz();
 }
 
@@ -714,7 +741,11 @@ function ekleriCiz(kaynak) {
   yazimlariCiz(kaynak, yazimlar);
   const kutu = el("terimAnlamlar");
   kutu.replaceChildren();
-  for (const a of ekAnlamlari(panel.slug, kaynak)) kutu.appendChild(anlamSatiri(a));
+  const anlamlar = ekAnlamlari(panel.slug, kaynak);
+  for (const a of anlamlar) kutu.appendChild(anlamSatiri(a));
+  // Reddedilen düzenleme ekranda durur ama sunucuda yoktur: çakışmayı gören okurun tabanı sunucudakidir.
+  panel.eskiAnlamlar =
+    kuyruk.kaynakDurumu(panel.slug, kaynak) === "hata" ? glossEkler[kaynak]?.anlamlar || [] : anlamlar;
   notuGuncelle();
 }
 
@@ -1483,6 +1514,15 @@ export function kur() {
       else kaydet();
     });
   }
+  // Okurun kendi işlemi sunucuya ulaştı: açık panelin çakışma tabanı onunla ilerler.
+  kuyrukDinle((olay, { islem, taban }) => {
+    const ad = panel && (panel.kayitli || panel.kaynak);
+    if (olay === "gonderildi" && taban != null && ad && islem.slug === panel.slug &&
+        anahtarla(islem.source) === anahtarla(ad)) {
+      goruldu(ad, taban);
+      if (islem.anlamlar) panel.eskiAnlamlar = islem.anlamlar;
+    }
+  });
   el(PANEL).addEventListener("close", () => {
     durumuBirak();
     panel = null;

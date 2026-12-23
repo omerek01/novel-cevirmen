@@ -5,6 +5,7 @@ hangisinin neyi yazdığı anlaşılmıyordu. 1. satır kaydın karşılığı +
 """
 from __future__ import annotations
 
+import pytest
 from playwright.sync_api import expect
 
 import tohum
@@ -56,7 +57,8 @@ def test_tek_kaydet_karsilik_kosul_ve_ek_anlami_yazar(sayfa):
     sayfa.locator("#terimKosul").fill("Sunny'nin ablası olarak")
     expect(sayfa.locator("#terimAnlamNotu")).to_be_visible()
     sayfa.locator("#terimKaydet").click()
-    js_bekle(sayfa, _sozlukte("v.ekler?.Queen?.anlamlar?.length === 1"))
+    # Koşul beklenir: bölüm kökeni ayrı işlemde yazılıyor, arada koşul okurdan gizli kalıyor.
+    js_bekle(sayfa, _sozlukte("v.ekler?.Queen?.anlamlar?.length === 1 && v.kosullar.Queen"))
     veri = js_bekle(sayfa, SOZLUK)
     assert veri["kosullar"]["Queen"] == "Sunny'nin ablası olarak"
     assert [(a["target"], a["kosul"]) for a in veri["ekler"]["Queen"]["anlamlar"]] == [
@@ -208,6 +210,36 @@ def test_yeni_terimde_oneri_satirlari_doldurur(sayfa):
         "Bu sözcük kitapta iki anlamda geçiyor. Öneriye bak, düzelt, Kaydet'e bas.")
 
 
+def test_ek_anlamli_terimden_yeni_terime_gecince_yazilan_kaybolmaz(sayfa):
+    """Yeni terim, bir önce bakılan kaydın koşulunu ve ek anlamlarını taban almaz."""
+    from core import glossary
+
+    _oneriyi_sahtele(sayfa, TEK_ANLAM)
+    _secimle_yeni_terim(sayfa)
+    sayfa.keyboard.press("Escape")
+    tohum.sozluk(SLUG, {"bell": "çan"}, {"bell": "kulede"})
+    glossary.alan_kokeni_yaz(SLUG, "bell", "kosul", 1)
+    glossary.anlamlari_yaz(SLUG, "bell", [{"target": "zil", "kosul": "kapıda", "ilk_bolum": 1}])
+    sayfa.reload()
+    sayfa.evaluate("async (secim) => (await import('/js/terim-paneli.js')).terimPaneliAc({ slug: 'gumus-kule', secim })",
+                   {"terim": "Gümüş Kule", "enParagraf": tohum.EN[2], "kaynaktan": False})
+    adaylar = sayfa.locator("#terimAdaylar .terim-aday")
+    adaylar.filter(has_text="bell").click()
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam-hedef")).to_have_value("zil")
+    expect(sayfa.locator("#terimKosul")).to_have_value("kulede")
+    adaylar.filter(has_text="Silver Tower").click()
+    expect(sayfa.locator("#terimAnlamlar .terim-anlam")).to_have_count(0)
+    expect(sayfa.locator("#terimKarsilik")).to_have_value("Gümüş Kule")
+    sayfa.locator("#terimKosul").fill("kulede")
+    _ek_satir(sayfa, "kapıda", "zil")  # hepsi önceki kaydınkiyle aynı: "değişmedi" sayılmamalı
+    sayfa.locator("#terimAnlamlar .terim-anlam-gelismis summary").click()
+    sayfa.locator("#terimAnlamlar .terim-anlam-ilk").fill("1")
+    sayfa.locator("#terimKaydet").click()
+    expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi")
+    assert glossary.kayit_bul(SLUG, "Silver Tower")["kosul"] == "kulede"
+    assert [a["target"] for a in glossary.ekler(SLUG)["Silver Tower"]["anlamlar"]] == ["zil"]
+
+
 def test_tek_anlamli_oneriyi_birakir(sayfa):
     _oneriyi_sahtele(sayfa, IKI_ANLAM)
     _secimle_yeni_terim(sayfa)
@@ -280,7 +312,8 @@ def test_kitaba_bak_yeni_anlam_karti_ekle_ve_gerek_yok(sayfa):
     expect(kart).to_be_hidden()
 
 
-def test_baska_cihazin_ek_anlami_ezilmez(sayfa):
+@pytest.mark.parametrize("panelden", [False, True])
+def test_baska_cihazin_ek_anlami_ezilmez(sayfa, panelden):
     from core import glossary
 
     tohum.kitap()
@@ -301,7 +334,13 @@ def test_baska_cihazin_ek_anlami_ezilmez(sayfa):
     satir = sayfa.locator(".gloss-pending-hata")
     expect(satir).to_contain_text("Ana Arı (arı kraliçesi olarak)")
     expect(satir).to_contain_text("Kraliçe (hükümdar olarak)")
-    satir.get_by_role("button", name="Benimkini yaz").click()
+    if panelden:  # panel reddedilen listeyi gösterir, tabanı sunucudaki listedir
+        _sozluge_git(sayfa)
+        _ac(sayfa, "Queen")
+        expect(sayfa.locator("#terimAnlamlar .terim-anlam-hedef")).to_have_value("Ana Arı")
+        sayfa.locator("#terimKaydet").click()
+    else:
+        satir.get_by_role("button", name="Benimkini yaz").click()
     js_bekle(sayfa, _sozlukte("v.ekler.Queen.anlamlar.length === 1 && v.ekler.Queen.anlamlar[0].target === 'Ana Arı'"))
 
 
@@ -348,7 +387,8 @@ def test_kosulu_satirlara_ayir_oneriyi_yazar_kaydet_kaydeder(sayfa):
     expect(sayfa.locator("#terimKosul")).to_have_value("yapı olarak")
     expect(sayfa.locator("#terimAnlamlar .terim-anlam-hedef")).to_have_value("Gümüş Han")
     sayfa.locator("#terimKaydet").click()
-    js_bekle(sayfa, _sozlukte("v.ekler?.['Silver Tower']?.anlamlar?.[0]?.target === 'Gümüş Han'"))
+    js_bekle(sayfa, _sozlukte(
+        "v.ekler?.['Silver Tower']?.anlamlar?.[0]?.target === 'Gümüş Han' && v.kosullar['Silver Tower']"))
     assert js_bekle(sayfa, SOZLUK)["kosullar"]["Silver Tower"] == "yapı olarak"
 
 

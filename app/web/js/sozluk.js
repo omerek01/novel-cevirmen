@@ -57,17 +57,17 @@ async function islemiGonder(op) {
   let res;
   if (op.tur === "sil") {
     const taban = op.taban_surum !== undefined ? `&taban_surum=${op.taban_surum}` : "";
+    const istek = op.istek ? `&istek=${op.istek}` : "";
     const sp = spoilerParam() ? `&${spoilerParam()}` : "";
     res = await fetchWithTimeout(
-      `/api/book/${slug}/glossary?source=${encodeURIComponent(op.source)}${taban}${sp}`,
+      `/api/book/${slug}/glossary?source=${encodeURIComponent(op.source)}${taban}${istek}${sp}`,
       { method: "DELETE" }
     );
   } else if (op.tur === "geri") {
-    // Geri alma TAM kaydı içe aktarma ucuyla yazar: koşul + köken geri gelir.
-    res = await fetchWithTimeout(`/api/book/${slug}/glossary/import`, {
+    res = await fetchWithTimeout(`/api/book/${slug}/glossary/geri-al${spoilerParam() ? "?" + spoilerParam() : ""}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kayitlar: [op.kayit], strateji: "dosya" }),
+      body: JSON.stringify({ source: op.source, istek: op.istek, kayit: op.kayit }),
     });
   } else {
     const govde = { source: op.source, target: op.target };
@@ -117,7 +117,7 @@ const SON_GONDERIM_MAX = 100;
 // Az önce sunucuya ulaşan terimler: satırda kısa bir "KAYDEDİLDİ" görünür.
 const sonKaydedilen = new Map(); // "slug\u0000anahtar" -> zaman
 const KAYDEDILDI_MS = 2500;
-const silinenKayitlar = new Map(); // silme işlem kimliği -> sunucudan dönen satır
+const silinenKayitlar = new Map(); // silme işlem kimliği -> sunucudan dönen satır (null: silinecek kayıt yoktu)
 const dinleyiciler = new Set();
 
 export function kuyrukDinle(fn) {
@@ -151,6 +151,7 @@ function islemiUygula(terms, kosullar, op) {
     delete terms[ad];
     delete kosullar[ad];
   } else if (op.tur === "geri") {
+    if (!op.kayit) return;
     terms[ad] = op.kayit.target || op.kayit.source;
     if (op.kayit.kosul) kosullar[ad] = op.kayit.kosul;
     else delete kosullar[ad];
@@ -175,6 +176,7 @@ export function ekAnlamlari(slug, source) {
 function kuyrukOlayi(ad, veri) {
   if (ad === "gonderildi") {
     const op = veri.islem;
+    if (op.tur === "geri") op.kayit = veri.govde?.kayit || op.kayit; // kaydı sunucu bulduysa
     gonderimSirasi += 1;
     sonGonderimler.push({ sira: gonderimSirasi, islem: op, kayit: veri.govde?.kayit, anlamlar: veri.govde?.anlamlar });
     if (sonGonderimler.length > SON_GONDERIM_MAX) sonGonderimler.shift();
@@ -222,10 +224,14 @@ export const kuyruk = kuyrukOlustur({ depo: tarayiciDepo, gonder: islemiGonder, 
 const YENIDEN_DENEME_MS = [5000, 15000, 60000];
 let yenidenDenemeAdimi = 0;
 let yenidenDenemeZamanlayici = null;
+let sonTur = null;
 
 /* Kuyruğu sunucuya boşalt. Döner: en az bir işlem gönderildi mi (liste tazelensin mi). */
 export async function flushGlossQueue() {
   const sonuc = await kuyruk.bosalt();
+  // Aynı turu bekleyen ikinci çağrı aralığı bir daha büyütmesin (silme uçuşta, GERİ AL basıldı).
+  if (sonuc === sonTur) return sonuc.gonderilen > 0;
+  sonTur = sonuc;
   clearTimeout(yenidenDenemeZamanlayici);
   if (sonuc.yenidenDenenecek && sonuc.kaldi > 0 && navigator.onLine !== false) {
     const ms = YENIDEN_DENEME_MS[Math.min(yenidenDenemeAdimi, YENIDEN_DENEME_MS.length - 1)];
@@ -392,7 +398,13 @@ export function sozluguIsit(slug) {
 export async function fetchGlossary(slug, { taze = false } = {}) {
   let terms = taze ? { ...glossTermsSonHal } : {};
   let kosullar = taze ? { ...glossKosullarSonHal } : {};
-  if (!taze) glossRows = {};
+  // Aynı kitap tazelenirken satırlar durur: o sırada açılan panel çakışma tabanını buradan okur.
+  // Başka kitaba geçince hiçbiri kalmaz: yenisi yüklenemezse eskisinin kaydı onunmuş gibi görünürdü.
+  if (!taze && glossYuklenen.slug !== slug) {
+    glossRows = {};
+    glossEkler = {};
+    glossYuklenen = { slug: null, zaman: 0 };
+  }
   glossWarnPairs = [];
   const istekSirasi = gonderimSirasi;
   try {
@@ -459,45 +471,34 @@ export function deleteTerm(slug, source, tabanSurum) {
 }
 
 /* Silme + GERİ AL bildirimi. Geri almanın üç hâli var:
-     * silme henüz gönderilmedi  -> işlemden vazgeçilir, sunucuya hiçbir şey gitmez
-     * silme uçuşta              -> sunucuya ulaşması beklenir, sonra kayıt geri yazılır
-     * silme gönderildi          -> sunucunun döndürdüğü TAM satır geri yazılır
+     * silme hiç gönderilmedi -> işlemden vazgeçilir, sunucuya hiçbir şey gitmez
+     * sunucu silinecek kayıt bulamadı -> geri alınacak şey yok
+     * gönderildi ya da akıbeti belirsiz (uçuşta, yanıtı kayıp) -> "geri" HEMEN kuyruğa yazılır:
+       uygulama kapansa da unutulmaz
    `geriAlindi`: ekranı eski hâline getiren geri çağrı (satırı geri koymak vb.). */
 export function terimiSilGeriAlinabilir(slug, source, { geriAlindi = () => {}, tabanSurum } = {}) {
-  const { id } = deleteTerm(slug, source, tabanSurum);
+  const { id, istek } = deleteTerm(slug, source, tabanSurum);
   bildir(`${source} sözlükten silindi.`, {
-    eylem: { etiket: "GERİ AL", fn: () => silmeyiGeriAl(slug, source, id, geriAlindi) },
+    eylem: { etiket: "GERİ AL", fn: () => silmeyiGeriAl(slug, source, id, istek, geriAlindi) },
   });
   return id;
 }
 
-async function silmeyiGeriAl(slug, source, id, geriAlindi) {
-  const bekliyor = kuyruk.islemler(slug).some((o) => o.id === id);
-  if (bekliyor && kuyruk.ucustakiKimlik() !== id) {
+function silmeyiGeriAl(slug, source, id, istek, geriAlindi) {
+  const silme = kuyruk.islemler(slug).find((o) => o.id === id);
+  if (silme && !silme.deneme && kuyruk.ucustakiKimlik() !== id) {
     kuyruk.vazgec(id);
     geriAlindi();
     bildir(`${source} geri alındı.`);
     return;
   }
-  bildir(`${source} geri alınıyor…`);
-  if (bekliyor) {
-    // Uçuşta: gönderimin sonucu (sunucunun döndürdüğü satır) gelene kadar bekle. Geçici hatada
-    // ("bekliyor") beklemek sürer: kuyruk silmeyi yineler, bırakılırsa terim yine silinirdi.
-    await new Promise((coz) => {
-      const birak = kuyrukDinle((ad, veri) => {
-        if (veri?.islem?.id === id && (ad === "gonderildi" || ad === "hata")) {
-          birak();
-          coz();
-        }
-      });
-    });
-  }
   const kayit = silinenKayitlar.get(id);
-  if (!kayit) {
-    bildir(`${source} geri alınamadı: sunucu silinen kaydı döndürmedi.`);
+  if (kayit === null) {
+    bildir(`${source} geri alınamadı: sözlükte zaten yoktu.`);
     return;
   }
-  kuyruk.ekle(slug, kayit.source, { tur: "geri", kayit });
+  bildir(`${source} geri alınıyor…`);
+  kuyruk.ekle(slug, kayit?.source || source, { tur: "geri", istek, kayit });
   geriAlindi();
   refreshGlossPendingUi();
   flushGlossQueue();

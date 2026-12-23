@@ -30,4 +30,6 @@ import uvicorn  # noqa: E402
 import server  # noqa: E402
 
 if __name__ == "__main__":
-    uvicorn.run(server.app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")
+    # Boş bağlantı oturum boyunca açık kalır: varsayılan 5 sn'de kapanırken `sayfa.request` aynı bağlantıyı
+    # yeniden kullanırsa test "socket hang up" ile düşüyordu.
+    uvicorn.run(server.app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning", timeout_keep_alive=3600)

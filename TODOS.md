@@ -6,17 +6,37 @@ Seçilmedi; sırayı kullanıcı belirler.
 
 ## Sözlükte GERİ AL'ın kalan açıkları (2026-12-23, Denetçi; hepsi denendi)
 
-İlk ikisinin ortak çözümü: "geri" işlemi basıldığı an kuyruğa girsin, silme dönünce `silinen` ile dolsun.
-
-- [ ] Bağlantı yokken GERİ AL + aynı terimi kaydetme: `sozluk-kuyruk.js` `ekle` bekleyen "geri" işlemini düşürüyor.
-- [ ] Uçuştaki silmenin GERİ AL'ı yalnız bellekte (`sozluk.js` `silmeyiGeriAl`): uygulama kapanınca silme yineleniyor.
-- [ ] Reddedilen aday geri alınınca `durum` boş yazılıyor, onaysız kural çeviriye giriyor (`glossary.ice_aktar`).
-- [ ] Terim bu arada aday olarak eklendiyse geri alınan kural `tutuldu` kalıyor (`glossary.ice_aktar`).
+- [ ] Onaysız aday (reddedilen ya da künyeden silinen) geri alınınca `durum` boş yazılıyor, onaysız kural çeviriye
+      giriyor (`glossary._kayitlari_yaz`).
+- [ ] Terim bu arada aday olarak eklendiyse geri alınan kural `tutuldu` kalıyor (`glossary._kayitlari_yaz`).
 - [ ] Gönderilmemiş düzenleme + sil + GERİ AL: `ekle` bekleyen "yaz" işlemini düşürüyor, sunucudaki eski hâl dönüyor.
-- [ ] İstemci `gecersiz` yanıtını başarı sayıyor: tür adı 20 karakteri aşan (`_METIN_SINIRI["tur"]`; tür sınırı 30) ya da
-      333'ten çok bölümde önerilmiş kayıt uyarısız kayboluyor.
+      Silinip yeniden eklenen, henüz gitmemiş terimde sunucuda kayıt yok: terim hiç dönmüyor.
+- [ ] GERİ AL beklerken panel gizli koşulu söylemiyor, "her yerde" yazıyor (`notuGuncelle` yalnız `glossRows`a bakıyor).
 - [ ] `GET /glossary/export` ek anlam, öteki yazım ve yasak karşılıkları vermiyor (`ice_aktar` artık kabul ediyor).
-- [ ] `scripts/sozluk_temizle.py`: yazım birleştirme başarısız olursa kayıt koşulsuz ve kökensiz geri yazılıyor.
+- [ ] `sozluk_temizlik.onerileri_uygula` (`scripts/sozluk_temizle.py`): yazım birleştirme başarısız olursa kayıt
+      koşulsuz, kökensiz ve ek anlamsız geri yazılıyor, tutulan aday kural oluyor.
+- [ ] `POST glossary` koşulu ve bölüm kökenini ayrı işlemlerde yazıyor (`alan_kokeni_yaz`): araya denk gelen okumada
+      koşul bir an gizli görünür. `terimi_yaz` ikisini birlikte yazabilir.
+
+## Sözlükte GERİ AL'dan bağımsız açıklar (2026-12-23; hepsi denendi, canlıdaki kodda da var)
+
+- [ ] Birleştirilmiş kitabın eski adresine gelen `POST` / `DELETE glossary` adresi çözmüyor (`resolve_slug` yok):
+      kaydetme "tamam" deyip eski adrese yetim satır yazıyor; silme "silindi" diyor, terim duruyor.
+- [ ] Yeni eklenen terimin isteği zaman aşımına uğrayıp sunucuya geç ulaşırsa, okurun bu arada sildiği terim geri
+      geliyor (taban 0, "kayıt yok" ile uyuşuyor).
+- [ ] Öteki cihaz terimi silip yeniden eklerse yeni kaydın `surum`u 1'den başlıyor. Telefonun gördüğü eski sürümle
+      denk düşerse Kaydet yeni karşılığı uyarısız eziyor.
+- [ ] `POST glossary` yanıttaki kaydı yazdıktan sonra yeniden okuyor: öteki cihaz o birkaç milisaniyede yazarsa
+      okur onu görmüş sayılıyor.
+- [ ] Gereksiz "Başka bir cihazda değişti" uyarısı (veri kaybı yok): kaydetmenin yanıtı kaybolur ve okur yeniden
+      denemeden önce aynı terimi bir daha düzenler ya da silerse eski taban gidiyor.
+- [ ] Terimin adı panelden değiştirilip panel kapatılmadan yazımı silinirse istek eski adla gidiyor ve reddediliyor
+      (veri kaybı yok, paneli yeniden açınca oluyor): `adiDegistirVeKaydet` yazım düğmelerini yeniden çizmiyor.
+- [ ] Çakışan kayıt ("Gönderilemedi") okuyucudan yeniden açılıp kaydedilirse öteki cihazın değeri gösterilmeden
+      eziliyor (`terim-paneli.js` `kaynagiSec`).
+- [ ] Geç biten sözlük isteği başka kitabın belleğine yazıyor (`sozluk.js` `fetchGlossary`). A, B, yine A açılıp
+      B'nin isteği en son düşerse A'nın kayıtlı terimi "Sözlükte yok" görünür, Kaydet karşılığını uyarısız değiştirir.
+- [ ] Kaydet'in yanıtı gelmeden terimin adı değiştirilirse gereksiz "Ad değiştirilemedi" çıkıyor (veri kaybı yok).
 
 ## Kaynak Çeşitliliği Fazı — onaylı plan (2026-07-18, /autoplan)
 

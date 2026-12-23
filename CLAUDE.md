@@ -1528,6 +1528,14 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   Uçuştaki işlem dönünce aynı terimin sonraki işlemlerinin tabanı yeni sürüme taşınır —
   yoksa kullanıcı KENDİ kaydıyla çakışır. `taban_surum` yok = denetim yok (eski istemci,
   hızlı ekleme formu, bakım araçları).
+  Panelin tabanı okurun GÖRDÜĞÜ kayıttır (`terim-paneli.js` `goruldu`), kaydederken listeden okunmaz (açılışta
+  liste hiç yüklenmediyse okunur): liste arkada tazelenince öteki cihazın düzeltmesi uyarısız eziliyordu
+  (2026-12-23). Taban yalnız okurun kendi işlemi sunucuya ulaşınca ya da kaydın yalnız sürümü artınca (karşılık,
+  koşul, ek anlam aynı) ilerler. Koşul ve ek anlam da panelin GÖSTERDİĞİNDEN farklıysa gönderilir (`eskiKosul`,
+  `eskiAnlamlar`): listeyle kıyaslanınca okurun hiç görmediği koşul silinmiş sayılıyordu. Reddedilen işlemde
+  `eskiAnlamlar` sunucudaki listedir. Ad değişince eski adla kuyrukta işlem kaldıysa ikisi de sunucudaki kayıttan
+  alınır, formun tamamı yeni adla gider (yoksa yazılan koşul eski adla reddediliyordu). Aynı kitap tazelenirken
+  `glossRows` boşaltılmaz: o sırada açılan panel gördüğü sürümü bulamıyordu. Başka kitaba geçince boşaltılır.
 - **Geçmiş**: sözlüğe YAZAN her fonksiyon `_gecmise_yaz` çağırır; `tests/test_sozluk_surum.py`
   statik tel tuzağı atlayanı yakalar. Yeni bir yazma yolu eklerken ya geçmişe yaz ya da
   (yalnız prompt dışı alan yazıyorsa) istisna listesine gerekçesiyle ekle.
@@ -1555,8 +1563,8 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
 
 - **ANLAMLAR eşlemesi** (`js/anlam-yardimci.js`, saf, Node testli): TERİM panelinde her anlam bir
   "ne zaman → karşılık" satırıdır. 1. satır kaydın kendisidir (`kosul`, `target`; "her yerde" = koşul
-  yok), sonraki satırlar ek anlamlardır (`glossary_anlam`). Kaydet önce kaydı, `kaydedildi` gelince
-  ek anlamları PUT eder. Yeni sözcükte panel `POST glossary/anlam-onerisi` ile modelden satır önerir
+  yok), sonraki satırlar ek anlamlardır (`sozluk_anlam`). Kaydet hepsini tek kuyruk işleminde
+  gönderir. Yeni sözcükte panel `POST glossary/anlam-onerisi` ile modelden satır önerir
   (`core.anlam_onerisi.oner`, kitaptan biçime göre seçilen örneklerle); öneri satırları okur
   dokunmadıysa doldurur, yazmak okurun Kaydet'idir.
 - **Kitaba bak**: kayıtlı sözcükte aynı öneri uç; kaydın karşıladığı anlamlar (`kapsanmis_mi`) atlanır,
@@ -1569,8 +1577,20 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   (`terimi_yaz(anlamlar=…)`): ayrı giderlerse kısalan koşul yazılıp ek anlam yolda kalabilir. `onceki_anlamlar`
   okurun gördüğü listedir, farklıysa 409. Okurun göremediği ek anlam kaydederken sunucuda korunur.
 - **Silme + GERİ AL** (2026-12-23): `delete_term`in döndürdüğü `silinen` ek anlam, öteki yazım ve yasak
-  karşılıkları da taşır, `ice_aktar` aynı işlemde geri yazar. O türden eki zaten olan kayda yazılmaz: kuyruk
-  isteği yineleyebilir, arada eklenen silinmesin. Varlık bağları geri gelmez.
+  karşılıkları da taşır, `silmeyi_geri_al` tek işlemde geri yazar (`ice_aktar` ile ortak `_kayitlari_yaz`). O türden
+  eki zaten olan kayda yazılmaz: kuyruk isteği yineleyebilir, arada eklenen silinmesin. Varlık bağları geri gelmez.
+  - Okurun kuyruktan giden silmesi kendi numarasını (`istek`) taşır; silinen kayıt `sozluk_silme`de TAM hâliyle
+    durur. İnceleme reddi numarasızdır, kaydı istemci geri verir (`kayit`).
+    `POST glossary/geri-al` (`glossary.silmeyi_geri_al`) kaydı numarayla bulur, ada göre ARAMAZ: sözlükten çıkmış
+    terim künyeden silinip geri alınınca eskiden reddedilmiş karşılık kural olurdu. Geri alınan numaranın silmesi
+    sonradan ulaşsa da silmez. Yerinde okurun yazdığı kayıt varsa dokunulmaz, yalnız ONAYSIZ adayın üstüne yazılır.
+  - Arkadan gelen düzenlemenin çakışma tabanını yanıttaki `taban_surum` söyler: geri yazılan sürüm; yerinde başka
+    kayıt duruyorsa 0 (numarasız geri alma ikinci kez gelirse duran kendi kaydı da olsa); silme hiçbir şey silmediyse
+    (ulaşmadı, 409 aldı, kayıt yoktu) null, istemcininki kalır. Yanıttaki `kayit.surum`a TAŞINMAZ: o kayıt öteki
+    cihazın olabilir, okur görmediği düzeltmeyi uyarısız ezerdi. `onceki_anlamlar` da panelin
+    gösterdiği listedir; kuyruk onu "geri"nin kaydından ya da yanıtından yenilemez.
+  - GERİ AL basıldığı an kuyruğa "geri" işlemi girer (yalnız hiç gönderilmemiş silmeden vazgeçilir). Geri alınan
+    silme bir daha GÖNDERİLMEZ; aynı terimin sonraki kaydı "geri"yi düşürmez, ondan sonra gider.
 - **Çelişen ad** (`sozluk_kapi.ad_celiskileri`, 2026-12-21): aynı ad iki kayıtta başka sözcüklerle çevrilmişse
   ("First Rib Hollow" Oyuğu / "Hollows of the First Rib" Çukurları) çift başına tek kart, ONAYLI kayıtta da.
   "Doğru" yalnız kartta görünen çelişkiyi (`anahtar`) `sozluk_celiski_kabul`e yazar; karşılık değişirse yeniden sorulur. Çoğul/diziliş farkı sayılmaz.
