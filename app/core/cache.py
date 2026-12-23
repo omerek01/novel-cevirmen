@@ -471,6 +471,15 @@ def bolum_ozetleri(urls: list[str]) -> dict[str, dict]:
     }
 
 
+def siradaki_mi(url: str) -> bool:
+    """Kayıtlı bir bölümün devamı mı (`next_url`)?"""
+    conn = _connect()
+    try:
+        return conn.execute("SELECT 1 FROM chapters WHERE next_url = ? LIMIT 1", (url,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def list_chapters(book_slug: str) -> list[dict]:
     """Bir kitabın bölümleri, numaraya göre sıralı. `translated` = çevirisi HAZIR mı.
 

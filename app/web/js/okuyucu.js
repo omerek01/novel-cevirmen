@@ -1294,7 +1294,8 @@ export function emptyChapterCard(entry) {
 
 /* ---------- prefetch: sonraki bölümü sessizce ısıt ---------- */
 export const PREFETCH_YOKLAMA_MS = 5000;
-export const PREFETCH_YOKLAMA_MAX = 12; // ~60 sn; ölçülen çeviri süresi 15-45 sn
+export const PREFETCH_YOKLAMA_EN_COK_MS = 30000;
+export const PREFETCH_YOKLAMA_MAX = 23; // aralık açılarak toplam ~10 dk
 
 export function prefetchNext(entry) {
   const u = entry && entry.nextUrl;
@@ -1309,7 +1310,7 @@ export function prefetchNext(entry) {
 // GET, prefetch'in bitmesini beklemek yerine ikinci bir çeviri tetikleyebilirdi.
 // Yoklama POST'u güvenle tekrarlanır: uç `_PREFETCH_INFLIGHT` ile aynı url için ikinci
 // işi başlatmaz, yalnız "hazır mı" der (DB araması).
-export async function isitVeKaydet(url, kalanDeneme) {
+export async function isitVeKaydet(url, kalanDeneme, bekleme = PREFETCH_YOKLAMA_MS) {
   let veri;
   try {
     const r = await fetch("/api/prefetch", {
@@ -1330,7 +1331,8 @@ export async function isitVeKaydet(url, kalanDeneme) {
     return;
   }
   if (kalanDeneme > 0) {
-    setTimeout(() => isitVeKaydet(url, kalanDeneme - 1), PREFETCH_YOKLAMA_MS);
+    const sonraki = Math.min(bekleme * 1.5, PREFETCH_YOKLAMA_EN_COK_MS);
+    setTimeout(() => isitVeKaydet(url, kalanDeneme - 1, sonraki), bekleme);
   }
 }
 

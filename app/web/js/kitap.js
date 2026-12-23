@@ -11,7 +11,7 @@ import {
 import { durum, views } from "./durum.js";
 import { navigate, showView } from "./gezinme.js";
 import { resolveResume } from "./konum.js";
-import { bookKind, fetchBookJob, fetchBooks, spineColor } from "./kutuphane.js";
+import { bookKind, fetchBookJob, fetchBooks, isRecentJob, spineColor } from "./kutuphane.js";
 import { chapterListPrev, pickNextTarget } from "./okuyucu.js";
 import { el, escapeHtml, isSyntheticSlug, markSegment } from "./temel.js";
 import { openKitapProfili, profilRozeti } from "./kitap-profili.js";
@@ -25,6 +25,7 @@ export async function openBook(slug, gorununce) {
   durum.currentBook = (books || []).find((b) => b.slug === slug) || null;
   el("bookTitle").textContent = durum.currentBook ? durum.currentBook.title : slug;
   el("offlineCard").hidden = true; // önceki kitabın sayıları görünmesin
+  el("isKarti").hidden = true;
   el("bookMore").open = false;
   markSegment("status", (durum.currentBook && durum.currentBook.status) || "okunuyor", "data-status-opt");
 
@@ -340,6 +341,7 @@ export async function startBulk(count) {
     return;
   }
   bulkDismissedJobId = null; // kullanıcı ekranı bilerek açtı
+  el("isKarti").hidden = true; // yeni iş, kartta bekleyen eski işin yerini aldı
   el("bulkStop").onclick = () => {
     fetch(`/api/bulk/${jobId}/stop`, { method: "POST" }).catch(() => {});
   };
@@ -361,9 +363,44 @@ export function openBulkProgress(job) {
 
 export async function discoverBulkJob(slug) {
   const job = await fetchBookJob(slug);
-  if (!job || job.state !== "running" || slug !== durum.currentBookSlug || views.book.hidden) return;
+  if (!job || slug !== durum.currentBookSlug || views.book.hidden) return;
+  isKartiCiz(job, slug);
+  if (job.state !== "running") return;
   if (job.id === bulkDismissedJobId) return; // arka plana atıldı, kendiliğinden açılma
   openBulkProgress(job);
+}
+
+// Limitte bekleyen ya da hata veren iş: okur sürdürür ya da bırakır.
+function isKartiCiz(job, slug) {
+  const kart = el("isKarti");
+  kart.hidden = !(job.state === "paused" || (job.state === "error" && isRecentJob(job)));
+  if (kart.hidden) return;
+  el("isKartiMetin").textContent = job.message;
+  const surdur = el("isSurdur");
+  const vazgec = el("isVazgec");
+  surdur.textContent = `Kalanı sürdür (${job.total - job.done} bölüm)`;
+  surdur.disabled = vazgec.disabled = false;
+
+  const istek = async (yol, hataMetni, basarili) => {
+    surdur.disabled = vazgec.disabled = true;
+    try {
+      const res = await fetch(`/api/bulk/${job.id}/${yol}`, { method: "POST" });
+      if (!res.ok || !(await res.json()).ok) throw new Error();
+    } catch {
+      surdur.disabled = vazgec.disabled = false;
+      window.alert(hataMetni);
+      return;
+    }
+    if (slug !== durum.currentBookSlug) return; // okur başka kitaba geçti
+    kart.hidden = true;
+    basarili?.();
+  };
+  surdur.onclick = () =>
+    istek("resume", "İş sürdürülemedi. Bağlantını kontrol et; bu kitapta başka bir iş sürüyor olabilir.", () => {
+      bulkDismissedJobId = null;
+      openBulkProgress({ id: job.id, message: "Sürdürülüyor…" });
+    });
+  vazgec.onclick = () => istek("stop", "İş bırakılamadı. Bağlantını kontrol edip tekrar dene.");
 }
 
 export function pollBulk(jobId) {
@@ -533,7 +570,8 @@ export async function openMergeModal() {
 export async function confirmMerge(target) {
   const ok = window.confirm(
     `Bu kitap "${target.title}" ile birleştirilsin mi?\n` +
-      "Bölümleri ve sözlüğü ona taşınacak; bu kitap listeden kalkacak."
+      "Bölümleri, sözlüğü, kuralları ve profili ona taşınacak; ikisinde de olan ayarda onunki kalacak. " +
+      "Bu kitap listeden kalkacak."
   );
   if (!ok) return;
   const source = durum.currentBookSlug;

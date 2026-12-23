@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from core import jobs
+from core import api_durum, cache, jobs, library
 
 
 def _wait(job_id, states, timeout=3.0):
@@ -314,3 +314,89 @@ def test_resume_running_uses_checkpoint_and_single_flight(monkeypatch):
     assert calls == ["u2", "u3"]
     assert status["done"] == 3
     assert status["next_url"] is None
+
+
+# ---------- kitap silinince / birleşince ----------
+def _kitap(slug, url, sonraki=None):
+    cache.save_chapter(url, {
+        "book_slug": slug, "book_title": slug, "title": "B", "chapter_no": 1, "translation": "x",
+        "next_url": sonraki, "prev_url": None, "detected_names": [], "chunk_count": 1})
+    library.upsert_book(slug, slug, url, "B", 1, update_position=False)
+
+
+def test_silinen_kitabin_toplu_cevirisi_durur(monkeypatch):
+    _kitap("k", "u1")
+    basladi, birak, istenen = threading.Event(), threading.Event(), []
+
+    def sahte(url, api_key, **kw):
+        istenen.append(url)
+        if url == "u1":
+            basladi.set()
+            birak.wait(5)
+        _kitap("k", url)  # gerçek yol da bölümü ve kitabı kaydeder
+        return {"title": url, "cached": False, "next_url": {"u1": "u2", "u2": "u3"}.get(url)}
+
+    monkeypatch.setattr(jobs.pipeline, "get_or_translate", sahte)
+    is_ = jobs.start_bulk("k", "u1", 3, "anahtar")
+    worker = jobs._THREADS[is_]
+    assert basladi.wait(5)
+    assert library.delete_book("k")
+    birak.set()
+    worker.join(5)
+    assert istenen == ["u1"], "silinen kitap için çeviri sürdü"
+
+
+@pytest.mark.parametrize("amac", ["toplu", "prefetch"])
+def test_silinen_kitap_ucustaki_bolumle_rafa_geri_gelmez(monkeypatch, amac):
+    """Uçuştaki bölüm (iş ya da önden çeviri) silmeden SONRA kaydedilirse kitap tek bölümle geri gelirdi."""
+    _kitap("k", "https://k/1", sonraki="https://k/2")
+    basladi, birak = threading.Event(), threading.Event()
+
+    def ceviri(url, *a, **kw):
+        basladi.set()
+        birak.wait(5)
+        api_durum.iptal_kontrol()  # gerçek yolun kaydetmeden önceki denetimi
+        _kitap("k", url)
+        return {"book_slug": "k", "book_title": "k", "title": "B", "chapter_no": 2, "next_url": None}
+
+    monkeypatch.setattr(jobs.pipeline, "_do_fetch_translate_save", ceviri)
+    monkeypatch.setattr(jobs.pipeline._translate_mod, "ceviri_anahtari_var_mi", lambda *_: True)
+    if amac == "toplu":
+        is_ = jobs.start_bulk("k", "https://k/2", 5, "anahtar")
+        worker = jobs._THREADS[is_]
+    else:
+        def onden():
+            with pytest.raises(api_durum.Iptal), api_durum.islem("prefetch", "https://k/2"):
+                jobs.pipeline.get_or_translate("https://k/2", "anahtar", background=True)
+        worker = threading.Thread(target=onden)
+        worker.start()
+    assert basladi.wait(5)
+    assert library.delete_book("k")
+    birak.set()
+    worker.join(5)
+    assert library.get_book("k") is None and cache.get_chapter("https://k/2") is None
+    if amac == "toplu":
+        assert jobs.get_status(is_)["state"] == "stopped"  # rafta "! HATA" kalmaz
+
+
+def test_birlesen_kitabin_isi_yeni_kitapta_gorunur_ve_durdurulur(monkeypatch):
+    _kitap("eski", "u1")
+    _kitap("asil", "a1")
+    basladi, birak = threading.Event(), threading.Event()
+
+    def sahte(url, api_key, **kw):
+        basladi.set()
+        birak.wait(5)
+        return {"title": url, "cached": False, "next_url": "u2"}
+
+    monkeypatch.setattr(jobs.pipeline, "get_or_translate", sahte)
+    is_ = jobs.start_bulk("eski", "u1", 3, None)
+    worker = jobs._THREADS[is_]
+    assert basladi.wait(5)
+    library.merge_books("eski", "asil")
+    assert jobs.get_book_job("asil")["id"] == is_
+    assert jobs.get_book_job("eski") is None
+    jobs.stop(is_)
+    birak.set()
+    worker.join(5)
+    assert jobs.get_book_job("asil")["state"] == "stopped"  # bellekteki iş eski adı geri yazmaz

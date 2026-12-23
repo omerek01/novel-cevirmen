@@ -419,6 +419,24 @@ def _fetch_translate_save(
         flight.event.set()
 
 
+# url -> önden çevirinin yeniden başlayabileceği an (monotonic). Telefon bölüm hazır olana dek yoklar:
+# dolu limite vurmasın, iptal edilen bölümü yeniden başlatmasın.
+_ISITMA_BEKLEME: dict[str, float] = {}
+# Silinen kitapların bölümleri. Uyuyan telefon saatler sonra yoklamayı sürdürebilir; kitap yeniden
+# eklenmedikçe önden çevrilmez, yoksa o bölümle rafa geri gelirdi.
+SILINEN_ADRESLER: set[str] = set()
+
+
+def isitma_beklet(url: str, saniye: float) -> None:
+    with _FLIGHTS_LOCK:
+        _ISITMA_BEKLEME[url] = max(_ISITMA_BEKLEME.get(url, 0), time.monotonic() + saniye)
+
+
+def isitma_bekliyor(url: str) -> bool:
+    return (time.monotonic() < _ISITMA_BEKLEME.get(url, 0)
+            or (url in SILINEN_ADRESLER and not cache.siradaki_mi(url)))
+
+
 def ucusu_birak(url: str) -> None:
     """İptal edilen bölümün uçuşunu bırak: sonraki istek beklemeden yenisini açar."""
     with _FLIGHTS_LOCK:
@@ -594,6 +612,13 @@ def _do_fetch_translate_save(
             **_roman_baglami(book_slug, url, chapter.get("prev_url"), chapter.get("chapter_no")),
         )
 
+    # Çeviri dakikalar sürer; bu arada kitap silinmiş ya da başka kitapla birleşmiş olabilir. Eski
+    # adrese yazılan bölüm kitabı rafta yeniden oluştururdu.
+    api_durum.iptal_kontrol()
+    if (kanonik := library.resolve_slug(book_slug)) != book_slug:
+        book_slug = kanonik
+        book_title = (library.get_book(kanonik) or {}).get("title") or book_title
+
     # Sözlüğe işleme uçuşun İÇİNDE: eklenen terimler künyenin parçası ve bölümle
     # birlikte cache'e yazılıyor, böylece bölüm ikinci açılışta (önbellek isabeti)
     # künyesini kaybetmiyor.
@@ -723,6 +748,7 @@ def _render_import_page(url: str, staged: dict, api_key: str) -> dict:
         "model": model,
         "cached": False,
     }
+    api_durum.iptal_kontrol()  # iptal edilen (kitabı silinen) sayfa kaydedilmez
     cache.save_chapter(url, payload)
     return payload
 
@@ -807,6 +833,11 @@ def fetch_into_book(
             None, ceviri_asamalari.sure_dokumu,
             api_durum.mevcut_baglam().get("islem"), url, baslangic, time.time(), indirme_sn)
     book_title = (book and book.get("title")) or chapter["book_title"]
+    # Çeviri sürerken kitap silinmiş ya da birleşmiş olabilir (`_do_fetch_translate_save` ile aynı gerekçe).
+    api_durum.iptal_kontrol()
+    target_slug = library.resolve_slug(target_slug)
+    if book and library.get_book(target_slug) is None:
+        raise TranslateError("Kitap bu sırada silindi; bölüm kaydedilmedi.")
     # Künyeye girecek, kayıttan ÖNCE; hata çeviriyi düşürmez.
     eklenen = _yan_is({}, _sozluge_isle, target_slug, result, no, chapter["text"])
     payload = {

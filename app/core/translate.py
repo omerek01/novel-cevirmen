@@ -1165,7 +1165,9 @@ def vertex_projesi() -> str:
 
 
 def _ucretli_modeli(model: str | None) -> bool:
-    return (_claude_modeli(model) or _vertex_modeli(model) or _bedrock_modeli(model)
+    """API ücreti yazan model. Abonelik modelleri Claude yolundan geçer ama ücretli DEĞİLDİR."""
+    return ((_claude_modeli(model) and not model.startswith(ABONELIK_ONEKI))
+            or _vertex_modeli(model) or _bedrock_modeli(model)
             or model in OPENROUTER_UCRETLI_MODELLER)
 
 
@@ -1397,7 +1399,8 @@ def _secenek(ad: str, bilgi: dict, grup: str, ucretli: bool = False) -> dict:
 
 
 SECILEBILIR_MODELLER = (
-    (_secenek(WAYFINDER_MODELI, WAYFINDER_BILGI, GRUP_WAYFINDER),)
+    tuple(_secenek(ad, b, GRUP_ABONELIK) for ad, b in CLAUDE_MODELLER.items() if b.get("abonelik"))
+    + (_secenek(WAYFINDER_MODELI, WAYFINDER_BILGI, GRUP_WAYFINDER),)
     + tuple(_secenek(m["ad"], m, GRUP_GEMINI) for m in GEMINI_SECENEKLERI)
     + tuple(_secenek(ad, b, GRUP_NVIDIA) for ad, b in NVIDIA_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_SANDBASE) for ad, b in SANDBASE_MODELLER.items())
@@ -1414,7 +1417,6 @@ SECILEBILIR_MODELLER = (
     + tuple(_secenek(ad, b, GRUP_VERTEX, True) for ad, b in VERTEX_MODELLER.items())
     + tuple(_secenek(ad, b, GRUP_CLAUDE, True) for ad, b in CLAUDE_MODELLER.items()
             if not b.get("yalniz_kalite") and not b.get("abonelik"))
-    + tuple(_secenek(ad, b, GRUP_ABONELIK) for ad, b in CLAUDE_MODELLER.items() if b.get("abonelik"))
 )
 SECILEBILIR_ADLAR = tuple(m["ad"] for m in SECILEBILIR_MODELLER)
 # Ayarın DB anahtarı. Varsayılan, zinciri bugünkü hâlinde bırakan seçimdir —
@@ -1501,19 +1503,25 @@ KALITE_MODELLERI = {
 
 
 def kalite_secenekleri() -> list[dict]:
-    """Sonnet önde, ardından seçilebilir her model (2026-12-15, kullanıcı: GLM-5.3 seçilebilsin)."""
-    return ([{"ad": ad, "etiket": etiket} for ad, etiket in KALITE_MODELLERI.items()]
-            + [{"ad": m["ad"], "etiket": m["etiket"]} for m in SECILEBILIR_MODELLER])
+    """Abonelik önde, sonra Sonnet 5, sonra seçilebilir her model."""
+    secenekler = ([{"ad": ad, "etiket": etiket} for ad, etiket in KALITE_MODELLERI.items()]
+                  + [{"ad": m["ad"], "etiket": m["etiket"]} for m in SECILEBILIR_MODELLER])
+    return sorted(secenekler, key=lambda m: not m["ad"].startswith(ABONELIK_ONEKI))
 
 
 def _secimli_zincir(anahtar: str, models) -> tuple[str, ...]:
-    """Ayarda seçili ayrı model önde, verilen zincir yedekte; boş ya da tanınmayan seçim zinciri değiştirmez."""
+    """Ayarda seçili ayrı model önde, verilen zincir yedekte; boş ya da tanınmayan seçim zinciri değiştirmez.
+    Seçilen ABONELİK modeliyse yedekte yalnız ücretsizler kalır: limit dolunca para harcanmaz (kullanıcı, 2026-12-23)."""
     try:
         ayri = (_ayarlar.get(anahtar, "") or "").strip()
     except sqlite3.Error:
         ayri = ""
     bilinen = {m["ad"] for m in kalite_secenekleri()}
-    return tuple(dict.fromkeys((ayri, *models))) if ayri in bilinen else tuple(models)
+    if ayri not in bilinen:
+        return tuple(models)
+    if ayri.startswith(ABONELIK_ONEKI):
+        models = (*(m for m in models if not _ucretli_modeli(m)), *DEFAULT_MODELS)
+    return tuple(dict.fromkeys((ayri, *models)))
 
 
 def kalite_zinciri(models: tuple[str, ...]) -> tuple[str, ...]:
@@ -2456,6 +2464,11 @@ class TranslateError(Exception):
 
 class KaliteKontrolHatasi(TranslateError):
     """Kalite kapısı başarısız; tüm bölümün otomatik yeniden üretimi yapılmaz."""
+    tekrar_denebilir = False
+
+
+class LimitDoldu(TranslateError):
+    """Abonelik limiti doldu: iş hata vermez, limit açılana dek bekletilir."""
     tekrar_denebilir = False
 
 
@@ -5083,6 +5096,8 @@ def _reti_asarak_uret(
             return out, uretilen
         retler.append(api_durum.ret_kaydet(uretilen) or _ret_denemesi(uretilen))
     api_durum.gecis_kaydet(tercih, None, retler)
+    if isinstance(son_hata, LimitDoldu):
+        raise son_hata
     raise TranslateError(
         "Model çeviri yerine serbest metin döndürdü (ret) ve zincirde çeviren "
         "kalmadı. Bölümü biraz sonra yeniden deneyin."
@@ -5385,10 +5400,11 @@ _ABONELIK_KILIDI = threading.Lock()
 _ABONELIK_ORTAMI = ("HOME", "PATH", "LANG", "USERPROFILE", "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "TEMP")
 
 
-def _abonelik_hatasi(mesaj: str) -> _Retryable:
+def _abonelik_hatasi(mesaj: str, limit: bool = False) -> _Retryable:
     """Beklemeyle açılmayan hata: tekrarlanmaz, yedek varsa ona geçilir, yoksa okur bunu görür."""
     hata = _Retryable()
     hata.acik_mesaj = hata.detay = mesaj
+    hata.limit = limit
     return hata
 
 
@@ -5470,7 +5486,8 @@ def _agy_uret(model: str, user: str, system: str) -> _MetinYanit:
         hata = str(veri.get("error") or veri.get("status"))[:200]
         if re.search(r"\b50[0234]\b|unavailable|overloaded", hata, re.I):
             raise _KodluHata(503, hata)  # geçici: geri çekilerek yeniden denenir
-        raise _abonelik_hatasi(f"Gemini aboneliği hatası: {hata}")
+        raise _abonelik_hatasi(f"Gemini aboneliği hatası: {hata}", limit=bool(
+            re.search(r"quota|usage limit reached|RESOURCE_EXHAUSTED|\b429\b", hata, re.I)))
     if veri.get("denied_actions"):
         raise _abonelik_hatasi("Gemini çeviri yerine araç kullanmaya çalıştı; yanıt kaydedilmedi.")
     metin = re.sub(r"^```(?:json)?\s*|\s*```$", "", metin)
@@ -5504,7 +5521,7 @@ def _abonelik_uret(model: str, user: str, system: str, max_tokens: int) -> _Meti
     if veri.get("is_error"):
         kod = veri.get("api_error_status")
         if kod == 429 or (kod is None and "limit" in metin.lower()):
-            raise _abonelik_hatasi(f"Claude kullanım limiti doldu: {metin[:200]}")
+            raise _abonelik_hatasi(f"Claude kullanım limiti doldu: {metin[:200]}", limit=True)
         if isinstance(kod, int) and kod >= 500:
             raise _KodluHata(503, str(kod))
         raise _abonelik_hatasi(f"Claude Code hatası: {metin[:200] or kod}")
@@ -6019,7 +6036,7 @@ def _zincir_hatasi(
     yalnız GEÇİCİ arızada doğru cevaptır.
     """
     if mesaj := getattr(last_exc, "acik_mesaj", ""):
-        return TranslateError(mesaj)
+        return (LimitDoldu if getattr(last_exc, "limit", False) else TranslateError)(mesaj)
     if anahtarsiz and models and not blocked:
         return TranslateError(ANAHTAR_YOK_MESAJI)
     if modelsiz and models and not blocked:

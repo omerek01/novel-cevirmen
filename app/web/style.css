@@ -701,6 +701,7 @@ body.reading { padding-bottom: 0; }
   color: var(--ink-soft);
 }
 .model-grup-baslik:first-child { margin-top: 0; }
+#modelDiger > summary { min-height: var(--tap); align-content: center; cursor: pointer; }
 .model-grup {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr));

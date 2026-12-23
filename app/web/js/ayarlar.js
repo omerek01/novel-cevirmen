@@ -106,12 +106,16 @@ export function cizModelSecim(secili) {
     if (!gruplar.has(g)) gruplar.set(g, []);
     gruplar.get(g).push(m);
   }
-  for (const [grup, modeller] of gruplar) {
+  // İlk grup (abonelik) açık; seçili model onda değilse en üste çıkar, kalanlar kapalı durur.
+  const [ust = ["", []], ...diger] = gruplar;
+  const seciliModel = ust[1].some((m) => m.ad === secili) ? null : modelSecenekleri.find((m) => m.ad === secili);
+  const grupCiz = (hedef, grup, modeller) => {
+    if (!modeller.length) return;
     if (grup) {
       const baslik = document.createElement("div");
       baslik.className = "model-grup-baslik";
       baslik.textContent = grup;
-      kutu.appendChild(baslik);
+      hedef.appendChild(baslik);
     }
     const izgara = document.createElement("div");
     izgara.className = "model-grup";
@@ -125,7 +129,21 @@ export function cizModelSecim(secili) {
       b.setAttribute("aria-pressed", m.ad === secili ? "true" : "false");
       izgara.appendChild(b);
     }
-    kutu.appendChild(izgara);
+    hedef.appendChild(izgara);
+  };
+  if (seciliModel) grupCiz(kutu, "Seçili", [seciliModel]);
+  grupCiz(kutu, ...ust);
+  const kalanlar = diger.map(([grup, modeller]) => [grup, modeller.filter((m) => m !== seciliModel)]);
+  const sayi = kalanlar.reduce((toplam, [, modeller]) => toplam + modeller.length, 0);
+  if (sayi) {
+    const katlanan = document.createElement("details");
+    katlanan.id = "modelDiger";
+    const ozet = document.createElement("summary");
+    ozet.className = "model-grup-baslik";
+    ozet.textContent = `Diğer modeller (${sayi})`;
+    katlanan.appendChild(ozet);
+    for (const [grup, modeller] of kalanlar) grupCiz(katlanan, grup, modeller);
+    kutu.appendChild(katlanan);
   }
   const notu = el("modelNotu");
   if (notu) {
@@ -136,6 +154,12 @@ export function cizModelSecim(secili) {
     notu.textContent = bulunan ? bulunan.not : "";
     notu.classList.toggle("model-ucretli", !!(bulunan && bulunan.ucretli));
   }
+}
+
+/* Sözlükteki "Öner" düğmesi: boşsa çeviri modeli önerir. */
+export function cizOneriSecim(secenekler, secili) {
+  cizSecimListesi("oneriSecim", "oneriNotu", secenekler, secili, "Çeviri modeli",
+    `Kayıtlı öneri modeli (${secili}) artık yok; öneriyi çeviri modeli yapıyor.`);
 }
 
 export function cizKaliteSecim(secenekler, secili) {
@@ -213,6 +237,7 @@ export async function loadModelSecim() {
     const data = await res.json();
     modelSecenekleri = data.secenekler || [];
     cizModelSecim(data.secili);
+    cizOneriSecim(modelSecenekleri, data.oneri_secili || "");
     cizCilalamaSecim(data.kalite_secenekler || [], data.cilalama_secili || ""); // aynı liste
     cizKaliteSecim(data.kalite_secenekler || [], data.kalite_secili || "");
     cizOnarimSecim(data.kalite_secenekler || [], data.onarim_secili || ""); // aynı liste
@@ -504,6 +529,22 @@ export function kur() {
     } catch {
       if (onceki) cizModelSecim(onceki.ad); // yazılamadı: gerçeğe geri dön
       setStatus("Model kaydedilemedi — sunucuya ulaşılamadı.");
+    }
+  });
+
+  el("oneriSecim")?.addEventListener("change", async (ev) => {
+    try {
+      const res = await fetch("/api/settings/oneri-modeli", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: ev.target.value }),
+      });
+      if (!res.ok) throw new Error(`sunucu ${res.status}`);
+      el("oneriNotu").hidden = true;
+      setStatus("Terim önerisi modeli seçildi — sonraki öneride geçerli.");
+    } catch {
+      setStatus("Öneri modeli kaydedilemedi — sunucuya ulaşılamadı.");
+      loadModelSecim(); // yazılamadı: gerçeğe geri dön
     }
   });
 

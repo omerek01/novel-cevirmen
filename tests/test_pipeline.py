@@ -1,5 +1,7 @@
 """pipeline: önbellek seçimi ve çek-çevir-kaydet yan etkileri."""
-from core import cache, glossary, library, pipeline
+import pytest
+
+from core import api_durum, cache, glossary, library, pipeline
 
 
 def _cached(url="u1", source=None):
@@ -280,3 +282,57 @@ def test_yan_is_hatasi_odenmis_ceviriyi_kaybettirmez(monkeypatch):
 
     assert result["translation"] == "Yeni çeviri"
     assert cache.get_chapter("u1")["translation"] == "Yeni çeviri"
+
+
+def _ceviri_surerken(monkeypatch, olay):
+    """Uçuştaki çeviri: `olay` model çalışırken olur (çeviri dakikalar sürer)."""
+    monkeypatch.setattr(pipeline, "fetch_chapter", lambda url, **kw: _chapter())
+
+    def ceviri(*a, **k):
+        olay()
+        return _translation()
+
+    monkeypatch.setattr(pipeline, "translate_chapter", ceviri)
+
+
+def test_ceviri_surerken_birlesen_kitap_rafa_geri_gelmez(monkeypatch):
+    _cached("u0")
+    library.upsert_book("roman", "Example Novel", "u0", "Chapter 0", 0)
+    library.upsert_book("asil", "Asıl Kitap", "a1", "Chapter 1", 1)
+    _ceviri_surerken(monkeypatch, lambda: library.merge_books("roman", "asil"))
+
+    result = pipeline.get_or_translate("u1", "anahtar", background=True)
+
+    assert result["book_slug"] == "asil"
+    assert [(b["slug"], b["title"]) for b in library.list_books()] == [("asil", "Asıl Kitap")]
+    assert "u1" in [c["url"] for c in cache.list_chapters("asil")]
+    assert glossary.get_glossary("roman") == {} and "Bob" in glossary.get_glossary("asil")
+
+
+def test_ceviri_surerken_silinen_kitap_iz_birakmaz(monkeypatch):
+    cache.save_chapter("u0", {**_chapter(), "translation": "x", "next_url": "u1",
+                              "detected_names": [], "chunk_count": 1})
+    library.upsert_book("roman", "Example Novel", "u0", "Chapter 0", 0)
+    _ceviri_surerken(monkeypatch, lambda: library.delete_book("roman"))
+
+    with pytest.raises(api_durum.Iptal), api_durum.islem("prefetch", "u1"):
+        pipeline.get_or_translate("u1", "anahtar", background=True)
+
+    assert library.list_books() == [] and cache.get_chapter("u1") is None
+    assert glossary.get_glossary("roman") == {}  # terimler de yazılmaz
+
+
+@pytest.mark.parametrize("olay", ["sil", "birlestir"])
+def test_webden_devam_surerken_silinen_ya_da_birlesen_kitap_rafa_gelmez(monkeypatch, olay):
+    _cached("u0")
+    library.upsert_book("roman", "Example Novel", "u0", "Chapter 0", 0)
+    library.upsert_book("asil", "Asıl Kitap", "a1", "Chapter 1", 1)
+    _ceviri_surerken(monkeypatch, lambda: library.delete_book("roman") if olay == "sil"
+                     else library.merge_books("roman", "asil"))
+    if olay == "sil":
+        with pytest.raises(pipeline.TranslateError, match="silin"):
+            pipeline.fetch_into_book("https://site/9", "roman", "anahtar")
+    else:
+        pipeline.fetch_into_book("https://site/9", "roman", "anahtar")
+    assert [b["slug"] for b in library.list_books()] == ["asil"]
+    assert ("https://site/9" in [c["url"] for c in cache.list_chapters("asil")]) is (olay == "birlestir")

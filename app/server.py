@@ -193,7 +193,7 @@ def prefetch_chapter(req: PrefetchRequest) -> dict:
     if cache.get_chapter(url) is not None:
         return {"ok": True, "queued": False, "cached": True}
     with _PREFETCH_LOCK:
-        if url in _PREFETCH_INFLIGHT:
+        if url in _PREFETCH_INFLIGHT or pipeline.isitma_bekliyor(url):
             return {"ok": True, "queued": False}
         _PREFETCH_INFLIGHT.add(url)
 
@@ -202,8 +202,12 @@ def prefetch_chapter(req: PrefetchRequest) -> dict:
             # Elle açılan iş parçacığı bağlamı KOPYALAMAZ; amaç burada kurulur.
             with api_durum.islem("prefetch", url):
                 pipeline.get_or_translate(url, API_KEY, background=True)
-        except Exception:
-            pass  # prefetch en iyi çabadır; okuyucu bölümü açınca yeniden dener
+        except api_durum.Iptal:
+            pass  # bekleme iptal anında başladı (`chapter_iptal`)
+        except translate_mod.LimitDoldu:
+            pipeline.isitma_beklet(url, 600)
+        except Exception:  # prefetch en iyi çabadır; okuyucu bölümü açınca yeniden dener
+            pipeline.isitma_beklet(url, 120)
         finally:
             with _PREFETCH_LOCK:
                 _PREFETCH_INFLIGHT.discard(url)
@@ -472,7 +476,9 @@ def merge_book(slug: str, req: MergeRequest) -> dict:
 @app.delete("/api/book/{slug}")
 def remove_book(slug: str) -> dict:
     """Kitabı + tüm bölümlerini/sözlüğünü kalıcı sil (boş/mükerrer kitap temizliği)."""
-    ok = library.delete_book(library.resolve_slug(slug))
+    # Rafta kendi satırı olan adres çözülmez: "Web'den devam" onu asıl kitabın takma adı yapmış olabilir ve
+    # kopya yerine asıl kitap silinirdi.
+    ok = library.delete_book(slug if library.get_book(slug) else library.resolve_slug(slug))
     if not ok:
         raise HTTPException(status_code=404, detail="Kitap bulunamadı.")
     return {"ok": True}
@@ -787,6 +793,16 @@ def bulk_status(job_id: str) -> dict:
 def bulk_stop(job_id: str) -> dict:
     """Çalışan toplu çeviri işini durdur."""
     return {"ok": jobs.stop(job_id)}
+
+
+@app.post("/api/bulk/{job_id}/resume")
+def bulk_resume(job_id: str) -> dict:
+    """Limitte bekleyen ya da hata veren işi kaldığı yerden sürdür."""
+    if jobs.get_status(job_id) is None:
+        raise HTTPException(status_code=404, detail="İş bulunamadı.")
+    if not jobs.resume(job_id, API_KEY):
+        raise HTTPException(status_code=409, detail="İş sürdürülemiyor.")
+    return {"ok": True}
 
 
 @app.get("/api/book/{slug}/job")
@@ -1803,10 +1819,18 @@ def get_ceviri_modeli() -> dict:
     yazılsalardı bir model eklendiğinde okuyucu güncellenmeyi unutulabilir ve
     sunucunun tanımadığı bir ad gönderilirdi (sessizce yok sayılırdı).
     """
+    def gorunen(secenekler, *anahtarlar) -> list[dict]:
+        # Vertex hesabı kapalı; yalnız o listeyi kullanan adımda kayıtlıysa görünür.
+        kayitli = {settings.get(a, "") for a in anahtarlar}
+        return [m for m in secenekler if m["ad"] not in translate_mod.VERTEX_MODELLER or m["ad"] in kayitli]
+
     return {
         "secili": settings.get(translate_mod.MODEL_AYAR_ANAHTARI,
                                translate_mod.VARSAYILAN_MODEL),
-        "secenekler": list(translate_mod.SECILEBILIR_MODELLER),
+        "secenekler": gorunen(translate_mod.SECILEBILIR_MODELLER,
+                              translate_mod.MODEL_AYAR_ANAHTARI, translate_mod.ONERI_AYAR_ANAHTARI),
+        # Boş = terim önerisini çeviri modeli yapar; seçenekler çeviri listesiyle aynı.
+        "oneri_secili": settings.get(translate_mod.ONERI_AYAR_ANAHTARI, "") or "",
         # Yapılandırma GÖRÜNÜR (Faz 1I): birincil model, yedekler ve seçimle birlikte
         # ŞU AN etkin zincir. Hangi modelin çevirdiği ayrıca künyede (`chapters.model`).
         "yapilandirma": {
@@ -1816,7 +1840,9 @@ def get_ceviri_modeli() -> dict:
         },
         # Boş = denetimi çeviri modeli yapar.
         "kalite_secili": settings.get(translate_mod.KALITE_AYAR_ANAHTARI, "") or "",
-        "kalite_secenekler": translate_mod.kalite_secenekleri(),
+        "kalite_secenekler": gorunen(
+            translate_mod.kalite_secenekleri(), translate_mod.KALITE_AYAR_ANAHTARI,
+            translate_mod.PARAGRAF_ONARIM_AYAR_ANAHTARI, translate_mod.CILALAMA_AYAR_ANAHTARI),
         # Paragrafı yeniden yazan model; seçenekler kalite listesiyle aynı. Boş = eski düzen.
         "onarim_secili": settings.get(translate_mod.PARAGRAF_ONARIM_AYAR_ANAHTARI, "") or "",
         # Türkçe cilalama; seçenekler kalite listesiyle aynı. Boş = çeviri modeli cilalar.
@@ -1824,11 +1850,12 @@ def get_ceviri_modeli() -> dict:
         # Boş = sözlük doğrulamasını çeviri modeli yapar. Kayıtlı ad artık tanınmıyorsa
         # (model kaldırıldı) ekran bunu söyler; sessizce çeviri modeline düşüldüğü görünür.
         "dogrulama_secili": settings.get(sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI, "") or "",
-        "dogrulama_secenekler": sozluk_dogrulama.dogrulama_secenekleri(),
+        "dogrulama_secenekler": gorunen(
+            sozluk_dogrulama.dogrulama_secenekleri(), sozluk_dogrulama.DOGRULAMA_AYAR_ANAHTARI),
         # Onarılamayan şüphenin son turu ve kural önerisi; boş = varsayılan (Muse Ember).
         "yedek_secili": settings.get(translate_mod.YEDEK_AYAR_ANAHTARI, "") or "",
         "yedek_varsayilan": translate_mod.ONARIM_YEDEK_VARSAYILAN,
-        "yedek_secenekler": translate_mod.yedek_secenekleri(),
+        "yedek_secenekler": gorunen(translate_mod.yedek_secenekleri(), translate_mod.YEDEK_AYAR_ANAHTARI),
     }
 
 
@@ -1845,6 +1872,15 @@ def set_ceviri_modeli(req: CeviriModeliRequest) -> dict:
         raise HTTPException(status_code=400, detail="Bilinmeyen model.")
     settings.set(translate_mod.MODEL_AYAR_ANAHTARI, req.model)
     return {"secili": req.model, "zincir": list(translate_mod.zincir_kur(req.model))}
+
+
+@app.post("/api/settings/oneri-modeli")
+def set_oneri_modeli(req: CeviriModeliRequest) -> dict:
+    """Sözlük "Öner" modelini seç; boş ad öneriyi çeviri modeline geri verir."""
+    if req.model and req.model not in translate_mod.SECILEBILIR_ADLAR:
+        raise HTTPException(status_code=400, detail="Bilinmeyen öneri modeli.")
+    settings.set(translate_mod.ONERI_AYAR_ANAHTARI, req.model)
+    return {"oneri_secili": req.model}
 
 
 @app.post("/api/settings/kalite-modeli")
@@ -1988,6 +2024,7 @@ def chapter_iptal(req: IptalRequest) -> dict:
     Süren istek kesilemez; döndüğünde işlem durur ve sonuç KAYDEDİLMEZ. Uçuş hemen
     bırakılır: sonraki istek eskisini beklemeden yeni çeviri açar."""
     var = api_durum.iptal_et(req.url)
+    pipeline.isitma_beklet(req.url, 600)
     pipeline.ucusu_birak(req.url)
     with _PREFETCH_LOCK:
         _PREFETCH_INFLIGHT.discard(req.url)

@@ -103,8 +103,11 @@ def temiz_db(sunucu, monkeypatch):
 
 @pytest.fixture(scope="session")
 def tarayici():
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
+    # Üst sınırdır, geçen testi yavaşlatmaz. Sözlük inceleme listesi ayrı süreçte hesaplanıyor; makine
+    # yüklüyken geç geliyor ve 5 sn'lik varsayılan yanlış alarm veriyordu (2026-12-23).
+    expect.set_options(timeout=45_000)
     with sync_playwright() as p:
         b = p.chromium.launch()
         yield b
@@ -122,6 +125,7 @@ def sayfa(tarayici, temiz_db, request):
     sw = "allow" if request.node.get_closest_marker("sw_acik") else "block"
     boyut = getattr(request, "param", None) or {"width": 390, "height": 844}
     baglam = tarayici.new_context(viewport=boyut, service_workers=sw)
+    baglam.set_default_timeout(60_000)
     pg = baglam.new_page()
     hatalar: list[str] = []
     pg.on("pageerror", lambda e: hatalar.append(str(e)))

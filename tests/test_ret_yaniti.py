@@ -131,3 +131,10 @@ def test_gecerli_yanitta_fazladan_istek_YOK(monkeypatch):
     sahte = _SahteUretici(CEVIRI_JSON)
     _parca(monkeypatch, sahte)
     assert len(sahte.zincirler) == 1
+
+
+def test_ret_onariminda_limit_dolarsa_limit_hatasi_cikar(monkeypatch):
+    """Genel ret hatası çıksaydı toplu iş dolu limiti bekleyip yeniden denerdi."""
+    limit = translate.LimitDoldu("Gemini aboneliği hatası: quota")
+    with pytest.raises(translate.LimitDoldu, match="quota"):
+        _parca(monkeypatch, _SahteUretici(RET, limit, limit, limit))

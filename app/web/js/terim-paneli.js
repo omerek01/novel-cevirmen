@@ -16,7 +16,7 @@
        yoksa kullanıcı düzeltilmiş bölümün ESKİ kopyasını okumaya devam ederdi. */
 
 import { bildir } from "./bildirim.js";
-import { purgeChapterFromSwCache, warmOffline } from "./cevrimdisi.js";
+import { kopyayiYenile } from "./cevrimdisi.js";
 import { diyalogAc, diyalogAcikMi, diyalogKapat } from "./diyalog.js";
 import { durum, views } from "./durum.js";
 import {
@@ -1286,8 +1286,8 @@ async function yerindeUygula(slug, source, urls, kutu, ozet) {
 }
 
 /* Yeniden çeviri işi: sunucuda arka planda koşar (panel kapansa da sürer). Her
-   biten bölüm TELEFONDA da tazelenir: SW kopyası silinip yeniden çekilir, okuyucuda
-   açıksa yerinde yeniden çizilir. */
+   biten bölüm TELEFONDA da tazelenir: yeni kopya iner, okuyucuda açıksa yerinde
+   yeniden çizilir. */
 export async function yenidenCevir(slug, urls, kutu) {
   let isId;
   try {
@@ -1375,16 +1375,11 @@ export async function arsivdenGeriYukle(url, arsivId) {
   return true;
 }
 
-/* Sunucuda yeniden çevrilmiş bölümü telefona indir. `refresh=1` KULLANILMAZ: o
-   sunucuda İKİNCİ bir çeviri tetiklerdi. Önce SW kopyası silinir, sonra düz GET
-   önbellek ıskası olarak ağa gider ve SW yenisini yazar. */
+/* Sunucuda yeniden çevrilmiş bölümü telefona indir, okuyucuda açıksa yerinde yeniden çiz. */
 export async function bolumuTazele(url) {
-  await purgeChapterFromSwCache(url);
+  await kopyayiYenile(url);
   const entry = entryFor(url);
-  if (!entry || !entry.el || views.reader.hidden) {
-    await warmOffline(url);
-    return;
-  }
+  if (!entry || !entry.el || views.reader.hidden) return;
   try {
     const data = await fetchChapterData(url, false, false);
     const y = window.scrollY;
@@ -1400,9 +1395,7 @@ export async function bolumuTazele(url) {
       renderParagraphs(entry, "");
     }
     window.scrollTo(0, y); // okuma konumu korunur
-  } catch {
-    await warmOffline(url);
-  }
+  } catch {} // bağlantı yok: ekrandaki ve telefondaki eski metin durur
 }
 
 /* ---------- olaylar ---------- */

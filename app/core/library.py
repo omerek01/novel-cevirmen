@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 import time
 
-from . import db, glossary, media
+from . import db, glossary, kitap_profili, media
 
 
 def _connect() -> sqlite3.Connection:
@@ -98,11 +98,66 @@ def set_alias(alias: str, canonical: str) -> None:
         conn.close()
 
 
+def _kitap_tablolari(conn: sqlite3.Connection) -> list[tuple[str, set[str]]]:
+    """`book_slug` taşıyan tablolar ve sütunları, şemadan. Elle tutulan liste yeni tabloyu unutuyordu:
+    silinen kitabın defteri kalıyor, birleşen kitabın kuralları ve profili eski adreste kayboluyordu."""
+    tablolar = [
+        (ad, {r[1] for r in conn.execute(f'PRAGMA table_info("{ad}")')})
+        for (ad,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    ]
+    return [(ad, sutunlar) for ad, sutunlar in tablolar if "book_slug" in sutunlar]
+
+
+# Birleştirmede birincil anahtarın göremediği çakışmalar. Hedef kitap kazanır (kullanıcı kararı,
+# 2026-12-23): aynı kalıbın kuralı, onaylı profil alanı (kökeni ne olursa olsun), aynı bölümün
+# defteri hedefte varsa kaynağınki düşer. Hedefte yalnız ÖNERİ duran alanda onaylı olan kalır.
+_CAKISANI_SIL = (
+    ("kalip_kurali", "DELETE FROM kalip_kurali WHERE book_slug = :kaynak AND tur = 'kural' AND desen IN "
+                     "(SELECT desen FROM kalip_kurali WHERE book_slug = :hedef AND tur = 'kural')"),
+    ("kitap_profili", "DELETE FROM kitap_profili WHERE book_slug = :kaynak AND alan IN "
+                      "(SELECT alan FROM kitap_profili WHERE book_slug = :hedef AND durum = 'onayli')"),
+    ("kitap_profili", "DELETE FROM kitap_profili WHERE book_slug = :hedef AND alan IN "
+                      "(SELECT alan FROM kitap_profili WHERE book_slug = :kaynak AND durum = 'onayli')"),
+    # Anlam sayımı bölümlerden yeniden çıkar. "Sayıldı" işareti taşınsaydı öteki kitabın bölümlerinde
+    # her terim yeni sanılır, nöbet boşuna model çağrısı açardı.
+    ("sozluk_kullanim", "DELETE FROM sozluk_kullanim WHERE book_slug IN (:kaynak, :hedef)"),
+    ("defter_iddia", "DELETE FROM defter_iddia WHERE book_slug = :kaynak AND bolum IN "
+                     "(SELECT bolum FROM defter_iddia WHERE book_slug = :hedef)"),
+)
+
+
+def _kalan_tablolari_tasi(conn: sqlite3.Connection, kaynak: str, hedef: str, kimlikler: dict[str, str]) -> None:
+    """Sözlük dışındaki her kitap tablosunu taşı; çakışan satırda hedefinki kalır. `kimlikler`: iki
+    kitapta da kayıtlı terimler {düşen kayıt: kalan kayıt}. Kaynağın düşen kayda bağlı kararları da düşer,
+    defterdeki kişi bağları kalan kayda çevrilir."""
+    ad = {"kaynak": kaynak, "hedef": hedef}
+    tablolar = _kitap_tablolari(conn)
+    var = {t for t, _ in tablolar}
+    for tablo, sql in _CAKISANI_SIL:
+        if tablo in var:
+            conn.execute(sql, ad)
+    conn.execute("CREATE TEMP TABLE birlesen_kimlik (eski TEXT PRIMARY KEY, yeni TEXT)")
+    conn.executemany("INSERT INTO birlesen_kimlik VALUES (?, ?)", kimlikler.items())
+    for tablo, sutunlar in tablolar:
+        for sutun in sutunlar:
+            if sutun == "kimlik":
+                conn.execute(f'DELETE FROM "{tablo}" WHERE book_slug = :kaynak AND kimlik IN '
+                             "(SELECT eski FROM birlesen_kimlik)", ad)
+            elif sutun.endswith("_kimlik"):
+                conn.execute(f'UPDATE OR IGNORE "{tablo}" SET {sutun} = '
+                             f"(SELECT yeni FROM birlesen_kimlik WHERE eski = {sutun}) WHERE book_slug IN "
+                             f"(:kaynak, :hedef) AND {sutun} IN (SELECT eski FROM birlesen_kimlik)", ad)
+        conn.execute(f'UPDATE OR IGNORE "{tablo}" SET book_slug = :hedef WHERE book_slug = :kaynak', ad)
+        conn.execute(f'DELETE FROM "{tablo}" WHERE book_slug = :kaynak', ad)
+    conn.execute("DROP TABLE birlesen_kimlik")
+
+
 def merge_books(source: str, target: str) -> str:
     """`source` kitabını `target` kitabıyla birleştirir.
 
-    Bölümler ve sözlük target'a taşınır, source kitabı listeden kalkar ve bundan
-    sonra source slug'ından gelen her şey target'a yönlenir. Kanonik slug döner.
+    Bölümler, sözlük ve kitaba bağlı her şey (kurallar, profil, türler, defter, okur kararları)
+    target'a taşınır; ikisinde de olan ayarda target'ınki kalır. source kitabı listeden kalkar ve
+    bundan sonra source slug'ından gelen her şey target'a yönlenir. Kanonik slug döner.
     """
     source = (source or "").strip()
     target = (target or "").strip()
@@ -116,8 +171,12 @@ def merge_books(source: str, target: str) -> str:
     # Sözlük şeması işlem AÇILMADAN hazırlanır: tembel göç ikinci bir bağlantıda
     # ALTER TABLE yapar ve açık yazma işleminin içinden çağrılırsa kilitlenir.
     glossary.semayi_hazirla()
+    kitap_profili._connect().close()
+    from . import jobs, varlik_grafigi  # döngüsel: jobs -> pipeline -> library
+
     conn = _connect()
     try:
+        conn.execute("BEGIN IMMEDIATE")  # önce okuyup sonra yazıyor: araya giren yazım işlemi düşürmesin
         # Hedef kendisi bir alias'sa kanonik köke in (alias zinciri olmasın).
         row = conn.execute(
             "SELECT canonical FROM aliases WHERE alias = ?", (target,)
@@ -126,16 +185,15 @@ def merge_books(source: str, target: str) -> str:
             target = row[0]
         if target == source:
             return target
-        # Bölümleri taşı (url PK olduğu için çakışma olmaz).
-        try:
-            conn.execute(
-                "UPDATE chapters SET book_slug = ? WHERE book_slug = ?", (target, source)
-            )
-        except sqlite3.OperationalError:
-            pass
         # Sözlüğü TAM kayıtlarıyla taşı (koşul + köken); hedefteki kayıt ve onun
         # yazım varyantı kazanır. Eskiden yalnız (kaynak, karşılık) kopyalanıyordu.
-        glossary.kitaba_tasi(conn, source, target)
+        kimlikler = glossary.kitaba_tasi(conn, source, target)
+        kitap_profili.kod_kaydini_tasi(conn, source, target, varlik_grafigi.KITAP_PROFILLERI)
+        _kalan_tablolari_tasi(conn, source, target, kimlikler)  # bölümler dahil
+        try:
+            conn.execute("UPDATE OR REPLACE reading_log SET slug = ? WHERE slug = ?", (target, source))
+        except sqlite3.OperationalError:
+            pass  # okuma günlüğü tablosu henüz yok
         # source'a bağlı eski alias'ları target'a yönlendir, sonra source->target ekle.
         conn.execute(
             "UPDATE aliases SET canonical = ? WHERE canonical = ?", (target, source)
@@ -148,6 +206,8 @@ def merge_books(source: str, target: str) -> str:
         conn.commit()
     finally:
         conn.close()
+    kitap_profili.onbellegi_temizle()
+    jobs.kitap_tasindi(source, target)
     return target
 
 
@@ -389,8 +449,16 @@ def delete_book(slug: str) -> bool:
     slug = (slug or "").strip()
     if not slug:
         return False
+    from . import jobs  # döngüsel: jobs -> pipeline -> library
+
     conn = _connect()
     try:
+        try:
+            adresler = {u for satir in conn.execute(
+                "SELECT url, next_url FROM chapters WHERE book_slug = ?", (slug,)) for u in satir if u}
+        except sqlite3.OperationalError:
+            adresler = set()  # bölüm tablosu henüz yok
+        jobs.kitap_silindi(slug, adresler)
         conn.execute("BEGIN IMMEDIATE")
         deleted = conn.execute("DELETE FROM books WHERE slug = ?", (slug,)).rowcount
         # chapters/glossary/reading_log/aliases tembel oluşturulur — henüz yoksa
@@ -409,7 +477,7 @@ def delete_book(slug: str) -> bool:
             ("DELETE FROM sozluk_yazim WHERE book_slug = ?", (slug,)),
             ("DELETE FROM sozluk_anlam WHERE book_slug = ?", (slug,)),
             ("DELETE FROM reading_log WHERE slug = ?", (slug,)),
-            ("DELETE FROM aliases WHERE alias = ? OR canonical = ?", (slug, slug)),
+            ("DELETE FROM aliases WHERE canonical = ?", (slug,)),
         ):
             try:
                 deleted += conn.execute(stmt, params).rowcount
@@ -418,13 +486,10 @@ def delete_book(slug: str) -> bool:
         # Geri kalan her kitap tablosu (defter, grafik, profil, özet, wiki…) şemadan
         # bulunur: elle liste yeni tabloyu unutuyordu ve aynı roman yeniden eklenince
         # (slug başlıktan türer) eski bağlam yeni kitabın çeviri istemine sızıyordu.
-        for (tablo,) in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
-            sutunlar = {r[1] for r in conn.execute(f'PRAGMA table_info("{tablo}")')}
-            if "book_slug" in sutunlar:
-                deleted += conn.execute(
-                    f'DELETE FROM "{tablo}" WHERE book_slug = ?', (slug,)).rowcount
+        for tablo, _sutunlar in _kitap_tablolari(conn):
+            deleted += conn.execute(f'DELETE FROM "{tablo}" WHERE book_slug = ?', (slug,)).rowcount
         conn.commit()
+        kitap_profili.onbellegi_temizle()
         media.delete_book_media(slug)
         return deleted > 0
     except BaseException:

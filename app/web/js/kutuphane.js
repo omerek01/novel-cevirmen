@@ -328,12 +328,12 @@ export async function renderLibrary() {
 }
 
 // Rozeti sırta uygula; iş sürüyorsa true döner (anketin devam sinyali).
-// Yalnız süren işin ilerlemesi ve dikkat isteyen hata görünür. Biten iş rozet
+// Yalnız süren işin ilerlemesi, limitte bekleyen iş ve dikkat isteyen hata görünür. Biten iş rozet
 // bırakmaz (bölümler zaten hazır); DURDURULAN da bırakmaz — kullanıcının kendi
 // kararıdır, dikkat istemez (QA bulgusu: DURDURULDU rafta asılı kalıyordu).
 export function applyJobBadge(spine, job) {
   const badge = spine.querySelector(".spine-job");
-  if (!job || !isRecentJob(job) || (job.state !== "running" && job.state !== "error")) {
+  if (!job || !["running", "error", "paused"].includes(job.state) || !isRecentJob(job)) {
     badge.hidden = true;
     spine.classList.remove("has-job");
     return false;
@@ -373,12 +373,13 @@ export async function fetchBookJob(slug) {
 }
 
 export function isRecentJob(job) {
-  return job.state === "running" || Date.now() / 1000 - (job.updated_at || 0) < 86400;
+  return job.state === "running" || job.state === "paused" || Date.now() / 1000 - (job.updated_at || 0) < 86400;
 }
 
 export function jobBadgeText(job) {
   if (job.state === "running") return `${job.done}/${job.total} · DEVAM ET`;
-  return "! HATA"; // applyJobBadge yalnız running/error gösterir
+  if (job.state === "paused") return `${job.done}/${job.total} · LİMİT`;
+  return "! HATA"; // applyJobBadge yalnız running/error/paused gösterir
 }
 
 /* Olay kayıtları: modül yüklenirken DEĞİL, giriş noktası (`app.js`) sırayla

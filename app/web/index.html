@@ -92,6 +92,12 @@
         <button id="offlineBtn" class="book-action"><b>İndir</b><small>telefona</small></button>
         <button id="bulkBtn" class="book-action"><b>Toplu çevir</b><small>önden</small></button>
       </div>
+      <!-- Limitte bekleyen ya da hata veren toplu iş. -->
+      <div id="isKarti" class="offline-card" aria-live="polite" hidden>
+        <p id="isKartiMetin"></p>
+        <button id="isSurdur" class="pill"></button>
+        <button id="isVazgec" class="pill">Vazgeç</button>
+      </div>
       <!-- Çevrimdışı durum: telefonda kaç bölüm, ne kadar yer, son indirme,
            kalıcı depolama. Sayılar SW önbelleğinden okunur (sunucuya gitmez). -->
       <div id="offlineCard" class="offline-card" aria-live="polite" hidden>
@@ -763,6 +769,10 @@
       <!-- AWS kredisi (/api/settings/aws-kredi): Bedrock çevirileri ve sunucu aynı
            krediden harcar; rakam AWS'nin kendi ölçümü. Anahtar yoksa satır gizli. -->
       <p id="awsKredi" class="gloss-hint aws-kredi" hidden></p>
+      <label for="oneriSecim">Terim önerisi</label>
+      <!-- Sözlükteki "Öner" düğmesinin modeli. Seçilmezse çeviri modeli önerir. -->
+      <select id="oneriSecim" class="dogrulama-secim"></select>
+      <p id="oneriNotu" class="gloss-hint" hidden></p>
       <label for="cilalamaSecim">Türkçe cilalama</label>
       <!-- Yalnız "Türkçe cilalama" aşaması açıkken çalışır. Seçilmezse çeviri modeli cilalar. -->
       <select id="cilalamaSecim" class="dogrulama-secim"></select>

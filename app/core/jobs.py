@@ -14,7 +14,7 @@ import uuid
 
 from . import api_durum, cache, db, pipeline
 from .fetch import FetchError
-from .translate import TranslateError
+from .translate import LimitDoldu, TranslateError
 
 _JOBS: dict[str, dict] = {}
 _THREADS: dict[str, threading.Thread] = {}
@@ -175,6 +175,8 @@ def _set(job_id: str, **fields) -> None:
             if job is None:
                 return
             _JOBS[job_id] = job
+        if job.get("stop") and fields.get("state", "stopped") != "stopped":
+            return  # durdurulan iş, uçuştaki bölümün geç gelen hatasıyla "HATA"ya dönmez
         job.update(fields)
         # Kilit içinde persist et: bellek durumu asla DB checkpoint'inin ilerisinde
         # olmasın. Aksi halde get_status "done" görürken DB henüz eski satırı tutabilir
@@ -231,7 +233,7 @@ def get_book_job(slug: str, job_type: str | None = None) -> dict | None:
             "  WHERE j2.slug = jobs.slug "
             "    AND COALESCE(j2.type, 'bulk') = COALESCE(jobs.type, 'bulk')) "
             # 2. aşama: kalanlar arasında dikkat önceliği.
-            "ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'error' THEN 1 ELSE 2 END, "
+            "ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'error' THEN 1 WHEN 'paused' THEN 1 ELSE 2 END, "
             "updated_at DESC LIMIT 1",
             args,
         ).fetchone()
@@ -257,7 +259,7 @@ def stop(job_id: str) -> bool:
             if job is None:
                 return False
             _JOBS[job_id] = job
-        if job["state"] != "running":
+        if job["state"] not in ("running", "paused", "error"):
             return True
         job.update(
             stop=True,
@@ -267,6 +269,65 @@ def stop(job_id: str) -> bool:
         )
         _persist(dict(job))
     return True
+
+
+def resume(job_id: str, api_key: str | None) -> bool:
+    """Limitte bekleyen ya da hata veren işi kaldığı bölümden sürdürür."""
+    with _LOCK:
+        job = _JOBS.get(job_id) or _load(job_id)
+        if job is None:
+            return False
+        _JOBS[job_id] = job
+        if job["state"] == "running":
+            _start_thread(job_id, api_key)
+            return True
+        if job["state"] not in ("paused", "error"):
+            return False
+        conn = _connect()
+        try:
+            baska = conn.execute(
+                "SELECT 1 FROM jobs WHERE slug = ? AND COALESCE(type, 'bulk') = ? "
+                "AND state = 'running' AND id != ?", (job["slug"], job["type"], job_id)).fetchone()
+        finally:
+            conn.close()
+        if baska:
+            return False
+        # Eski işçi son durumunu yazdı, yalnız kapanıyor: canlı sayılırsa yenisi açılmaz, iş askıda kalır.
+        _THREADS.pop(job_id, None)
+        _set(job_id, state="running", stop=False, message="Sürdürülüyor…", updated_at=time.time())
+        _start_thread(job_id, api_key)
+    return True
+
+
+def kitap_silindi(slug: str, adresler) -> None:
+    """Silinmek üzere olan kitabın çevirilerini bitir: işleri durur, uçuştaki bölüm (okuma ve önden
+    çeviri dahil) kaydedilmez. Kaydedilseydi kitap o bölümle rafa geri gelirdi. `adresler`: kitabın
+    bölümleri ve sıradaki bölümleri."""
+    conn = _connect()
+    try:
+        isler = [r[0] for r in conn.execute("SELECT id FROM jobs WHERE slug = ?", (slug,))]
+    finally:
+        conn.close()
+    for job_id in isler:
+        stop(job_id)
+    pipeline.SILINEN_ADRESLER.update(adresler)
+    for url in adresler:
+        if api_durum.iptal_et(url):
+            pipeline.ucusu_birak(url)
+
+
+def kitap_tasindi(eski: str, yeni: str) -> None:
+    """Birleşen kitabın işleri yeni kitapta görünsün: eski adreste kalan iş durdurulamıyordu."""
+    with _LOCK:
+        conn = _connect()
+        try:
+            conn.execute("UPDATE jobs SET slug = ? WHERE slug = ?", (yeni, eski))
+            conn.commit()
+        finally:
+            conn.close()
+        for job in _JOBS.values():
+            if job["slug"] == eski:
+                job["slug"] = yeni
 
 
 def _prune() -> None:
@@ -443,6 +504,12 @@ def _run_bulk(job_id: str, api_key: str | None) -> None:
                 # geçer) ve kitabın "kaldığın yer" konumu ilerletilmez.
                 with api_durum.islem("toplu", url):
                     data = pipeline.get_or_translate(url, api_key, background=True)
+            except LimitDoldu as exc:
+                _set(
+                    job_id, state="paused", message=f"Limit bekliyor, {done} / {total} bitti. {exc}", done=done,
+                    translated=translated, updated_at=time.time(),
+                )
+                return
             except TranslateError as exc:
                 deneme += 1
                 if getattr(exc, "tekrar_denebilir", True) is False or deneme >= BULK_GECICI_DENEME:
@@ -596,6 +663,13 @@ def _run_retranslate(job_id: str, api_key: str | None) -> None:
                     data = pipeline.get_or_translate(
                         url, api_key, refresh=True, background=True
                     )
+            except LimitDoldu as exc:
+                _set(
+                    job_id, state="paused", done=done, translated=translated,
+                    params={**params, "sonuclar": sonuclar},
+                    message=f"Limit bekliyor, {done} / {len(urls)} bitti. {exc}", updated_at=time.time(),
+                )
+                return
             except TranslateError as exc:
                 deneme += 1
                 if getattr(exc, "tekrar_denebilir", True) is False or deneme >= BULK_GECICI_DENEME:

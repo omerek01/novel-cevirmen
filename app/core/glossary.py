@@ -1155,24 +1155,21 @@ def semayi_hazirla() -> None:
     _connect().close()
 
 
-def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> None:
+def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> dict[str, str]:
     """Bir kitabın sözlüğünü başka kitaba TAŞI (birleştirme), çağıranın bağlantısında.
 
     Eskiden `INSERT OR IGNORE ... SELECT source, target` idi: koşul ve köken
     sütunları kopyalanmıyordu, ve `(kitap, kaynak)` anahtarı birebir aynı olmayan
     bir YAZIM VARYANTI hedefte ikinci satır açıyordu. Hedefteki kayıt her zaman
     kazanır (kullanıcının oradaki düzenlemesi bozulmaz). Kimlik ve sürüm taşınır;
-    kaynağın GEÇMİŞİ de hedefe geçer.
+    kaynağın GEÇMİŞİ de hedefe geçer. Döner: hedefte zaten kayıtlı terimlerin kimlik
+    eşlemesi {düşen kayıt: kalan kayıt} (`library.merge_books` öteki tablolarda kullanır).
 
     Commit ETMEZ: birleştirme bölümleri, alias'ları ve kitap satırını aynı işlemde
     değiştiriyor; sözlük taşıması onun parçasıdır. ÖN KOŞUL: çağıran, işlemi
     açmadan ÖNCE `semayi_hazirla()` çağırmış olmalı — tembel göç (ALTER TABLE)
     açık bir yazma işleminin içinden ikinci bağlantıyla yapılırsa kilitlenir.
     """
-    hedefte = {
-        fold_term(r[0])
-        for r in conn.execute("SELECT source FROM glossary WHERE book_slug = ?", (hedef_slug,))
-    }
     satirlar = [
         dict(zip(_SATIR_ALANLARI, r))
         for r in conn.execute(
@@ -1181,6 +1178,19 @@ def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> 
             (kaynak_slug,),
         )
     ]
+    # Hedefte yalnız ONAYSIZ aday duran terimde kaynağın geçerli kaydı kalır: aday okurun kararı değildir.
+    gecerli = {fold_term(s["source"]): s["kimlik"] for s in satirlar if s["durum"] != TUTULDU}
+    dusen_aday = {
+        r[1]: gecerli[fold_term(r[0])]
+        for r in conn.execute("SELECT source, kimlik FROM glossary WHERE book_slug = ? AND durum = ?",
+                              (hedef_slug, TUTULDU)) if fold_term(r[0]) in gecerli
+    }
+    conn.executemany("DELETE FROM glossary WHERE book_slug = ? AND kimlik = ?",
+                     [(hedef_slug, k) for k in dusen_aday])
+    hedefte = {
+        fold_term(r[0])
+        for r in conn.execute("SELECT source FROM glossary WHERE book_slug = ?", (hedef_slug,))
+    }
     conn.execute(
         "UPDATE sozluk_gecmis SET book_slug = ? WHERE book_slug = ?", (hedef_slug, kaynak_slug)
     )
@@ -1205,15 +1215,24 @@ def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> 
         "FROM sozluk_red WHERE book_slug = ?", (hedef_slug, kaynak_slug),
     )
     conn.execute("DELETE FROM sozluk_red WHERE book_slug = ?", (kaynak_slug,))
+    # Yalnız kitaba EKLENEN görünür türler taşınır. Hazır türün kaynakta gizlenmesi ya da yeniden
+    # adlandırılması taşınmaz: satırın yokluğu hedefte "varsayılan" demektir ve hedef kazanır.
+    conn.execute(
+        "INSERT INTO sozluk_tur (book_slug, kod, ad, gizli, created_at) "
+        "SELECT ?, kod, ad, 0, created_at FROM sozluk_tur "
+        f"WHERE book_slug = ? AND gizli = 0 AND kod NOT IN ({', '.join('?' for _ in TURLER)}) "
+        "ON CONFLICT(book_slug, kod) DO UPDATE SET gizli = 0", (hedef_slug, kaynak_slug, *TURLER),
+    )
+    conn.execute("DELETE FROM sozluk_tur WHERE book_slug = ?", (kaynak_slug,))
     # VARLIK BAĞLARI: taşınan kaydın kimliği aynı kalır; hedefte ZATEN olan
     # kayda (kimliği farklı) düşen uçlar o kaydın kimliğine çevrilir. Çakışan
     # bağ hedefteki sürümüyle kalır (`OR IGNORE`).
+    hedef_kimligi = {
+        fold_term(r[0]): r[1]
+        for r in conn.execute("SELECT source, kimlik FROM glossary WHERE book_slug = ?", (hedef_slug,))
+    }
+    kimlik_esle = {s["kimlik"]: hedef_kimligi.get(fold_term(s["source"]), s["kimlik"]) for s in satirlar}
     if _tablo_var(conn, "varlik_bag"):
-        hedef_kimligi = {
-            fold_term(r[0]): r[1]
-            for r in conn.execute("SELECT source, kimlik FROM glossary WHERE book_slug = ?", (hedef_slug,))
-        }
-        kimlik_esle = {s["kimlik"]: hedef_kimligi.get(fold_term(s["source"]), s["kimlik"]) for s in satirlar}
         def esle(k):
             # Anlam düğümü (`abc#golge`) tabanı eşlenip eki korunarak taşınır.
             taban, ayrac, ek = k.partition("#")
@@ -1230,11 +1249,6 @@ def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> 
                 )
         conn.execute("DELETE FROM varlik_bag WHERE book_slug = ?", (kaynak_slug,))
     if _tablo_var(conn, "varlik_deger"):
-        hedef_kimligi = {
-            fold_term(r[0]): r[1]
-            for r in conn.execute("SELECT source, kimlik FROM glossary WHERE book_slug = ?", (hedef_slug,))
-        }
-        kimlik_esle = {s["kimlik"]: hedef_kimligi.get(fold_term(s["source"]), s["kimlik"]) for s in satirlar}
         for d in conn.execute("SELECT * FROM varlik_deger WHERE book_slug = ?", (kaynak_slug,)).fetchall():
             yeni_d = list(d)
             yeni_d[0] = hedef_slug
@@ -1243,6 +1257,7 @@ def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> 
         conn.execute("DELETE FROM varlik_deger WHERE book_slug = ?", (kaynak_slug,))
     conn.execute("DELETE FROM glossary WHERE book_slug = ?", (kaynak_slug,))
     conn.execute("DELETE FROM sozluk_surumu WHERE book_slug = ?", (kaynak_slug,))
+    return {**{eski: yeni for eski, yeni in kimlik_esle.items() if eski != yeni}, **dusen_aday}
 
 
 def delete_term(

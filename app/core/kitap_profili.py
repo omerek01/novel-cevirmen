@@ -135,6 +135,19 @@ def yaz(book_slug: str, alan: str, deger, origin: str = "manual", durum: str = "
         _ONBELLEK.pop(_anahtar(book_slug), None)
 
 
+def kod_kaydini_tasi(conn, kaynak: str, hedef: str, kod_kayitlari: dict[str, dict]) -> None:
+    """Birleştirmede koddaki kayıt onaylı satır sayılır: hedefinki korunur, kaynağınki satıra dökülür
+    (kod kaydı kitabın adresine bağlıdır, adres değişince profil kaybolurdu). Commit etmez."""
+    conn.executemany("DELETE FROM kitap_profili WHERE book_slug = ? AND alan = ?",
+                     [(kaynak, alan) for alan in kod_kayitlari.get(hedef, ())])
+    conn.executemany(
+        "INSERT INTO kitap_profili (book_slug, alan, deger, origin, durum, updated_at) "
+        "VALUES (?, ?, ?, 'model', 'onayli', ?) ON CONFLICT(book_slug, alan, origin) DO UPDATE SET "
+        "deger = excluded.deger, durum = 'onayli' WHERE kitap_profili.durum != 'onayli'",
+        [(kaynak, alan, json.dumps(deger, ensure_ascii=False), time.time())
+         for alan, deger in kod_kayitlari.get(kaynak, {}).items()])
+
+
 def satirlar(book_slug: str) -> list[dict]:
     """Bütün satırlar (aday ve reddedilenler dahil) — arayüz ve bakım için."""
     conn = _connect()

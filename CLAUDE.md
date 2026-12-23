@@ -24,10 +24,12 @@ satma/yayınlama yok (yasal gri alan). Tasarım gerekçesi: `TASARIM.md`.
 - Sunucuya bakarken ve canlıya alırken `Desktop\Yonetici\.claude\skills\canli-dagitim\SKILL.md` izlenir.
 - Bu kopyada `.venv` yok: `..\..\.venv\Scripts\python.exe`. Bütün testler uzun sürer; dosyalar altı parçaya
   bölünüp aynı anda koşulur (~45 sn). `DURUM.md` ve `progress.md` eskidir.
-- Tarayıcı testleri (`NOVEL_TARAYICI_TEST=1`) üç-dört parçada ~100 sn sürer. Makine çok yüklüyken
-  `test_sozluk_inceleme.py`deki iki test, İncelenecekler listesi 5 sn'de gelmediği için düşebilir; eski sürümde
-  de aynıdır (2026-12-21 ölçüldü). Düşen parçayı tek başına yeniden koş.
+- Tarayıcı testleri (`NOVEL_TARAYICI_TEST=1`) altı parçada ~110 sn sürer. Sözlük inceleme listesi makine yüklüyken geç
+  gelir (uygulamada "hesaplanıyor…" yazar, kaybolmaz); 5 sn'lik varsayılan sınır testleri boş yere düşürüyordu. Sınır
+  45 sn, tıklama 60 sn yapıldı (`tests/tarayici/conftest.py`, 2026-12-23; dört test yük altında 24/24 geçti). Artık
+  "zaten düşüyor" denmez: düşen test gerçek hata sayılır, nedeni bulunur.
 - Sıradaki iş `TODOS.md` "Kalan / sıradaki" başlığında: silinen terim GERİ AL ile ek anlamlarını da getirsin.
+- Vertex modelleri ayar listelerinde gizli (Google Cloud hesabı kapandı, 2026-12-11); kayıtlıysa görünür ve çalışmayı dener.
 - Shadow Slave sözlük kararı (kullanıcı, 2026-12-22): "Hollow" yer adları **Oyuk** ile çevrilir (Birinci Kaburga
   Oyuğu, Birinci Kaburga Oyukları, Oyuk Dağı, Büyük Oyuk); "Çukur" kullanılmaz. Princes of War = Savaş Prensleri,
   Blessing Dusk = Alacakaranlık Kutsaması. Canlı kayıtlar 2026-12-22'de buna göre düzeltildi.
@@ -1069,6 +1071,12 @@ kalıcı önbelleği. Cache isabeti = API çağrısı yok, anahtar gerekmez.
 `aliases`): PC ve telefon aynı kitap listesini ve okuma konumunu (`current_ratio`)
 görür. `merge_books`/`resolve_slug`: aynı kitabın farklı sitelerdeki slug'larını tek
 **kanonik slug**'a bağlar (bölüm + glossary tek kitapta toplanır).
+Birleştirme ve silme kitaba bağlı tabloları ŞEMADAN bulur (`_kitap_tablolari`): `book_slug` sütunlu yeni
+tablo kendiliğinden taşınır ve silinir. Birleştirmede iki kitapta da olan ayarda HEDEF kitap kazanır
+(kullanıcı kararı, 2026-12-23); birincil anahtarın göremediği çakışmalar `_CAKISANI_SIL`de. Eskiden elle
+tutulan liste 21 tabloyu geride bırakıyordu (kurallar, profil, türler, yasaklar, okur kararları, defter).
+Silme, kitabın işlerini durdurur ve uçuştaki çevirisini iptal eder (`jobs.kitap_silindi`); yoksa o bölüm
+kaydedilince silinen kitap rafa geri geliyordu.
 
 **`app/core/glossary.py`** — Kitap-başına terim eşlemesi (kaynak→karşılık). Özel adlar
 çeviri sırasında OTOMATİK eklenir (`pipeline._sozluge_isle`), **iki sınıf iki davranış**:
@@ -1177,8 +1185,9 @@ alanı); `None` = alan gönderilmedi (KORU), `""` = temizle.
 statik tel tuzağıyla tutar. Bu projede `model` künyesi tam olarak böyle ayrışmıştı.
 
 
-**`app/core/jobs.py`** — **Bellek-içi** arka plan toplu çeviri (sekme kapansa da sürer;
-sunucu yeniden başlarsa iş kaybolur — bölümler cache'te kaldığı için sorun değil).
+**`app/core/jobs.py`** — Arka plan toplu çeviri (sekme kapansa da sürer). İlerleme her bölümde SQLite'a
+yazılır; sunucu yeniden başlarsa süren iş kaldığı bölümden sürer (`resume_running`), yalnız o an çevrilen
+bölüm baştan alınır.
 **GEÇİCİ çeviri hatası işi ÖLDÜRMEZ** (2026-09-10): `TranslateError` alınınca aynı
 bölüm `BULK_GECICI_DENEME` (3) kez, aralarında `BULK_GECICI_BEKLEME` (30 sn, sonra
 90 sn) beklenerek yeniden denenir. Eskiden tek bir hata `state="error"` yazıp işi
@@ -1188,6 +1197,10 @@ ve rafta yalnız "! HATA" rozeti kalıyordu. **ÇEKİM hatası bilerek AYRI tutu
 Cloudflare'e üst üste inmek olurdu. Bekleme `_bekle()` ile PARÇALIDIR (1 sn'lik
 adımlar, her adımda durdurma sorgulanır) — tek uzun uyku olsaydı "DURDUR" düğmesi
 dakikalarca cevapsız kalırdı.
+**Abonelik limiti işi `paused` yapar** (2026-12-23, `translate.LimitDoldu`): limit saatler sonra açılır,
+beklemek ve yeniden denemek boşunadır. İş hemen durur, ilerlemesi kalır; kitap sayfasındaki kart sebebi ve
+"Kalanı sürdür"ü gösterir (`jobs.resume`). Hata veren iş de aynı karttan sürer. Kendiliğinden sürmez.
+Davranış sözleşmesi: `docs/superpowers/specs/2026-12-23-limit-bekleme-ve-model-listesi-design.md`.
 
 **Raf rozetini seçen kural İKİ AŞAMALIDIR** (`get_book_job`, 2026-09-10): önce her TİP
 kendi EN SON kaydıyla temsil edilir, sonra tipler arasında dikkat önceliği uygulanır
@@ -1290,6 +1303,8 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   uygulamayı kapatırsan, ya da ertesi gün açarsan hiçbir şey inmiyordu (gerçek
   şikâyet 2026-09-03). Tarama tek-uçuşludur, zaten önbellekte olanı atlar (tekrarlanan
   turlar genelde sıfır istek), elle indirme açıkken ya da çevrimdışıyken durur.
+  Bayat kopya (sunucuda yeniden çevrilmiş) `kopyayiYenile` ile yenilenir: yenisi TAM inmeden eskisi
+  silinmez (2026-12-23; önce silinince bağlantı kopması bölümü telefondan kaybettiriyordu).
 - **`translated` bayrağı PARA güvenliğidir** (`cache.list_chapters`). `chapters`
   tablosu SAHNELENMİŞ satır da tutar (içe aktarılan PDF/EPUB/manga sayfaları,
   `translation` NULL, okundukça çevrilir) ve bir bölümü GET'lemek çevirisi yoksa
@@ -1356,6 +1371,9 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   Motor/politika değiştirirken bunu unutma: "okuma yoluna" uygulanan bir kural pratikte
   yalnız SOĞUK açılışa uygular, akışın gövdesi prefetch'ten gelir (Claude denemesinin
   ilk günü tam olarak buna takıldı — künyede beklenen motor bir türlü görünmedi).
+  Telefon bölüm hazır olana dek ~10 dakika yoklar (2026-12-23; 60 sn'de bırakınca uzun süren çeviri telefona
+  inmiyordu). Düşen ısıtma hemen yeniden başlamaz (`pipeline.isitma_beklet`): limitte ve iptalde 10 dk, öteki
+  hatada 2 dk. Silinen kitabın bölümü, kitap yeniden eklenmedikçe ısıtılmaz (`SILINEN_ADRESLER`).
 - **`MAX_WORDS_PER_CHUNK` çalışma zamanında monkeypatch'lenemez**: `_split_paragraphs`'ın
   varsayılan argümanı modül yüklenirken bağlanır. Testte parça sayısını değiştirmek için
   `_split_paragraphs`'ı sahtele.
@@ -1659,6 +1677,9 @@ katlanır; uydurma alıntı yine geçmez).
 `kalite_secenekleri()`); boş ya da tanınmıyorsa çeviri zinciri cilalar. Yalnız cilalama aşaması açıkken çalışır.
 Abonelik modeli seçiliyse yedek yoktur: limit dolarsa cilalama atlanır, ücretli modele düşülmez.
 Test `tests/test_ceviri_cilala.py`.
+Kullanıcı kararı (2026-12-22): canlıda cilalama açık, model Sonnet 5.6 (abonelik); paragraf kipinde kapalı. Cilalamaya ek
+doğrulama adımı konmadı: denenenlerden biri iyi düzeltmeleri de geri alıyor, öteki kötüleşmelerin azını yakalıyor.
+Opus çevirisinde cilalamanın kazancı belirsiz. Ölçüm: `reports/cilalama-2026-12-22/RAPOR.md`.
 
 **Paragraf onarım modeli (2026-12-17, kullanıcı isteği):** paragrafı yeniden yazan her yol
 `translate.paragraf_onarim_zinciri(zincir)` ile seçili modeli öne alır: kalite onarımı (`kalite_onarimi`
@@ -1666,7 +1687,8 @@ aşaması; denetim, doğrulama ve karşılaştırma kalite zincirinde kalır), k
 ve anlam onarımı, okurun paragraf önerisi (`yeniden` kipi zinciri, `onar` kipinin onarım aşaması) ve kuralın
 eski bölümlere uygulanması. Ayar `paragraf_onarim_modeli` (ayarlar ekranı "Paragraf onarımı",
 `POST /api/settings/onarim-modeli`, seçenekler `kalite_secenekleri()`); boş ya da tanınmıyorsa zincir aynen
-kalır (kalite onarımını kalite modeli, ötekileri çeviri modeli yapar). Seçili model önde, eski zincir yedekte.
+kalır (kalite onarımını kalite modeli, ötekileri çeviri modeli yapar). Seçili model önde, eski zincir yedekte;
+seçilen ABONELİK modeliyse yedekte yalnız ücretsizler kalır (`_secimli_zincir`; kullanıcı kararı, 2026-12-23).
 Son tur ayrı (`yedek_zinciri`), terim çıkarma (`_terimleri_ayri_cikar`) etkilenmez. Testler `tests/test_paragraf_onerisi.py`.
 Paragraf önerisinde koşullu `X -> X` kaydı, paragrafın eldeki çevirisinde ad zaten Türkçeleşmişse istekten
 çıkar (`translate.turkcelesmis_kosullular`; 2212: DeepSeek V4.1 Flash önce 0/4, sonra 3/3 "Kraliçe"). YASAK ya
@@ -2004,8 +2026,8 @@ kalır.
 | `SOZLUK_SIRADAN` | Hayır | `1` → büyük harfli sözlük kaydı parçada cümle ortasında hiç büyük harfle geçmiyorsa satırına `translate.SIRADAN_ISARETI` konur; model sıradan kelimeye büyük harfli terim basmaz ("armor" → "Zırhları" sınıfı). Varsayılan kapalı; bayrak kapalıyken prompt bayt bayt aynıdır |
 | `SOZLUK_TERIM_OLCUTU` | Hayır | `1` → çeviri isteminde detected_terms ölçütü "adlandıran ve tutarlılık gerektiren ifade" olur (sıradan sözcük, sıradan çoğul ve kayıtlı terime sayı/unvan eklenmiş birleşim girmez) ve sözlük satırı türünü taşır (`Tier -> Kademe  [rütbe]`). Varsayılan kapalı; kapalıyken istem bayt bayt aynıdır. Canlıda AÇIK (2026-11-24, drop-in `sozluk-terim-olcutu.conf`). Ölçüm: `scripts/terim_olcutu_kiyas.py --o-anki` (5 bölüm: kapıya takılan aday 8 → 2, temiz 14 → 15, ihlal 1 → 0) |
 | `CEVIRI_ISTEM_KURALLARI` | Hayır | `1` → sistem talimatına diyalog/anlatım ayrımı, ünlem ve yansıma sözcük karşılıkları, büyük/küçük harfin kaynağı izlemesi ve sistem/rün bloğu biçim kuralları girer; kısalma, terim alanı ve hizalama onarımında yeniden denemeye reddin sebebi söylenir (`translate._ret_notu`). Varsayılan kapalı. ÖLÇÜLDÜ (2026-11-24, 12 SS bölümü, 3.8 Flash, kör 2.5 Pro hakem; `reports/istem-kurallari-2026-11-24/RAPOR.md`): hedef hatalar taban yolda da yok, anlam/akıcılık/tutarlılık farkı gürültü tabanı (L2:L) içinde. Kullanıcı okurken kendisi denemek için canlıda AÇIK (2026-11-24, drop-in `ceviri-istem-kurallari.conf`; geri almak: dosyayı sil, `daemon-reload` + restart). Lakap ve aile adı politikası (`translate.LAKAP_AILE_KURALI`, 2026-11-24) bayraksızdır: çeviri, terim önerisi, sınıflama ve doğrulama aynı metni kullanır |
-| `oneri_modeli` (ayar tablosu, ortam değişkeni değil) | Hayır | Sözlük "Öner" düğmesinin (`translate.suggest_term`) modeli: tanınan bir ad kayıtlıysa zincir onunla kurulur (`translate.oneri_zinciri`), boşsa seçili çeviri zinciri. Canlıda `vertex/gemini-3.8-flash` (2026-11-24): seçili Argon 429 + 3.6 Flash 503 iken öneri 18-72 sn sürüyor ya da düşüyordu. Ölçüm (3 terim): 3.8 Flash 1,5-2 sn doğru; 3.1 Pro önizleme ~5 sn aynı; 2.5 Pro ~5 sn ve Türkçe karşılığı vermedi. Canlı uçta yeniden başlatma sonrası ilk çağrı ~30 sn (soğuk Vertex istemcisi), sonra 3-4 sn |
-| `dogrulama_modeli`, `sozluk_otomatik_dogrulama` (ayar tablosu) | Hayır | Sözlük doğrulamasının (`sozluk_dogrulama.cevirinin_zinciri`) modeli: tanınan bir ad kayıtlıysa zincir onunla, boşsa seçili çeviri zinciri; canlıda `vertex/gemini-3.8-flash` (2026-12-07: Argon'la 7 günde 89 çağrının 43'ü 429). `sozluk_otomatik_dogrulama=0` çeviri akışının kendiliğinden başlattığı doğrulamayı (bölüm sonrası arka plan + bölüm öncesi senkron) kapatır; yeni otomatik terim doğrulanmadan bekler (önce-bekleme: istemde yok), elle "İncelenecekleri doğrula" çalışır. Düğme inceleme listesinde (`POST /api/settings/sozluk-dogrulama`). **İnceleme modu:** liste açıkken istemci 30 sn'de bir `POST /glossary/inceleme` yoklar; sunucu bu sürede otomatik işi başlatmaz (senkron yol da atlar), son yoklamadan 75 sn sonra mod biter. İstemci arka plandan gelen listeyi çizmez, "Liste değişti — Yenile" çıkarır; kullanıcının kendi kararının sonucu her zaman çizilir |
+| `oneri_modeli` (ayar tablosu, ortam değişkeni değil) | Hayır | Sözlük "Öner" düğmesinin (`translate.suggest_term`) modeli: tanınan bir ad kayıtlıysa zincir onunla kurulur (`translate.oneri_zinciri`), boşsa seçili çeviri zinciri. Canlıda BOŞ (2026-12-23 okundu; Vertex hesabı kapandı). 2026-11-24 ölçümü: seçili Argon 429 + 3.6 Flash 503 iken öneri 18-72 sn sürüyor ya da düşüyordu. Ölçüm (3 terim): 3.8 Flash 1,5-2 sn doğru; 3.1 Pro önizleme ~5 sn aynı; 2.5 Pro ~5 sn ve Türkçe karşılığı vermedi. Canlı uçta yeniden başlatma sonrası ilk çağrı ~30 sn (soğuk Vertex istemcisi), sonra 3-4 sn |
+| `dogrulama_modeli`, `sozluk_otomatik_dogrulama` (ayar tablosu) | Hayır | Sözlük doğrulamasının (`sozluk_dogrulama.cevirinin_zinciri`) modeli: tanınan bir ad kayıtlıysa zincir onunla, boşsa seçili çeviri zinciri; canlıda `abonelik/claude-opus-5-6` (2026-12-23 okundu; ayrı model gerekçesi 2026-12-07: Argon'la 7 günde 89 çağrının 43'ü 429). `sozluk_otomatik_dogrulama=0` çeviri akışının kendiliğinden başlattığı doğrulamayı (bölüm sonrası arka plan + bölüm öncesi senkron) kapatır; yeni otomatik terim doğrulanmadan bekler (önce-bekleme: istemde yok), elle "İncelenecekleri doğrula" çalışır. Düğme inceleme listesinde (`POST /api/settings/sozluk-dogrulama`). **İnceleme modu:** liste açıkken istemci 30 sn'de bir `POST /glossary/inceleme` yoklar; sunucu bu sürede otomatik işi başlatmaz (senkron yol da atlar), son yoklamadan 75 sn sonra mod biter. İstemci arka plandan gelen listeyi çizmez, "Liste değişti — Yenile" çıkarır; kullanıcının kendi kararının sonucu her zaman çizilir |
 
 Sunucuda bu bayraklar `.env` yerine systemd ek dosyasıyla verilir
 (`/etc/systemd/system/novel-cevirmen.service.d/*.conf`, `Environment=AD=değer`):
@@ -2129,12 +2151,11 @@ Dört kural:
 * **Şema değiştiren sürümden ÖNCE sunucu DB'sini yedekle** (`cp cache/chapters.db
   cache/chapters.db.yedek-<tarih>`; WAL açıkken `sqlite3 ... ".backup ..."` daha
   güvenli). Göçler tembel ve eklemelidir ama ilk bağlantıda canlı veriye yazar.
-* **Restart'tan ÖNCE koşan toplu çeviri işi var mı bak.** İşler BELLEK-İÇİ
-  (`jobs.py`), restart onları öldürür: `curl -s localhost:8000/api/book/<slug>/job`.
-  **Uçuştaki ön ısıtma (prefetch) da öyle** — iş değil, daemon thread; `/job` onu
-  GÖSTERMEZ. Son birkaç dakikada `api_olay`'da `amac='prefetch'` kaydı olup
-  `chapters`'ta henüz bulunmayan url varsa bitmesini bekle. Vaka 2026-10-19
-  (#1043): deploy restart'ı süren ısıtmayı öldürdü, okur 6 dk bekledi.
+* **Restart'tan ÖNCE süren çeviri var mı bak** (`canli-dagitim` becerisinin betiği bakar). Restart o an
+  çevrilen bölümü öldürür; toplu iş kaldığı bölümden sürer ama **uçuştaki ön ısıtma (prefetch)** iş
+  değil daemon thread'dir, `/job` onu GÖSTERMEZ. API modelleri `api_olay`'dan, **abonelik modelleri
+  yalnız uygulamanın alt süreçlerinden** (`pgrep -P <MainPID>`) görünür: `api_olay`'a yazılmazlar.
+  Vaka 2026-10-19 (#1043): deploy restart'ı süren ısıtmayı öldürdü, okur 6 dk bekledi.
 * **Yalnız `app/web/` değiştiyse restart GEREKMEZ** — statikler her istekte
   diskten okunuyor. Python değiştiyse gerekir (süreç açılışında yükleniyor).
   Açılış e2-micro'da ~8 sn sürer; hemen atılan `curl` 000 döner, panik etme.
@@ -2146,10 +2167,30 @@ Dört kural:
   LF — satır sonunu yok saymazsan HER dosya "değişmiş" görünür.)
 (Tailscale ile 7/24 sunucu kurulumu ve sorun giderme).
 
+### Günlük yedek (2026-12-23)
+
+Kullanıcı kararı: yedek ev bilgisayarında durur, yenisi alınınca eskisi silinir (tek kopya).
+`Calismalarim\novel-cevirmen\yedek\chapters-<tarih>.db`; son denemenin sonucu aynı klasörde `durum.txt`.
+Yalnız veritabanı alınır; `.env` anahtarları ve `cache/media` yedekte YOK.
+
+- Windows Görev Zamanlayıcı'daki "Novel Cevirmen yedek" görevi `scripts/yedek_al.py`yi saatte bir çalıştırır; son
+  yedek 20 saatten yeniyse hemen çıkar. Tailscale kapalıyken alamaz, açılınca telafi eder. 3 günden uzun süre
+  alınamazsa ekranda uyarı penceresi çıkar. **Betiğin ya da `.venv`in yeri değişirse görevi de güncelle.**
+- Yenisi inip `integrity_check`ten geçmeden eskisi silinmez. Bölüm ya da terim sayısı %10'dan çok azalmışsa eskisi
+  `-saklandi` adıyla kalır ve silinene dek günde bir uyarı çıkar (kayıplı hâl sağlam yedeğin yerine geçmesin). Küçük
+  bir kitabın silinmesi bu eşiğe takılmaz: yanlış silme ertesi yedekten önce fark edilmeli.
+- Sunucudaki 5 eski elle alınmış veritabanı kopyası silindi (kullanıcı onayı, 2026-12-23). `~/novellink-yedek-20261210`
+  klasörü ve arşivi DURUR: yalnız veritabanı değil, sunucu ayarları, anahtarlar ve geri yükleme rehberi de içinde.
+- Geri yükleme (2026-12-23'te yedeğin kopyası uygulamayla açılarak denendi; sunucuda denenmedi): dosyayı sunucuya
+  `cache/geri.db` adıyla kopyala, servisi durdur, `chapters.db`yi `-wal` ve `-shm` dosyalarıyla BİRLİKTE başka klasöre
+  taşı (`-wal`de henüz işlenmemiş son bölümler olabilir), `geri.db`yi `chapters.db` yap, servisi başlat.
+
 ### Abonelik modelleri (2026-12-22)
 
 `abonelik/…` modelleri API yerine sunucudaki iki programı çalıştırır (`_abonelik_uret`, `_agy_uret`). Yedeksizdir:
-limit dolarsa çeviri durur ve sebebi yazar. Kullanıcı, aboneliğiyle yapılabilen adımlara API ücreti ödemek istemiyor.
+limit dolarsa çeviri durur ve sebebi yazar, toplu iş bekler (`paused`). Kalite denetimi ve paragraf onarımı
+ücretsiz modele iner, cilalama atlanır. Kullanıcı, aboneliğiyle yapılabilen adımlara API ücreti ödemek istemiyor.
+Abonelik çağrıları `api_olay`'a yazılmaz: "API durumu" ekranı ve aşama süreleri onları göstermez.
 
 - **Claude** (Opus 5.6, Sonnet 5.6): `~/.local/bin/claude`. Anahtar `.env`de `CLAUDE_CODE_OAUTH_TOKEN`, bir yıl
   geçerli. Yenilemek: bilgisayarda `claude setup-token`, sonra sunucuda `~/claude-bagla.sh`.

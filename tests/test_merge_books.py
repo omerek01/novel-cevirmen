@@ -1,5 +1,7 @@
 """library.merge_books: bölüm + sözlük taşıma, alias çözümü, zincir düzleme."""
-from core import cache, glossary, library
+import pytest
+
+from core import cache, glossary, kalip_kurali, karakter_defteri, kitap_profili, library, reading_log, varlik_grafigi
 
 
 def _seed_book(slug, url):
@@ -179,3 +181,226 @@ def test_delete_book_kitaba_bagli_hicbir_satir_ve_medya_birakmaz():
     conn.close()
     assert kalan == []
     assert not (media.media_root() / "gid").exists()
+
+
+# ---------- birleştirme: kitaba bağlı her şey taşınır, çakışmada hedef kazanır ----------
+def _baglan():
+    import sqlite3
+
+    from core import db
+
+    return sqlite3.connect(db.db_path())
+
+
+def _kitap_tablolari(conn):
+    return [t for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            if "book_slug" in {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}]
+
+
+@pytest.fixture
+def birlesik():
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    glossary.set_term("src", "Saint", "Azize")
+    glossary.yasaklari_yaz("src", "Saint", ["Aziz"])
+    kod = glossary.tur_ekle("src", "Gemi")
+    glossary.politikalari_yaz("src", {kod: "ingilizce"})
+    kalip_kurali.kural_kaydet("src", {"desen": "x", "gerekli": [], "yasak": ["y"], "aciklama": "a"})
+    kitap_profili.yaz("src", "anlatici", "deneme")
+    assert kitap_profili.profil("dst") is None  # okunan profil bellekte tutulur, taşıma onu tazelemeli
+    assert library.merge_books("src", "dst") == "dst"
+    return kod
+
+
+def test_birlestirmede_okurun_kitap_ayarlari_tasinir(birlesik):
+    assert glossary.yasaklar("dst") == {"Saint": ["Aziz"]}
+    assert birlesik in [t["kod"] for t in glossary.turler("dst")]
+    assert glossary.politikalar("dst") == {birlesik: "ingilizce"}
+    assert [k["desen"] for k in kalip_kurali.liste("dst")["kurallar"] if not k["genel"]] == ["x"]
+    assert kitap_profili.profil("dst") == {"anlatici": "deneme"}
+
+
+def test_birlestirme_kitaba_bagli_hicbir_satiri_geride_birakmaz():
+    """Elle tutulan tablo listesi yeni tabloyu unutuyordu: 21 tablo eski adreste kalıyordu."""
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    _tum_semalari_kur()
+    conn = _baglan()
+    tablolar = _kitap_tablolari(conn)
+    for t in tablolar:
+        if not conn.execute(f"SELECT 1 FROM {t} WHERE book_slug = 'src'").fetchone():
+            _tohum_satir(conn, t, "src")
+    conn.commit()
+    conn.close()
+    reading_log.log_read("2026-12-23", "src", "uS")
+
+    library.merge_books("src", "dst")
+
+    conn = _baglan()
+    kalan = [t for t in tablolar if conn.execute(f"SELECT 1 FROM {t} WHERE book_slug = 'src'").fetchone()]
+    # Sözlük kaydı olmayan yazım ve ek anlam satırı sahipsizdir, taşınmaz; sayım sıfırdan yapılır.
+    gelmeyen = {t for t in tablolar
+                if not conn.execute(f"SELECT 1 FROM {t} WHERE book_slug = 'dst'").fetchone()}
+    assert conn.execute("SELECT slug FROM reading_log").fetchall() == [("dst",)]
+    conn.close()
+    assert kalan == []
+    assert gelmeyen <= {"sozluk_yazim", "sozluk_anlam", "sozluk_kullanim"}
+
+
+def test_birlestirmede_cakisan_ayarda_hedef_kazanir():
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    for slug, karsilik, yasak, kural, gerekli in (
+            ("src", "Azize", "Aziz", "ingilizce", ["kaynak"]), ("dst", "Aziz", "Ermiş", "turkce", ["hedef"])):
+        glossary.set_term(slug, "Saint", karsilik)
+        glossary.yasaklari_yaz(slug, "Saint", [yasak])
+        glossary.politikalari_yaz(slug, {"kisi": kural})
+        kalip_kurali.kural_kaydet(slug, {"desen": "x", "gerekli": gerekli, "yasak": [], "aciklama": "a"})
+    kitap_profili.yaz("dst", "anlatici", "hedef", origin="model")
+    kitap_profili.yaz("src", "anlatici", "kaynak", origin="manual")  # elle yazılan normalde üstün gelir
+
+    library.merge_books("src", "dst")
+
+    # Kaynağın yasağı hedefin KENDİ karşılığını yasaklardı ("Aziz" yaz, "Aziz" yazma).
+    assert glossary.yasaklar("dst") == {"Saint": ["Ermiş"]}
+    assert glossary.politikalar("dst") == {"kisi": "turkce"}
+    assert [k["gerekli"] for k in kalip_kurali.liste("dst")["kurallar"] if not k["genel"]] == [["hedef"]]
+    assert kitap_profili.profil("dst") == {"anlatici": "hedef"}
+
+
+def test_birlestirmede_hedefteki_aday_kaynagin_onayli_profilini_silmez():
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    kitap_profili.yaz("src", "anlatici", "onaylı", origin="model")
+    kitap_profili.yaz("dst", "anlatici", "öneri", origin="model", durum="aday")
+    library.merge_books("src", "dst")
+    assert kitap_profili.profil("dst") == {"anlatici": "onaylı"}
+
+
+def test_birlestirmede_kaynakta_gizlenen_hazir_tur_hedefte_gizlenmez():
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    glossary.tur_sil("src", "nesne")
+    glossary.tur_adlandir("src", "orgut", "Klan")
+    glossary.terimi_yaz("dst", "Sword", "Kılıç", tur="nesne")
+    library.merge_books("src", "dst")
+    assert {t["kod"]: t["ad"] for t in glossary.turler("dst")} == glossary.TUR_ADLARI
+
+
+def test_birlestirmede_defter_hedefteki_kisiye_baglanir_ve_iki_kez_girmez():
+    """İki kitapta da kayıtlı adın kimliği hedefinkidir; ikisinde de işlenmiş bölümün defteri hedefinkidir."""
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    glossary.set_term("src", "Sunny", "Sunny")
+    glossary.set_term("dst", "Sunny", "Sunny")
+    kimlik = {s: glossary.get_glossary_rows(s)[0]["kimlik"] for s in ("src", "dst")}
+    karakter_defteri._connect().close()
+    conn = _baglan()
+    for slug, bolumler in (("src", (1, 2)), ("dst", (1,))):
+        for b in bolumler:
+            conn.execute("INSERT INTO defter_isleme (book_slug, bolum, durum, updated_at) VALUES (?, ?, 'tamam', 1)",
+                         (slug, b))
+            conn.execute("INSERT INTO defter_iddia (book_slug, bolum, tur, ozne_ad, ozne_kimlik, gecerli, created_at)"
+                         " VALUES (?, ?, 'varlik', ?, ?, 1, 1)", (slug, b, slug, kimlik[slug]))
+    conn.commit()
+    conn.close()
+
+    library.merge_books("src", "dst")
+
+    conn = _baglan()
+    satirlar = conn.execute("SELECT bolum, ozne_ad, ozne_kimlik FROM defter_iddia WHERE book_slug = 'dst' "
+                            "ORDER BY bolum").fetchall()
+    conn.close()
+    assert satirlar == [(1, "dst", kimlik["dst"]), (2, "src", kimlik["dst"])]
+
+
+def test_silinen_kitabin_profili_bellekte_kalmaz():
+    _seed_book("gid", "uGid")
+    kitap_profili.yaz("gid", "anlatici", "eski")
+    assert kitap_profili.profil("gid")
+    library.delete_book("gid")
+    assert kitap_profili.profil("gid") is None
+
+
+def test_takma_adi_baska_kitaba_giden_kopya_silinince_oteki_kitap_kalir():
+    """"Web'den devam" sitenin adresini asıl kitaba bağlar. O adreste ayrı bir kopya da varsa kopyayı
+    silmek asıl kitabı ve sözlüğünü siliyordu."""
+    from fastapi.testclient import TestClient
+
+    import server
+
+    _seed_book("asil", "uA")
+    _seed_book("kopya", "uK")
+    library.set_alias("kopya", "asil")
+    glossary.set_term("asil", "Sky", "Gökyüzü")
+    assert TestClient(server.app).delete("/api/book/kopya").json() == {"ok": True}
+    assert [b["slug"] for b in library.list_books()] == ["asil"]
+    assert glossary.get_glossary("asil") == {"Sky": "Gökyüzü"}
+    assert library.resolve_slug("kopya") == "asil"  # web'den devam bağı kopmaz
+
+
+def test_birlestirmede_anlam_sayimi_sifirdan_yapilir():
+    """"Sayıldı" işareti taşınırsa öteki kitabın bölümlerinde her terim yeni sanılır ve model çağrısı açar."""
+    from core import anlam_nobeti
+
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    anlam_nobeti._connect().close()
+    conn = _baglan()
+    for slug in ("src", "dst"):
+        for bolum in (anlam_nobeti.TABAN, 1):
+            conn.execute("INSERT INTO sozluk_kullanim (book_slug, kimlik, bolum) VALUES (?, ?, ?)", (slug, slug, bolum))
+    conn.commit()
+    conn.close()
+    library.merge_books("src", "dst")
+    conn = _baglan()
+    assert conn.execute("SELECT COUNT(*) FROM sozluk_kullanim").fetchone() == (0,)
+    conn.close()
+
+
+@pytest.mark.parametrize("kaynak, hedef", [("kopya", "shadow-slave"), ("shadow-slave", "asil")])
+def test_koddaki_profil_birlestirmede_onayli_sayilir(kaynak, hedef):
+    """Shadow Slave profili veritabanında değil koddadır: hedefse korunmalı, kaynaksa taşınmalı."""
+    kod = varlik_grafigi.KITAP_PROFILLERI["shadow-slave"]
+    alan = next(iter(kod))
+    _seed_book(kaynak, "uS")
+    _seed_book(hedef, "uD")
+    oteki = kaynak if hedef == "shadow-slave" else hedef
+    kitap_profili.yaz(oteki, alan, ["ötekinin değeri"])
+    library.merge_books(kaynak, hedef)
+    beklenen = kod if hedef == "shadow-slave" else {**kod, alan: ("ötekinin değeri",)}
+    assert kitap_profili.profil(hedef, varlik_grafigi.KITAP_PROFILLERI) == beklenen
+
+
+def test_birlestirmede_onaysiz_aday_okurun_kaydini_dusurmez():
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    glossary.set_term("src", "Saint", "Azize")
+    glossary.set_kosul("src", "Saint", "yalnız rütbe")
+    glossary.yasaklari_yaz("src", "Saint", ["Aziz"])
+    glossary.set_term("dst", "Saint", "Aziz", origin="auto")
+    conn = _baglan()
+    conn.execute("UPDATE glossary SET durum = 'tutuldu' WHERE book_slug = 'dst'")
+    conn.commit()
+    conn.close()
+    library.merge_books("src", "dst")
+    [satir] = glossary.get_glossary_rows("dst")
+    assert (satir["target"], satir["kosul"], satir["durum"]) == ("Azize", "yalnız rütbe", None)
+    assert glossary.yasaklar("dst") == {"Saint": ["Aziz"]}
+
+
+def test_birlestirme_yazma_kilidini_bastan_alir(monkeypatch):
+    """Okuyup sonra yazmaya geçerse, o sırada çeviri de yazınca beklemeden "database is locked" verir.
+    Ölçüm (2026-12-23, sürekli yazan bağlantıyla 20 deneme): kilit sonradan alınınca 13 hata, baştan alınınca 0."""
+    _seed_book("src", "uS")
+    _seed_book("dst", "uD")
+    asil, komutlar = library._connect, []
+
+    def izlenen():
+        conn = asil()
+        conn.set_trace_callback(komutlar.append)
+        return conn
+
+    monkeypatch.setattr(library, "_connect", izlenen)
+    library.merge_books("src", "dst")
+    assert komutlar[0] == "BEGIN IMMEDIATE"

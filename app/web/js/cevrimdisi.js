@@ -1,5 +1,6 @@
 /* Çevrimdışı: service worker önbelleği yardımcıları, otomatik ve elle indirme. */
 
+import { VERI_ONBELLEK } from "./ayarlar.js";
 import { bildir } from "./bildirim.js";
 import { diyalogAc, diyalogAcikMi, diyalogKapat } from "./diyalog.js";
 import { durum, views } from "./durum.js";
@@ -19,14 +20,16 @@ export let elleIndirmeSuruyor = false;
 /* ---------- bölüm silme ---------- */
 // SW, /api/chapter yanıtlarını kalıcı önbelleğe alır (çevrimdışı okuma). Sunucudan
 // silinen bölümün SW kopyası da kalksın ki listede/okuyucuda hayalet kalmasın.
-export async function purgeChapterFromSwCache(url) {
+// `kalan`: korunacak girdinin yolu (`kopyayiYenile`).
+export async function purgeChapterFromSwCache(url, kalan) {
   if (!("caches" in window)) return;
   try {
     for (const key of await caches.keys()) {
       const c = await caches.open(key);
       for (const req of await c.keys()) {
         const u = new URL(req.url);
-        if (u.pathname === "/api/chapter" && u.searchParams.get("url") === url) {
+        if (u.pathname === "/api/chapter" && u.searchParams.get("url") === url
+            && u.pathname + u.search !== kalan) {
           await c.delete(req);
         }
       }
@@ -76,18 +79,38 @@ export async function onbellekTarihleri() {
   }
 }
 
-/* Kopyası bayat bölümü sil ve yeniden indir. */
-async function tazele(url) {
-  await purgeChapterFromSwCache(url);
-  await warmOffline(url);
+/* Bölümün telefondaki kopyasını yenile. Yenisi TAM inmeden eskisi silinmez: önce silip sonra
+   indirmek, bağlantı kopunca bölümü telefondan kaybettiriyordu. `no-store` service worker'ı atlar
+   (yoksa eski kopya dönerdi); `refresh=1` KULLANILMAZ, sunucuda yeni bir çeviri başlatırdı. */
+export async function kopyayiYenile(url) {
+  if (!("caches" in window)) return false;
+  const yol = `/api/chapter?${new URLSearchParams({ url })}`; // sw.js'in anahtarıyla aynı yazım
+  try {
+    const res = await fetch(`${yol}&track=0`, { cache: "no-store" });
+    if (!res.ok || res.headers.get("Cache-Control") === "no-store") return false;
+    const yeni = new Response(await res.blob(), { headers: res.headers }); // yarıda koparsa eskisi kalır
+    const depo = await caches.open(VERI_ONBELLEK);
+    try {
+      await depo.put(yol, yeni.clone());
+    } catch { // depolama dolu: metin elde, eskisi yerini yenisine bırakır
+      await purgeChapterFromSwCache(url);
+      await depo.put(yol, yeni);
+    }
+  } catch {
+    return false;
+  }
+  await purgeChapterFromSwCache(url, yol); // öteki (source=1) kopya da eski çeviriydi
+  return true;
 }
 
 // Tek bölümü önbelleğe çek. Yanıt gövdesi okunmaz — tek amaç SW'nin girdiyi
-// yazması. Çevrimdışıysa/sunucu kapalıysa sessiz geç: ısıtma en iyi çabadır.
+// yazması. Çevrimdışıysa/sunucu kapalıysa sessiz geç: ısıtma en iyi çabadır. Döner: indi mi.
 export async function warmOffline(url) {
   try {
-    await fetch(`/api/chapter?url=${encodeURIComponent(url)}&track=0`);
-  } catch {}
+    return (await fetch(`/api/chapter?url=${encodeURIComponent(url)}&track=0`)).ok;
+  } catch {
+    return false;
+  }
 }
 
 // Kitabın ÇEVRİLMİŞ ama telefonda olmayan bölümlerini arka planda, sırayla indir.
@@ -104,7 +127,7 @@ export async function otoCevrimdisiKaydet(slug, liste) {
     if (durum.currentBookSlug !== slug) return; // başka kitaba geçildi: peşine düşme
     if (!ch.url || ch.translated === false) continue;
     if (!tarihler.has(ch.url)) await warmOffline(ch.url);
-    else if (onbellekBayatMi(tarihler.get(ch.url), ch.ceviri_zamani)) await tazele(ch.url);
+    else if (onbellekBayatMi(tarihler.get(ch.url), ch.ceviri_zamani)) await kopyayiYenile(ch.url);
   }
 }
 
@@ -179,13 +202,11 @@ export async function otoIndirmeTur() {
     if (!eksikler.length) return;
 
     let indi = 0;
-    for (const url of eksikler) {
+    for (const [sira, url] of eksikler.entries()) {
       // Çevrimdışına düşülürse ya da kullanıcı elle indirmeyi başlatırsa BIRAK.
       if (navigator.onLine === false || elleIndirmeSuruyor) break;
-      otoIndirmeDurum(`${indi + 1}/${eksikler.length} bölüm çevrimdışına alınıyor…`);
-      if (tarihler.has(url)) await tazele(url);
-      else await warmOffline(url);
-      indi++;
+      otoIndirmeDurum(`${sira + 1}/${eksikler.length} bölüm çevrimdışına alınıyor…`);
+      if (await (tarihler.has(url) ? kopyayiYenile(url) : warmOffline(url))) indi++;
     }
     otoIndirmeDurum(indi ? `${indi} bölüm çevrimdışına alındı.` : "");
     setTimeout(() => otoIndirmeDurum(""), 4000);

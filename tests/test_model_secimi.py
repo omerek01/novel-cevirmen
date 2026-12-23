@@ -75,6 +75,10 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
     daha yeni" sorusuyla baş başa bırakırdı.
     """
     assert translate.SECILEBILIR_ADLAR == (
+        "abonelik/claude-opus-5-6",  # 2026-12-22: Claude Code, abonelik limitinden
+        "abonelik/claude-sonnet-5-6",
+        "abonelik/gemini-4-neon",  # 2026-12-22: Antigravity CLI, Google AI Pro kotasından
+        "abonelik/gemini-helium",
         "wayfinder/ucretsiz",  # 2026-12-08: çok modelli ücretsiz çeviri (B seçeneği)
         "gemini-4-helium",  # 2026-12-19: ücretsiz katmanda, Hydrogen'in yerine çıktı, düşünme kapalı
         "gemini-4-hydrogen",  # 2026-12-08: ücretsiz katmanda, Gemini 4'ün tek ücretsizi
@@ -139,10 +143,6 @@ def test_secilebilir_modeller_kullanicinin_istedikleri():
         "claude-sonnet-5",
         "claude-sonnet-5-6",  # 2026-12-22: ÜCRETLİ, düşünme hep açık
         "claude-fable-5-2",  # 2026-11-21: ÜCRETLİ, düşünme hep açık
-        "abonelik/claude-opus-5-6",  # 2026-12-22: Claude Code, abonelik limitinden
-        "abonelik/claude-sonnet-5-6",
-        "abonelik/gemini-4-neon",  # 2026-12-22: Antigravity CLI, Google AI Pro kotasından
-        "abonelik/gemini-helium",
     )
     for m in translate.SECILEBILIR_MODELLER:
         assert m["etiket"] and m["not"], m  # etiket ve ölçüm notu okuyucuya çıkıyor
@@ -423,7 +423,8 @@ def test_get_secili_modeli_ve_secenekleri_doner():
     assert data["secili"] == translate.VARSAYILAN_MODEL
     # Seçenekleri SUNUCU veriyor: okuyucuda ikinci bir liste tutulsaydı model
     # eklendiğinde ayrışır ve sunucunun tanımadığı bir ad gönderilebilirdi.
-    assert [m["ad"] for m in data["secenekler"]] == list(translate.SECILEBILIR_ADLAR)
+    assert [m["ad"] for m in data["secenekler"]] == [
+        ad for ad in translate.SECILEBILIR_ADLAR if ad not in translate.VERTEX_MODELLER]
 
 
 def test_post_modeli_kaydeder_ve_kalici_olur():
@@ -566,7 +567,9 @@ def test_kalite_modeli_ayari_uctan_okunur_yazilir(temp_db):
     veri = client.get("/api/settings/model").json()
     assert veri["kalite_secili"] == ""
     adlar = [m["ad"] for m in veri["kalite_secenekler"]]
-    assert adlar[:len(translate.KALITE_MODELLERI)] == list(translate.KALITE_MODELLERI)  # Sonnet önde
+    abonelik = [ad for ad, b in translate.CLAUDE_MODELLER.items() if b.get("abonelik")]
+    one = abonelik + list(translate.KALITE_MODELLERI)
+    assert adlar[:len(one)] == one  # abonelik, sonra Sonnet
     assert GLM in adlar and "gemini-3.6-flash" in adlar
     assert client.post("/api/settings/kalite-modeli", json={"model": SONNET_BEDROCK}).status_code == 200
     assert client.get("/api/settings/model").json()["kalite_secili"] == SONNET_BEDROCK

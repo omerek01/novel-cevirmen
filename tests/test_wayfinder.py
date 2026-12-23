@@ -59,7 +59,8 @@ def _cevir():
 
 
 def test_secilebilir_zincir_ve_gemini_degil():
-    assert translate.SECILEBILIR_MODELLER[0]["ad"] == translate.WAYFINDER_MODELI
+    abonelik_sayisi = sum(1 for b in translate.CLAUDE_MODELLER.values() if b.get("abonelik"))
+    assert translate.SECILEBILIR_MODELLER[abonelik_sayisi]["ad"] == translate.WAYFINDER_MODELI
     zincir = translate.zincir_kur(translate.WAYFINDER_MODELI)
     assert zincir[:2] == (translate.WAYFINDER_MODELI, HYD)
     assert not translate.gemini_modeli(translate.WAYFINDER_MODELI)
