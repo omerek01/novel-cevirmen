@@ -108,6 +108,7 @@ def test_surdur_kalan_bolumleri_bitirir(sayfa):
     s = js_bekle(sayfa, f"""async () => {{ const s = await (await fetch('/api/bulk/{kimlik}')).json();
         return s.state !== 'paused' && s.state !== 'running' && s; }}""")
     assert (s["state"], s["done"]) == ("done", 3)
+    expect(sayfa.locator("#bulkPause")).to_be_disabled()
     expect(sayfa.locator("#bulkProgress")).to_be_hidden(timeout=8000)  # biten işin penceresi kendiliğinden kapanır
     expect(kart).to_be_hidden()
 
@@ -168,6 +169,123 @@ def test_yeni_toplu_is_eski_isin_kartini_kapatir(sayfa):
     sayfa.locator("#bulkBtn").click()
     sayfa.locator("#bulkStart").click()
     expect(sayfa.locator("#bulkProgressText")).to_have_text("sürüyor")
-    sayfa.locator("#bulkHide").click()
+    sayfa.route("**/api/book/k/job", lambda r: r.fulfill(json={"job": {"id": "yeni", "state": "running"}}))
+    with sayfa.expect_response("**/api/book/k/job"):  # kapanan pencerenin işi izlenir
+        sayfa.locator("#bulkHide").click()
+    expect(sayfa.locator("#bulkProgress")).to_be_hidden()
+    sayfa.wait_for_timeout(200)
+    expect(kart).to_be_hidden()
+
+
+def _uyarilar(sayfa):
+    kayit = []
+    sayfa.on("dialog", lambda d: (kayit.append(d.message), d.dismiss()))
+    return kayit
+
+
+def _suren(sayfa, kimlik, **alanlar):
+    """Test sunucusunda işçi yok: süren iş gerektiğinde yanıtı burada verilir."""
+    sayfa.route(f"**/api/bulk/{kimlik}/resume", lambda r: r.fulfill(json={"ok": True}))
+    sayfa.route(f"**/api/bulk/{kimlik}", lambda r: r.fulfill(
+        json={"state": "running", "message": "sürüyor"} | alanlar))
+
+
+def test_duraklat_karti_getirir_surdurunce_yeniden_duraklatilabilir(sayfa):
+    tohum.kitap(slug="k")
+    kimlik = _is("k", state="running", message="Bölüm 8 / 20 hazırlanıyor…")
+    uyarilar = _uyarilar(sayfa)
+    _raf(sayfa)
+    _kitap_ac(sayfa, "k")
+    sayfa.locator("#bulkPause").click()
+    expect(sayfa.locator("#bulkProgressText")).to_have_text("Duraklatıldı, 7 / 20 bitti.")
+    expect(sayfa.locator("#bulkProgress")).to_be_hidden(timeout=8000)
+    expect(sayfa.locator("#isKartiMetin")).to_have_text("Duraklatıldı, 7 / 20 bitti.")
+    expect(sayfa.locator("#isSurdur")).to_have_text("Kalanı sürdür (13 bölüm)")
+    assert not uyarilar
+    _suren(sayfa, kimlik)
+    sayfa.locator("#isSurdur").click()
+    expect(sayfa.locator("#bulkProgressText")).to_have_text("sürüyor")
+    expect(sayfa.locator("#bulkPause")).to_be_enabled()
+
+
+@pytest.mark.parametrize("kapat", ["dugme", "escape"])
+def test_pencere_kapaliyken_duraklayan_isin_karti_kendiliginden_cikar(sayfa, kapat):
+    tohum.kitap(slug="k")
+    kimlik = _is("k", state="running", message="Bu bölüm bitince duraklatılacak…")
+    _raf(sayfa)
+    kart = _kitap_ac(sayfa, "k")
+    with sayfa.expect_response("**/api/book/k/job"):  # iş hâlâ sürüyor
+        sayfa.locator("#bulkHide").click() if kapat == "dugme" else sayfa.keyboard.press("Escape")
     expect(sayfa.locator("#bulkProgress")).to_be_hidden()
     expect(kart).to_be_hidden()
+    sayfa.request.post(f"{sayfa.taban}/api/bulk/{kimlik}/pause")  # süren bölüm bitti, iş durdu
+    expect(kart).to_be_visible()
+    expect(sayfa.locator("#bulkProgress")).to_be_hidden()
+
+
+@pytest.mark.parametrize("kod, pencere", [(502, "acik"), (502, "kapali"), (409, "acik")])
+def test_duraklatma_istegi_duserse_okura_soylenir(sayfa, kod, pencere):
+    """409 arıza değildir: iş bu arada bitmiştir, sonucu pencere gösterir."""
+    tohum.kitap(slug="k")
+    kimlik = _is("k", state="running", message="sürüyor")
+    tutulan = []
+    sayfa.route(f"**/api/bulk/{kimlik}/pause", lambda r: tutulan.append(r))
+    uyarilar = _uyarilar(sayfa)
+    _raf(sayfa)
+    _kitap_ac(sayfa, "k")
+    with sayfa.expect_request("**/pause"):
+        sayfa.locator("#bulkPause").click()
+    expect(sayfa.locator("#bulkPause")).to_be_disabled()
+    if pencere == "kapali":
+        sayfa.locator("#bulkHide").click()
+        expect(sayfa.locator("#bulkProgress")).to_be_hidden()
+    tutulan[0].fulfill(status=kod, body="")
+    sayfa.wait_for_timeout(500)
+    assert uyarilar == (["İş duraklatılamadı. Bağlantını kontrol edip tekrar dene."] if kod == 502 else [])
+    if pencere == "acik":
+        expect(sayfa.locator("#bulkPause")).to_be_enabled(enabled=kod == 502)
+
+
+def test_baslatilamayan_isin_penceresi_kapanir(sayfa):
+    tohum.kitap(slug="k")
+    _raf(sayfa)
+    _kitap_ac(sayfa, "k")
+    sayfa.route("**/api/book/k/bulk", lambda r: r.abort())
+    sayfa.locator("#bulkBtn").click()
+    sayfa.locator("#bulkStart").click()
+    expect(sayfa.locator("#bulkProgressText")).to_contain_text("Başlatılamadı")
+    expect(sayfa.locator("#bulkStop")).to_be_disabled()
+    expect(sayfa.locator("#bulkPause")).to_be_disabled()
+    sayfa.locator("#bulkHide").click()
+    expect(sayfa.locator("#bulkProgress")).to_be_hidden()
+
+
+def test_karttan_surdurulen_yeniden_ceviri_telefondaki_kopyayi_yeniler(sayfa):
+    """Pencere arka plana alınsa da: yoksa telefonda eski çeviri kalırdı."""
+    urller = tohum.kitap(slug="k", bolum_sayisi=2)
+    sonuclar = {urller[0]: {"durum": "tamam"}}
+    kimlik = _is("k", type="retranslate", count=2, done=1, translated=1, next_url=None,
+                 params={"urls": urller, "sonuclar": sonuclar})
+    _raf(sayfa)
+    expect(_kitap_ac(sayfa, "k")).to_be_visible()
+    _suren(sayfa, kimlik, params={"sonuclar": sonuclar})
+    sayfa.locator("#isSurdur").click()
+    sayfa.locator("#bulkHide").click()
+    _suren(sayfa, kimlik, params={"sonuclar": sonuclar | {urller[1]: {"durum": "tamam"}}})
+    js_bekle(sayfa, f"""async () => {{ const c = await caches.open('novellink-data');
+        return !!(await c.match('/api/chapter?' + new URLSearchParams({{ url: '{urller[1]}' }}))); }}""")
+
+
+def test_arka_plana_alinan_is_donuste_pencere_acmaz_durunca_karti_cikar(sayfa):
+    tohum.kitap(slug="k")
+    kimlik = _is("k", state="running", message="sürüyor")
+    _raf(sayfa)
+    _kitap_ac(sayfa, "k")
+    sayfa.locator("#bulkHide").click()
+    sayfa.evaluate("import('/js/gezinme.js').then((m) => { m.navigate({ view: 'library' }); })")
+    expect(sayfa.locator("#bookTitle")).to_be_hidden()
+    sayfa.wait_for_timeout(3000)  # kapanışta başlayan izleme sayfadan çıkınca bitsin: dönüş yenisini başlatmalı
+    kart = _kitap_ac(sayfa, "k")
+    expect(sayfa.locator("#bulkProgress")).to_be_hidden()
+    sayfa.request.post(f"{sayfa.taban}/api/bulk/{kimlik}/pause")
+    expect(kart).to_be_visible()

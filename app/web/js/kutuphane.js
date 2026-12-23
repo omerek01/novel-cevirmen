@@ -328,7 +328,7 @@ export async function renderLibrary() {
 }
 
 // Rozeti sırta uygula; iş sürüyorsa true döner (anketin devam sinyali).
-// Yalnız süren işin ilerlemesi, limitte bekleyen iş ve dikkat isteyen hata görünür. Biten iş rozet
+// Yalnız süren işin ilerlemesi, bekleyen iş ve dikkat isteyen hata görünür. Biten iş rozet
 // bırakmaz (bölümler zaten hazır); DURDURULAN da bırakmaz — kullanıcının kendi
 // kararıdır, dikkat istemez (QA bulgusu: DURDURULDU rafta asılı kalıyordu).
 export function applyJobBadge(spine, job) {
@@ -378,7 +378,9 @@ export function isRecentJob(job) {
 
 export function jobBadgeText(job) {
   if (job.state === "running") return `${job.done}/${job.total} · DEVAM ET`;
-  if (job.state === "paused") return `${job.done}/${job.total} · LİMİT`;
+  // Okurun duraklattığı iş de `paused`; limitten yalnız iletisiyle ayrılır (jobs._duraklat).
+  if (job.state === "paused")
+    return `${job.done}/${job.total} · ${(job.message || "").startsWith("Duraklatıldı") ? "BEKLİYOR" : "LİMİT"}`;
   return "! HATA"; // applyJobBadge yalnız running/error/paused gösterir
 }
 

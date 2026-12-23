@@ -67,4 +67,6 @@ test("raf rozeti: limit bekleyen iş günler sonra da görünür, eski hata gör
   const r = rozet({ ...is, state: "paused" });
   assert.deepEqual([r.hidden, r.textContent, r.dataset.state], [false, "7/20 · LİMİT", "paused"]);
   assert.equal(rozet({ ...is, state: "error" }).hidden, true);
+  const okurun = rozet({ ...is, state: "paused", message: "Duraklatıldı, 7 / 20 bitti." });
+  assert.equal(okurun.textContent, "7/20 · BEKLİYOR");
 });

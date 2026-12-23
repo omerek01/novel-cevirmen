@@ -15,6 +15,7 @@ import { bookKind, fetchBookJob, fetchBooks, isRecentJob, spineColor } from "./k
 import { chapterListPrev, pickNextTarget } from "./okuyucu.js";
 import { el, escapeHtml, isSyntheticSlug, markSegment } from "./temel.js";
 import { openKitapProfili, profilRozeti } from "./kitap-profili.js";
+import { yenidenCeviriyiIzle } from "./terim-paneli.js";
 
 export let bulkPollTimer = null;
 
@@ -291,12 +292,30 @@ export let bulkDismissedJobId = null;
 export let bulkActiveJobId = null;
 export let bulkDoneTimer = null;
 
-export function hideBulkToBackground(jobId) {
-  bulkDismissedJobId = jobId;
-  bulkActiveJobId = null;
+// Pencere kapalıyken de iş izlenir: duraklayan ya da hata veren işin kartı okur sayfadayken çıksın.
+async function kartiBekle(slug) {
   clearTimeout(bulkPollTimer);
-  clearTimeout(bulkDoneTimer);
-  diyalogKapat("bulkProgress");
+  const job = await fetchBookJob(slug);
+  if (slug !== durum.currentBookSlug || views.book.hidden || diyalogAcikMi("bulkProgress")) return;
+  if (job && job.state !== "running") return isKartiCiz(job, slug);
+  bulkPollTimer = setTimeout(() => kartiBekle(slug), 2500);
+}
+
+function bulkDugmeleri(jobId) {
+  const dur = el("bulkPause");
+  el("bulkStop").disabled = dur.disabled = false;
+  el("bulkStop").onclick = () => {
+    fetch(`/api/bulk/${jobId}/stop`, { method: "POST" }).catch(() => {});
+  };
+  dur.onclick = async () => {
+    dur.disabled = true; // istek ulaştıysa kapalı kalır: iş bölüm bitince duracak
+    try {
+      const res = await fetch(`/api/bulk/${jobId}/pause`, { method: "POST" });
+      if (res.ok || res.status === 409) return; // 409: iş bu arada bitti, anket sonucu gösterir
+    } catch { /* aşağıda söylenir */ }
+    if (bulkActiveJobId === jobId) dur.disabled = false; // değilse düğme artık başka işin
+    window.alert("İş duraklatılamadı. Bağlantını kontrol edip tekrar dene.");
+  };
 }
 
 export async function startBulk(count) {
@@ -324,7 +343,7 @@ export async function startBulk(count) {
   if (!url) return;
 
   el("bulkProgressText").textContent = "Başlatılıyor…";
-  el("bulkStop").disabled = false;
+  el("bulkStop").disabled = el("bulkPause").disabled = true; // iş kimliği gelince açılır
   diyalogAc("bulkProgress");
 
   let jobId;
@@ -342,22 +361,15 @@ export async function startBulk(count) {
   }
   bulkDismissedJobId = null; // kullanıcı ekranı bilerek açtı
   el("isKarti").hidden = true; // yeni iş, kartta bekleyen eski işin yerini aldı
-  el("bulkStop").onclick = () => {
-    fetch(`/api/bulk/${jobId}/stop`, { method: "POST" }).catch(() => {});
-  };
-  el("bulkHide").onclick = () => hideBulkToBackground(jobId);
+  bulkDugmeleri(jobId);
   pollBulk(jobId);
 }
 
 // Var olan işin ilerleme/durdurma ekranını aç ve anketini başlat.
 export function openBulkProgress(job) {
   el("bulkProgressText").textContent = job.message || "Hazırlanıyor…";
-  el("bulkStop").disabled = false;
   diyalogAc("bulkProgress");
-  el("bulkStop").onclick = () => {
-    fetch(`/api/bulk/${job.id}/stop`, { method: "POST" }).catch(() => {});
-  };
-  el("bulkHide").onclick = () => hideBulkToBackground(job.id);
+  bulkDugmeleri(job.id);
   pollBulk(job.id);
 }
 
@@ -366,11 +378,11 @@ export async function discoverBulkJob(slug) {
   if (!job || slug !== durum.currentBookSlug || views.book.hidden) return;
   isKartiCiz(job, slug);
   if (job.state !== "running") return;
-  if (job.id === bulkDismissedJobId) return; // arka plana atıldı, kendiliğinden açılma
+  if (job.id === bulkDismissedJobId) return kartiBekle(slug); // arka plana atıldı, kendiliğinden açılma
   openBulkProgress(job);
 }
 
-// Limitte bekleyen ya da hata veren iş: okur sürdürür ya da bırakır.
+// Duraklatılan, limitte bekleyen ya da hata veren iş: okur sürdürür ya da bırakır.
 function isKartiCiz(job, slug) {
   const kart = el("isKarti");
   kart.hidden = !(job.state === "paused" || (job.state === "error" && isRecentJob(job)));
@@ -399,6 +411,7 @@ function isKartiCiz(job, slug) {
     istek("resume", "İş sürdürülemedi. Bağlantını kontrol et; bu kitapta başka bir iş sürüyor olabilir.", () => {
       bulkDismissedJobId = null;
       openBulkProgress({ id: job.id, message: "Sürdürülüyor…" });
+      if (job.type === "retranslate") yenidenCeviriyiIzle(job.id); // telefondaki kopyalar da yenilensin
     });
   vazgec.onclick = () => istek("stop", "İş bırakılamadı. Bağlantını kontrol edip tekrar dene.");
 }
@@ -427,7 +440,7 @@ export function pollBulk(jobId) {
     if (s.state === "running") {
       bulkPollTimer = setTimeout(tick, 1500);
     } else {
-      el("bulkStop").disabled = true;
+      el("bulkStop").disabled = el("bulkPause").disabled = true;
       // Bitiş geri çağrısı sahipli: 2.5 sn içinde kullanıcı ekranı kapatır,
       // başka iş açar veya başka görünüme geçerse ekranla oynamaz, gezinmeyi
       // gasp etmez (openBook yalnız hâlâ o kitabın sayfası açıksa çalışır).
@@ -656,6 +669,17 @@ export function kur() {
     }
     el("bulkCount").value = "10";
     diyalogAc("bulkModal");
+  });
+  el("bulkHide").addEventListener("click", () => {
+    bulkDismissedJobId = bulkActiveJobId;
+    diyalogKapat("bulkProgress");
+  });
+  // Düğme, Escape ya da perde: okur pencereyi kapattı, iş sunucuda sürüyor.
+  el("bulkProgress").addEventListener("close", () => {
+    if (!bulkActiveJobId) return; // biten işin anketi kapattı
+    bulkActiveJobId = null;
+    clearTimeout(bulkDoneTimer);
+    kartiBekle(durum.currentBookSlug);
   });
   el("bulkCancel").addEventListener("click", () => {
     diyalogKapat("bulkModal");

@@ -795,9 +795,19 @@ def bulk_stop(job_id: str) -> dict:
     return {"ok": jobs.stop(job_id)}
 
 
+@app.post("/api/bulk/{job_id}/pause")
+def bulk_pause(job_id: str) -> dict:
+    """Süren işi, çevrilmekte olan bölüm bitince duraklat."""
+    if jobs.get_status(job_id) is None:
+        raise HTTPException(status_code=404, detail="İş bulunamadı.")
+    if not jobs.pause(job_id):
+        raise HTTPException(status_code=409, detail="İş duraklatılamıyor.")
+    return {"ok": True}
+
+
 @app.post("/api/bulk/{job_id}/resume")
 def bulk_resume(job_id: str) -> dict:
-    """Limitte bekleyen ya da hata veren işi kaldığı yerden sürdür."""
+    """Duraklatılan, limitte bekleyen ya da hata veren işi kaldığı yerden sürdür."""
     if jobs.get_status(job_id) is None:
         raise HTTPException(status_code=404, detail="İş bulunamadı.")
     if not jobs.resume(job_id, API_KEY):

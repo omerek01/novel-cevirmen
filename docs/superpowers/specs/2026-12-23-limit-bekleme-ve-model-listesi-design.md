@@ -21,7 +21,12 @@ ve kimlikler testlerle kod arasında ortaktır.
   `message` hem `done/total` sayısını hem sağlayıcının metnini taşır. `done`, `translated`, `next_url`, `params` korunur.
 - Yeniden çeviride limite takılan bölüm `sonuclar`a hata diye YAZILMAZ, `done` ilerlemez.
 - Sunucu yeniden başlayınca `paused` iş kendiliğinden sürmez (`resume_running` yalnız `running` sürdürür).
-- `get_book_job`: süren iş > `error` ve `paused` > gerisi. Her tür yine en son kaydıyla temsil edilir.
+- `get_book_job`: süren iş > `paused` ve son 24 saatin `error`u > gerisi. Her tür yine en son kaydıyla temsil edilir.
+- `jobs.pause(job_id) -> bool` (okurun "Duraklat"ı): süren iş, çevrilmekte olan bölüm bitince `paused` olur; o ana dek
+  `running` kalır. Model beklemesinde ya da işçi ölmüşse hemen. `paused` işte True, öteki durumlarda ve iş yoksa False.
+  `stop` duraklatmadan üstündür; bölüm bitmeden gelen `resume` duraklatmayı kaldırır.
+- Uç: `POST /api/bulk/{job_id}/pause` → 200 `{"ok": true}`; iş yoksa 404; süren iş değilse 409.
+- Budama, kitapta türünün en son işi olan `paused` kaydı silmez.
 - `jobs.resume(job_id, api_key) -> bool`: `paused` ya da `error` iş kaldığı bölümden sürer, `running` olur, True.
   Zaten süren işte True (ikinci işçi açılmaz). Aynı kitapta aynı türde BAŞKA iş sürüyorsa, iş `done`/`stopped` ise ya da
   yoksa False.
@@ -30,12 +35,14 @@ ve kimlikler testlerle kod arasında ortaktır.
 
 ## 3. Ekran
 
-- Raf rozeti: `paused` → `7/20 · LİMİT`, `data-state="paused"`. 24 saat sınırı `paused` işe uygulanmaz.
+- Raf rozeti: `paused` → limitte `7/20 · LİMİT`, okur duraklattıysa `7/20 · BEKLİYOR`; `data-state="paused"`. 24 saat sınırı `paused` işe uygulanmaz.
 - Kitap sayfasında kart: `#isKarti` (gizliyken `hidden`), metin `#isKartiMetin`, düğmeler `#isSurdur`, `#isVazgec`.
   Görünür: kitabın işi `paused` ya da son 24 saatte `error` ise. Metin işin `message` alanıdır. `#isSurdur` yazısı kalan
   sayıyı söyler: `Kalanı sürdür (13 bölüm)`. Dokununca `resume` çağrılır ve bugünkü ilerleme penceresi açılır.
   `#isVazgec` (`Vazgeç`) `stop` çağırır ve kartı kapatır. İstek düşerse kart kalır, okura söylenir.
 - Başka kitabın kartı ekranda kalmaz.
+- İlerleme penceresi kapalıyken iş durursa kart, okur kitap sayfasındaysa kendiliğinden çıkar. Karttan sürdürülen
+  yeniden çeviride biten bölümlerin telefondaki kopyası da yenilenir.
 - `resume` isteği düşerse ya da 409 dönerse ilerleme penceresi açılmaz, kart kalır, okura söylenir.
 
 ## 4. Önden çeviri

@@ -34,7 +34,7 @@ BULK_GECICI_BEKLEME = (30.0, 90.0)  # denemeler arası bekleme, sırayla
 
 
 def _bekle(job_id: str, saniye: float) -> bool:
-    """Durdurmaya duyarlı bekleme. False dönerse kullanıcı işi durdurmuştur.
+    """Durdurma ve duraklatmaya duyarlı bekleme. False dönerse okur araya girmiştir.
 
     Bekleme PARÇALI: tek bir uzun uyku olsaydı "DURDUR" düğmesi dakikalarca
     cevapsız kalırdı. Adım `time.sleep` sahtelense bile azalır (testler uyku
@@ -42,12 +42,12 @@ def _bekle(job_id: str, saniye: float) -> bool:
     """
     kalan = saniye
     while kalan > 0:
-        if _should_stop(job_id):
+        if _should_stop(job_id) or _duraklatma_istendi(job_id):
             return False
         adim = min(1.0, kalan)
         time.sleep(adim)
         kalan -= adim
-    return not _should_stop(job_id)
+    return not (_should_stop(job_id) or _duraklatma_istendi(job_id))
 
 
 def _connect() -> sqlite3.Connection:
@@ -92,8 +92,8 @@ _COLS = (
 
 
 def _public(job: dict) -> dict:
-    """İç durdurma bayrağını gizleyip eski `total` API alanını korur."""
-    out = {k: v for k, v in job.items() if k != "stop"}
+    """İç durdurma ve duraklatma bayraklarını gizleyip eski `total` API alanını korur."""
+    out = {k: v for k, v in job.items() if k not in ("stop", "pause")}
     out["total"] = out.get("count", 0)
     return out
 
@@ -190,6 +190,24 @@ def _should_stop(job_id: str) -> bool:
         return bool(job and (job.get("stop") or job.get("state") == "stopped"))
 
 
+def _duraklatma_istendi(job_id: str) -> bool:
+    with _LOCK:
+        job = _JOBS.get(job_id)
+        return bool(job and job.get("pause") and not job.get("stop"))
+
+
+def _duraklat(job_id: str) -> bool:
+    """Bölüm arasında çağrılır: okur istediyse işi `paused` yapar. Karar ve yazım tek kilit altında;
+    ayrılsa araya giren "sürdür" kaybolurdu."""
+    with _LOCK:
+        if not _duraklatma_istendi(job_id):
+            return False
+        job = _JOBS[job_id]
+        _set(job_id, state="paused", pause=False, updated_at=time.time(),
+             message=f"Duraklatıldı, {job['done']} / {job['count']} bitti.")
+    return True
+
+
 def get_status(job_id: str) -> dict | None:
     with _LOCK:
         job = _JOBS.get(job_id)
@@ -206,7 +224,7 @@ def get_book_job(slug: str, job_type: str | None = None) -> dict | None:
     """Kitabın dikkat gerektiren işini döndürür (rozet bu sırayla seçer).
 
     Kural İKİ AŞAMALI: önce her TİP kendi EN SON kaydıyla temsil edilir, sonra
-    tipler arasında dikkat önceliği uygulanır (çalışan iş > hata > gerisi).
+    tipler arasında dikkat önceliği uygulanır (çalışan iş > bekleyen iş, yeni hata > gerisi).
 
     E-5: tip-farkındalık böylece korunur — gece check-updates işinin 'done'
     kaydı, yarım bulk HATASININ rozetini sökmez.
@@ -232,10 +250,12 @@ def get_book_job(slug: str, job_type: str | None = None) -> dict | None:
             "AND updated_at = (SELECT MAX(j2.updated_at) FROM jobs j2 "
             "  WHERE j2.slug = jobs.slug "
             "    AND COALESCE(j2.type, 'bulk') = COALESCE(jobs.type, 'bulk')) "
-            # 2. aşama: kalanlar arasında dikkat önceliği.
-            "ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'error' THEN 1 WHEN 'paused' THEN 1 ELSE 2 END, "
-            "updated_at DESC LIMIT 1",
-            args,
+            # 2. aşama: kalanlar arasında dikkat önceliği. Ekran 24 saatten eski hatayı
+            # göstermez (`isRecentJob`); öne geçseydi bekleyen işi örterdi.
+            "ORDER BY CASE WHEN state = 'running' THEN 0 "
+            "WHEN state = 'paused' OR (state = 'error' AND updated_at > ?) THEN 1 "
+            "WHEN state = 'error' THEN 2 ELSE 3 END, updated_at DESC LIMIT 1",
+            [*args, time.time() - 86400],
         ).fetchone()
     finally:
         conn.close()
@@ -271,13 +291,30 @@ def stop(job_id: str) -> bool:
     return True
 
 
+def pause(job_id: str) -> bool:
+    """Süren işi, çevrilmekte olan bölüm bitince duraklatır; `resume` kaldığı yerden sürdürür."""
+    with _LOCK:
+        job = _JOBS.get(job_id) or _load(job_id)
+        if job is None or job["state"] not in ("running", "paused"):
+            return False
+        _JOBS[job_id] = job
+        if job["state"] == "running":
+            # shortcut: istek yalnız bellekte; o bölüm bitmeden sunucu yeniden başlarsa iş sürer.
+            _set(job_id, pause=True, message="Bu bölüm bitince duraklatılacak…", updated_at=time.time())
+            isci = _THREADS.get(job_id)
+            if isci is None or not isci.is_alive():
+                _duraklat(job_id)  # işçi ölmüş: isteği uygulayacak kimse yok
+    return True
+
+
 def resume(job_id: str, api_key: str | None) -> bool:
-    """Limitte bekleyen ya da hata veren işi kaldığı bölümden sürdürür."""
+    """Duraklatılan, limitte bekleyen ya da hata veren işi kaldığı bölümden sürdürür."""
     with _LOCK:
         job = _JOBS.get(job_id) or _load(job_id)
         if job is None:
             return False
         _JOBS[job_id] = job
+        job["pause"] = False
         if job["state"] == "running":
             _start_thread(job_id, api_key)
             return True
@@ -347,7 +384,12 @@ def _prune() -> None:
         if excess:
             conn.execute(
                 "DELETE FROM jobs WHERE id IN ("
-                "SELECT id FROM jobs WHERE state != 'running' ORDER BY updated_at LIMIT ?)",
+                "SELECT id FROM jobs WHERE state != 'running' "
+                # Sürdürülmeyi bekleyen iş kalır; yerini yeni işe bırakan ötekiler gibi budanır.
+                "AND NOT (state = 'paused' AND updated_at = (SELECT MAX(j2.updated_at) FROM jobs j2 "
+                "  WHERE j2.slug = jobs.slug "
+                "    AND COALESCE(j2.type, 'bulk') = COALESCE(jobs.type, 'bulk'))) "
+                "ORDER BY updated_at LIMIT ?)",
                 (excess,),
             )
             conn.commit()
@@ -487,6 +529,8 @@ def _run_bulk(job_id: str, api_key: str | None) -> None:
                 updated_at=time.time(),
             )
             return
+        if _duraklat(job_id):
+            return
         _set(
             job_id,
             message=f"Bölüm {done + 1} / {total} hazırlanıyor…",
@@ -530,6 +574,10 @@ def _run_bulk(job_id: str, api_key: str | None) -> None:
                     done=done, translated=translated, updated_at=time.time(),
                 )
                 if not _bekle(job_id, bekleme):
+                    if _duraklat(job_id):
+                        return
+                    if not _should_stop(job_id):
+                        continue  # duraklatmadan bu arada vazgeçildi
                     _set(
                         job_id, state="stopped",
                         message=f"Durduruldu. {translated} yeni bölüm çevrildi.",
@@ -651,6 +699,8 @@ def _run_retranslate(job_id: str, api_key: str | None) -> None:
         if _should_stop(job_id):
             durdu()
             return
+        if _duraklat(job_id):
+            return
         url = urls[done]
         _set(
             job_id, message=f"Bölüm {done + 1} / {len(urls)} yeniden çevriliyor…",
@@ -685,6 +735,10 @@ def _run_retranslate(job_id: str, api_key: str | None) -> None:
                     updated_at=time.time(),
                 )
                 if not _bekle(job_id, bekleme):
+                    if _duraklat(job_id):
+                        return
+                    if not _should_stop(job_id):
+                        continue  # duraklatmadan bu arada vazgeçildi
                     durdu()
                     return
                 continue

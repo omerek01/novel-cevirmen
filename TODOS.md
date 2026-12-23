@@ -2,8 +2,7 @@
 
 ## Kalan / sıradaki
 
-- [ ] İnteraktif "duraklat" düğmesi: okur işi kendisi duraklatıp sonra sürdürebilsin. `paused` durumu ve
-      `jobs.resume` var (2026-12-23, limit için); eksik olan yalnız düğme. Şu an `stop` kalıcı biter.
+Seçilmedi; sırayı kullanıcı belirler.
 
 ## Sözlükte GERİ AL'ın kalan açıkları (2026-12-23, Denetçi; hepsi denendi)
 
@@ -29,6 +28,9 @@ Fazdan bilinçli ERTELENENLER (inceleme kararlarıyla):
 - [ ] Okuma geçmişi listesi UI (reading_log'un doğal ekranı)
 - [ ] Ayarlarda "sistem" bloğu (son kontrol, bekleyen işler, cache boyutu)
 - [ ] library/glossary bağlantılarını `db.connect()`'e taşı (WAL/busy_timeout tutarlılığı)
+      Birlikte bakılacak: yepyeni veritabanında eşzamanlı ilk bağlantılar `PRAGMA journal_mode=WAL` satırında
+      `database is locked` alıyor (4 bağlantıyla 300 denemede 197; WAL'e geçmiş veritabanında 0). `test_sozluk_kapi`
+      2026-12-23'te bir kez bundan düştü.
 - [ ] Bölüm-bazlı has_new takibi (discovered_at/read_at)
 - [ ] Tek "İçe Aktar" kapısı UI (otomatik tür algılama — Yaklaşım C)
 

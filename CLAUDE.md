@@ -28,7 +28,9 @@ satma/yayınlama yok (yasal gri alan). Tasarım gerekçesi: `TASARIM.md`.
   gelir (uygulamada "hesaplanıyor…" yazar, kaybolmaz); 5 sn'lik varsayılan sınır testleri boş yere düşürüyordu. Sınır
   45 sn, tıklama 60 sn yapıldı (`tests/tarayici/conftest.py`, 2026-12-23; dört test yük altında 24/24 geçti). Artık
   "zaten düşüyor" denmez: düşen test gerçek hata sayılır, nedeni bulunur.
-- Sıradaki iş `TODOS.md` "Kalan / sıradaki" başlığında: toplu çeviriyi okurun kendisinin duraklatıp sürdüreceği düğme.
+- Açık işler `TODOS.md` dosyasında; sıradakini kullanıcı seçer.
+- Kullanıcı 2026-12-23'te listeden kendisi çıkardı, yeniden önerilmez: sesli okuma, bölüm sonu anlama soruları, giriş
+  koruması (parola), bölüm baştan çevrilince paragraf düzeltmelerinin korunması.
 - Vertex modelleri ayar listelerinde gizli (Google Cloud hesabı kapandı, 2026-12-11); kayıtlıysa görünür ve çalışmayı dener.
 - Shadow Slave sözlük kararı (kullanıcı, 2026-12-22): "Hollow" yer adları **Oyuk** ile çevrilir (Birinci Kaburga
   Oyuğu, Birinci Kaburga Oyukları, Oyuk Dağı, Büyük Oyuk); "Çukur" kullanılmaz. Princes of War = Savaş Prensleri,
@@ -1200,6 +1202,10 @@ dakikalarca cevapsız kalırdı.
 **Abonelik limiti işi `paused` yapar** (2026-12-23, `translate.LimitDoldu`): limit saatler sonra açılır,
 beklemek ve yeniden denemek boşunadır. İş hemen durur, ilerlemesi kalır; kitap sayfasındaki kart sebebi ve
 "Kalanı sürdür"ü gösterir (`jobs.resume`). Hata veren iş de aynı karttan sürer. Kendiliğinden sürmez.
+**Okur da duraklatabilir** (2026-12-23, ilerleme penceresinde "Duraklat", `jobs.pause`): süren bölüm bitince iş
+`paused` olur, aynı karttan sürer. O bölüm bitene dek durum `running` kalır; hemen `paused` yazılsaydı çabuk
+sürdürülen işte iki işçi yarışırdı. Rafta "BEKLİYOR" yazar, limitteki işte "LİMİT". `Durdur` hâlâ kalıcı bitirir.
+Pencere kapalıyken işi `kitap.js` `kartiBekle` izler.
 Davranış sözleşmesi: `docs/superpowers/specs/2026-12-23-limit-bekleme-ve-model-listesi-design.md`.
 
 **Raf rozetini seçen kural İKİ AŞAMALIDIR** (`get_book_job`, 2026-09-10): önce her TİP

@@ -1303,6 +1303,11 @@ export async function yenidenCevir(slug, urls, kutu) {
     bildir("Yeniden çeviri başlatılamadı: " + err.message);
     return;
   }
+  return yenidenCeviriyiIzle(isId, kutu);
+}
+
+/* `kutu`: sonuçların yazıldığı panel; kitap sayfasındaki karttan sürdürülen işte yoktur. */
+export async function yenidenCeviriyiIzle(isId, kutu) {
   let ilerleme = kutu && kutu.querySelector(".terim-is-durum");
   if (kutu && !ilerleme) {
     ilerleme = document.createElement("p");
