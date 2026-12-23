@@ -950,7 +950,7 @@ def delete_book_glossary(
     spoiler: bool = Query(False),
 ) -> dict:
     # `silinen` GERİ ALMA içindir: okuyucu onu içe aktarma ucuyla (dosya
-    # stratejisi) geri yazar; koşul, köken ve kimlik kaybolmaz. Terim yoksa null.
+    # stratejisi) geri yazar; koşul, köken, kimlik ve ekler kaybolmaz. Terim yoksa null.
     try:
         silinen = glossary.delete_term(slug, source, taban_surum=taban_surum)
     except glossary.SurumCakismasi as exc:

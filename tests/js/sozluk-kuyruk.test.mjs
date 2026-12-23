@@ -226,6 +226,29 @@ test("TEK UÇUŞ: eşzamanlı boşaltma aynı işlemi iki kez göndermez", async
   assert.equal(cagri, 1);
 });
 
+test("uçuştaki silmeyi bekleyip eklenen GERİ AL kuyrukta kalmaz, hemen gider", async () => {
+  const giden = [];
+  let bitti;
+  const silindi = new Promise((coz) => (bitti = coz));
+  const k = kuyrukOlustur({
+    depo: bellekDepo(),
+    gonder: async (op) => {
+      giden.push(op.tur);
+      await bekle();
+      k.bosalt(); // gönderim sürerken gelen çağrı aynı işlemi ikinci kez göndermesin
+      return tamam();
+    },
+    olay: (ad) => ad === "gonderildi" && bitti(),
+  });
+  k.ekle("kitap", "Great", { tur: "sil" });
+  k.bosalt();
+  await silindi; // tur son bakışını yaptı, henüz kapanmadı
+  k.ekle("kitap", "Great", { tur: "geri", kayit: { source: "Great" } });
+  await k.bosalt();
+  assert.deepEqual(giden, ["sil", "geri"]);
+  assert.deepEqual(k.islemler(), []);
+});
+
 test("eski kuyruk biçimi göç eder ve eski anahtar silinir", () => {
   const depo = bellekDepo();
   depo.m.set(ESKI_KUYRUK_ANAHTARI, JSON.stringify({ kitap: { Kaan: "Kaan", Eski: null } }));

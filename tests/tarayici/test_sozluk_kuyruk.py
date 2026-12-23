@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from playwright.sync_api import expect
 
 import tohum
@@ -158,3 +159,22 @@ def test_silme_geri_alinir_kosul_ve_koken_korunur(sayfa):
     satir = {r["source"]: r for r in glossary.get_glossary_rows(SLUG)}["Great"]
     assert satir["origin"] == "auto" and satir["first_chapter"] == 2
     expect(sayfa.locator("#glossList .gloss-row")).to_have_count(1)
+
+
+@pytest.mark.parametrize("gecici_hata", [False, True])
+def test_silme_yaniti_beklenmeden_basilan_geri_al_sunucuya_ulasir(sayfa, gecici_hata):
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Saint": "Aziz"})
+    _sozluge_git(sayfa)
+    ucusta = []
+    sayfa.route("**/glossary?source=*", lambda istek: ucusta.append(istek), times=1)
+    sayfa.locator("#glossList .gloss-row").first.click()
+    with sayfa.expect_request("**/glossary?source=*"):
+        sayfa.locator("#terimSil").click()
+    sayfa.locator("#bildirim .bildirim-eylem").click()
+    with sayfa.expect_response("**/glossary/import", timeout=15000):
+        if gecici_hata:
+            ucusta[0].fulfill(status=503, body="{}")  # kuyruk silmeyi birkaç saniye sonra yineler
+        else:
+            ucusta[0].continue_()
+    assert _sunucu_terimleri(sayfa) == {"Saint": "Aziz"}

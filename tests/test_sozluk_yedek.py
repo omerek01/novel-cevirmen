@@ -75,16 +75,20 @@ def test_bos_veritabanina_geri_yukleme_kosul_ve_kokeni_korur(tmp_path, monkeypat
 def test_mevcut_stratejisi_kayitli_terimi_ezmez():
     glossary.set_term(KITAP, "Great", "Büyük")
     sonuc = glossary.ice_aktar(
-        KITAP, [{"source": "Great", "target": "Ulu", "kosul": "rütbe"}], "mevcut"
+        KITAP, [{"source": "Great", "target": "Ulu", "kosul": "rütbe", "yasaklar": ["Yüce"]}], "mevcut"
     )
     assert sonuc["atlanan"] == 1 and sonuc["eklenen"] == 0
     assert glossary.get_glossary(KITAP)["Great"] == "Büyük"
-    assert glossary.get_kosullar(KITAP) == {}
+    assert glossary.get_kosullar(KITAP) == {} and glossary.yasaklar(KITAP) == {}
 
 
 def test_dosya_stratejisi_verilen_alanlari_yazar_verilmeyenleri_korur():
     glossary.set_term(KITAP, "Great", "Büyük")
     glossary.set_kosul(KITAP, "Great", "eski koşul")
+    glossary.anlamlari_yaz(KITAP, "Great", [{"target": "Harika", "kosul": "ünlem"}])
+    glossary.yazim_ekle(KITAP, "Great", "Grate")
+    glossary.yasaklari_yaz(KITAP, "Great", ["Yüce"])
+    ekler = glossary.ekler(KITAP), glossary.yasaklar(KITAP)
     glossary.merge_terms(KITAP, {"Saint": "Aziz"}, "auto", 9, {"Saint": "Aziz geldi."})
 
     sonuc = glossary.ice_aktar(KITAP, [
@@ -96,6 +100,7 @@ def test_dosya_stratejisi_verilen_alanlari_yazar_verilmeyenleri_korur():
     satir = _satirlar()
     assert satir["Great"]["target"] == "Ulu"
     assert satir["Great"]["kosul"] == "eski koşul"
+    assert (glossary.ekler(KITAP), glossary.yasaklar(KITAP)) == ekler  # yedek dosyası ek taşımaz
     assert satir["Saint"]["kaynak_cumle"] is None
     assert satir["Saint"]["first_chapter"] == 9
 
@@ -121,9 +126,14 @@ def test_gecersiz_kayit_atlanir_sayilir_digerleri_yazilir():
         {"source": 42, "target": "sayı"},
         "düz metin",
         {"source": "Kaan", "first_chapter": "yedi"},
-        {"source": "Mira", "target": "Mira"},
+        {"source": "Kaan", "yazimlar": "Kaân"},
+        {"source": "Kaan", "yasaklar": [5]},
+        {"source": "Kaan", "anlamlar": ["metin"]},
+        {"source": "Kaan", "anlamlar": [{"target": "Han", "kosul": ""}]},
+        {"source": "Kaan", "anlamlar": [{"target": "Han", "kosul": "unvan", "ilk_bolum": 2**70}]},
+        {"source": "Mira", "target": "Mira", "yazimlar": [" ", "-"], "anlamlar": None},
     ], "mevcut")
-    assert sonuc["gecersiz"] == 4
+    assert sonuc["gecersiz"] == 9 and glossary.ekler(KITAP) == {}
     assert sonuc["eklenen"] == 1
     assert glossary.get_glossary(KITAP) == {"Mira": "Mira"}
 

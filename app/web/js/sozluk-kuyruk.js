@@ -348,9 +348,14 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
      aynı işlem iki kez gönderilmez. */
   function bosalt() {
     if (!ucusVaadi) {
-      ucusVaadi = tekTur().finally(() => {
-        ucusVaadi = null;
-      });
+      ucusVaadi = tekTur()
+        .finally(() => {
+          ucusVaadi = null;
+        })
+        // Turun son bakışından sonra, kapanmadan eklenen işlem (uçuştaki silmenin GERİ AL'ı) beklemesin.
+        .then((sonuc) =>
+          !sonuc.yenidenDenenecek && oku().islemler.some((o) => o.durum === "bekliyor") ? bosalt() : sonuc
+        );
     }
     return ucusVaadi;
   }

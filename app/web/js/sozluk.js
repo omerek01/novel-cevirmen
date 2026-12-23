@@ -460,7 +460,7 @@ export function deleteTerm(slug, source, tabanSurum) {
 
 /* Silme + GERİ AL bildirimi. Geri almanın üç hâli var:
      * silme henüz gönderilmedi  -> işlemden vazgeçilir, sunucuya hiçbir şey gitmez
-     * silme uçuşta              -> bitmesi beklenir, sonra kayıt geri yazılır
+     * silme uçuşta              -> sunucuya ulaşması beklenir, sonra kayıt geri yazılır
      * silme gönderildi          -> sunucunun döndürdüğü TAM satır geri yazılır
    `geriAlindi`: ekranı eski hâline getiren geri çağrı (satırı geri koymak vb.). */
 export function terimiSilGeriAlinabilir(slug, source, { geriAlindi = () => {}, tabanSurum } = {}) {
@@ -479,11 +479,13 @@ async function silmeyiGeriAl(slug, source, id, geriAlindi) {
     bildir(`${source} geri alındı.`);
     return;
   }
+  bildir(`${source} geri alınıyor…`);
   if (bekliyor) {
-    // Uçuşta: gönderimin sonucu (sunucunun döndürdüğü satır) gelene kadar bekle.
+    // Uçuşta: gönderimin sonucu (sunucunun döndürdüğü satır) gelene kadar bekle. Geçici hatada
+    // ("bekliyor") beklemek sürer: kuyruk silmeyi yineler, bırakılırsa terim yine silinirdi.
     await new Promise((coz) => {
       const birak = kuyrukDinle((ad, veri) => {
-        if (veri && veri.islem && veri.islem.id === id && ad !== "eklendi") {
+        if (veri?.islem?.id === id && (ad === "gonderildi" || ad === "hata")) {
           birak();
           coz();
         }
@@ -499,7 +501,6 @@ async function silmeyiGeriAl(slug, source, id, geriAlindi) {
   geriAlindi();
   refreshGlossPendingUi();
   flushGlossQueue();
-  bildir(`${source} geri alınıyor…`);
 }
 
 /* Aynı görev içinde birden çok satır kurulurken (künyede 10 terim) tazelemeyi

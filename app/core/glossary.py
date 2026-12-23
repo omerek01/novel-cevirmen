@@ -1046,6 +1046,17 @@ def _yedek_kaydi(ham) -> dict | None:
     kimlik = ham.get("kimlik")
     if isinstance(kimlik, str) and re.fullmatch(r"[0-9a-f]{8,32}", kimlik):
         kayit["kimlik"] = kimlik
+    try:
+        kayit["anlamlar"] = _anlam_listesi(None, [], ham.get("anlamlar"), None, None)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if any(abs(a["ilk_bolum"] or 0) >= 2**63 for a in kayit["anlamlar"]):  # SQLite tamsayı sınırı
+        return None
+    for alan in ("yazimlar", "yasaklar"):
+        deger = ham.get(alan) or []
+        if not isinstance(deger, list) or not all(isinstance(y, str) for y in deger):
+            return None
+        kayit[alan] = [y.strip() for y in deger if fold_term(y)]
     return kayit
 
 
@@ -1117,10 +1128,10 @@ def ice_aktar(book_slug: str, kayitlar: list, strateji: str = "mevcut") -> dict:
                     "surum": (kayit.get("surum") or 0) + 1,
                     "inceleme": kayit.get("inceleme") or None,  # içe aktarılan kayıt beklemez
                 }
-                yeni = _satir_ekle(conn, book_slug, yeni)
-                kimlikler.add(yeni["kimlik"])
-                _gecmise_yaz(conn, book_slug, "ekle", None, yeni, "import", surum_al())
-                mevcut[anahtar] = yeni
+                satir = _satir_ekle(conn, book_slug, yeni)
+                kimlikler.add(satir["kimlik"])
+                _gecmise_yaz(conn, book_slug, "ekle", None, satir, "import", surum_al())
+                mevcut[anahtar] = satir
                 sonuc["eklenen"] += 1
             elif strateji == "dosya":
                 degisen = {}
@@ -1136,11 +1147,20 @@ def ice_aktar(book_slug: str, kayitlar: list, strateji: str = "mevcut") -> dict:
                     elif a == "tur":
                         deger = _tur(deger, book_slug)
                     degisen[a] = deger
-                if degisen:
-                    _satiri_guncelle(conn, book_slug, kayitli, degisen, "import", surum_al)
+                satir = _satiri_guncelle(conn, book_slug, kayitli, degisen, "import", surum_al)
                 sonuc["guncellenen"] += 1
             else:
                 sonuc["atlanan"] += 1
+                continue
+            # Ekleri yalnız `silinen` (geri alma) taşır. O türden eki olan kayda yazılmaz: geri alma
+            # geç ya da ikinci kez gelebilir, arada eklenen silinmesin.
+            if kayit["anlamlar"] and not _anlamlar(conn, book_slug, satir["kimlik"]):
+                satir = _anlamlari_degistir(conn, book_slug, satir, kayit["anlamlar"])
+            if kayit["yasaklar"] and satir["source"] not in _yasaklar(conn, book_slug):
+                _yasaklari_degistir(conn, book_slug, satir, kayit["yasaklar"])
+            for yazim in kayit["yazimlar"]:
+                if fold_term(yazim) not in mevcut:  # bu arada ayrı kayıt olduysa ona dokunulmaz
+                    _yazim_bagla(conn, book_slug, satir["source"], yazim, "import")
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -1270,7 +1290,8 @@ def delete_term(
     """Terimi sil; silinen satırı TAM hâliyle döndür (yoksa None).
 
     Dönüş değeri GERİ ALMA içindir: okuyucu silinen kaydı içe aktarma ucuyla
-    (dosya stratejisi) geri yazar ve koşul + köken + KİMLİK kaybolmaz. Yalnız
+    (dosya stratejisi) geri yazar ve koşul + köken + KİMLİK + EKLER (ek anlam,
+    öteki yazım, yasak karşılık) kaybolmaz. Yalnız
     karşılık geri gelseydi geri alınan kayıt "elle, şimdi eklendi" görünür ve
     prompt'taki bağlam kuralı sessizce yok olurdu.
 
@@ -1290,6 +1311,12 @@ def delete_term(
             conn.rollback()
             return None
         _tabani_denetle(bulunan, taban_surum)
+        silinen = {
+            **bulunan,
+            "anlamlar": _anlamlar(conn, book_slug, bulunan["kimlik"]),
+            "yazimlar": _yazimlar(conn, book_slug, bulunan["kimlik"]),
+            "yasaklar": _yasaklar(conn, book_slug).get(bulunan["source"], []),
+        }
         if reddi_kaydet:
             # Silme ve kalıcı ret AYNI kilit/işlemde: aradaki boşlukta çeviri
             # adayı yeniden ekleyemez. Alternatif yazımlar da reddedilir.
@@ -1306,8 +1333,7 @@ def delete_term(
             (book_slug, bulunan["source"]),
         )
         # Alternatif yazım, ek anlam, yasak ve VARLIK BAĞLARI kimliğe bağlı: kayıtla
-        # birlikte gider. Geri alma yalnız birincil kaydı getirir (bilinçli sınır —
-        # yedek biçimi bunları taşımıyor).
+        # birlikte gider. `silinen` ilk üçünü taşır; varlık bağları geri gelmez.
         _varlik_baglarini_sil(conn, book_slug, bulunan["kimlik"])
         for tablo in ("sozluk_yazim", "sozluk_anlam", "sozluk_yasak"):
             conn.execute(
@@ -1321,7 +1347,7 @@ def delete_term(
         raise
     finally:
         conn.close()
-    return bulunan
+    return silinen
 
 
 def _tablo_var(conn, ad: str) -> bool:
@@ -2372,6 +2398,32 @@ def yasaklar(book_slug: str) -> dict[str, list[str]]:
         conn.close()
 
 
+def _yasaklari_degistir(conn, book_slug: str, satir: dict, liste: list[str]) -> list[str]:
+    """Yasak karşılıkları açık işlemde yaz (`yasaklari_yaz`); yazılan listeyi döndürür."""
+    temiz: dict[str, str] = {}
+    for y in liste or []:
+        y = (y or "").strip()[:200]
+        if y:
+            temiz.setdefault(fold_term(y), y)
+    temiz.pop(fold_term(satir["target"] or ""), None)
+    onceki = sorted(
+        r[0] for r in conn.execute(
+            "SELECT yasak FROM sozluk_yasak WHERE book_slug = ? AND kimlik = ?", (book_slug, satir["kimlik"])
+        )
+    )
+    yeni = sorted(temiz.values())
+    if onceki == yeni:
+        return yeni
+    conn.execute("DELETE FROM sozluk_yasak WHERE book_slug = ? AND kimlik = ?", (book_slug, satir["kimlik"]))
+    for anahtar, yasak in temiz.items():
+        conn.execute(
+            "INSERT INTO sozluk_yasak (book_slug, kimlik, yasak, anahtar) VALUES (?, ?, ?, ?)",
+            (book_slug, satir["kimlik"], yasak, anahtar),
+        )
+    _kayit_degisti(conn, book_slug, satir, "yasak", {"yasaklar": yeni})
+    return yeni
+
+
 def yasaklari_yaz(
     book_slug: str, source: str, liste: list[str], taban_surum: int | None = None
 ) -> list[str] | None:
@@ -2380,32 +2432,8 @@ def yasaklari_yaz(
     Kaydın KENDİ karşılığı yasak olamaz (çelişki: kural "bunu yaz" ve "bunu yazma"
     derdi) — sessizce düşer. Prompt'u değiştirdiği için sürüm artar, geçmişe yazılır.
     """
-    temiz: dict[str, str] = {}
-    for y in liste or []:
-        y = (y or "").strip()[:200]
-        if y:
-            temiz.setdefault(fold_term(y), y)
-
-    def is_(conn, satir):
-        temiz.pop(fold_term(satir["target"] or ""), None)
-        onceki = sorted(
-            r[0] for r in conn.execute(
-                "SELECT yasak FROM sozluk_yasak WHERE book_slug = ? AND kimlik = ?", (book_slug, satir["kimlik"])
-            )
-        )
-        yeni = sorted(temiz.values())
-        if onceki == yeni:
-            return yeni
-        conn.execute("DELETE FROM sozluk_yasak WHERE book_slug = ? AND kimlik = ?", (book_slug, satir["kimlik"]))
-        for anahtar, yasak in temiz.items():
-            conn.execute(
-                "INSERT INTO sozluk_yasak (book_slug, kimlik, yasak, anahtar) VALUES (?, ?, ?, ?)",
-                (book_slug, satir["kimlik"], yasak, anahtar),
-            )
-        _kayit_degisti(conn, book_slug, satir, "yasak", {"yasaklar": yeni})
-        return yeni
-
-    return _islem(book_slug, source, taban_surum, is_)
+    return _islem(book_slug, source, taban_surum,
+                  lambda conn, satir: _yasaklari_degistir(conn, book_slug, satir, liste))
 
 
 def _politikalar(conn, book_slug: str) -> dict[str, str]:

@@ -28,7 +28,7 @@ satma/yayınlama yok (yasal gri alan). Tasarım gerekçesi: `TASARIM.md`.
   gelir (uygulamada "hesaplanıyor…" yazar, kaybolmaz); 5 sn'lik varsayılan sınır testleri boş yere düşürüyordu. Sınır
   45 sn, tıklama 60 sn yapıldı (`tests/tarayici/conftest.py`, 2026-12-23; dört test yük altında 24/24 geçti). Artık
   "zaten düşüyor" denmez: düşen test gerçek hata sayılır, nedeni bulunur.
-- Sıradaki iş `TODOS.md` "Kalan / sıradaki" başlığında: silinen terim GERİ AL ile ek anlamlarını da getirsin.
+- Sıradaki iş `TODOS.md` "Kalan / sıradaki" başlığında: toplu çeviriyi okurun kendisinin duraklatıp sürdüreceği düğme.
 - Vertex modelleri ayar listelerinde gizli (Google Cloud hesabı kapandı, 2026-12-11); kayıtlıysa görünür ve çalışmayı dener.
 - Shadow Slave sözlük kararı (kullanıcı, 2026-12-22): "Hollow" yer adları **Oyuk** ile çevrilir (Birinci Kaburga
   Oyuğu, Birinci Kaburga Oyukları, Oyuk Dağı, Büyük Oyuk); "Çukur" kullanılmaz. Princes of War = Savaş Prensleri,
@@ -1562,6 +1562,9 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   Kaydet ile değişir. Koşul ve ek anlamlar kuyrukta TEK işlem, sunucuda tek transaction'dır
   (`terimi_yaz(anlamlar=…)`): ayrı giderlerse kısalan koşul yazılıp ek anlam yolda kalabilir. `onceki_anlamlar`
   okurun gördüğü listedir, farklıysa 409. Okurun göremediği ek anlam kaydederken sunucuda korunur.
+- **Silme + GERİ AL** (2026-12-23): `delete_term`in döndürdüğü `silinen` ek anlam, öteki yazım ve yasak
+  karşılıkları da taşır, `ice_aktar` aynı işlemde geri yazar. O türden eki zaten olan kayda yazılmaz: kuyruk
+  isteği yineleyebilir, arada eklenen silinmesin. Varlık bağları geri gelmez.
 - **Çelişen ad** (`sozluk_kapi.ad_celiskileri`, 2026-12-21): aynı ad iki kayıtta başka sözcüklerle çevrilmişse
   ("First Rib Hollow" Oyuğu / "Hollows of the First Rib" Çukurları) çift başına tek kart, ONAYLI kayıtta da.
   "Doğru" yalnız kartta görünen çelişkiyi (`anahtar`) `sozluk_celiski_kabul`e yazar; karşılık değişirse yeniden sorulur. Çoğul/diziliş farkı sayılmaz.

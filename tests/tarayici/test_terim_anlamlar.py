@@ -123,6 +123,26 @@ def test_ad_alanlari_kayitta_korunur(sayfa):
     assert (a["ad_mi"], a["etiket"], a["ilk_bolum"]) == (True, "gölge", 1)
 
 
+def test_silip_geri_alinan_terimin_ek_anlami_duzenlenip_kaydedilir(sayfa):
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Saint": "Aziz"})
+    glossary.anlamlari_yaz(SLUG, "Saint", [
+        {"target": "Saint", "kosul": "gölgenin adı olarak", "ilk_bolum": 1}])
+    _sozluge_git(sayfa)
+    _ac(sayfa, "Saint")
+    sayfa.locator("#terimSil").click()
+    js_bekle(sayfa, _sozlukte("!('Saint' in v.terms)"))
+    sayfa.locator("#bildirim .bildirim-eylem").click()
+    js_bekle(sayfa, _sozlukte("'Saint' in v.terms"))
+    _ac(sayfa, "Saint")
+    sayfa.locator("#terimAnlamlar .terim-anlam-hedef").first.fill("Azize")
+    sayfa.locator("#terimKaydet").click()
+    expect(sayfa.locator("#terimDurum")).to_contain_text("Sunucuya kaydedildi")
+    assert [a["target"] for a in glossary.ekler(SLUG)["Saint"]["anlamlar"]] == ["Azize"]
+
+
 # ---------- öneri hâli ve "Kitaba bak" (uçlar sahte, model çağrılmaz) ----------
 
 import json  # noqa: E402

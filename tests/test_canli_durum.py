@@ -31,6 +31,7 @@ def test_urlsiz_islem_yazilmaz_ve_eski_islem_yeni_kaydi_silmez():
 
 def test_iptal_edilen_islem_sonraki_adimda_durur_ve_kaydi_birakir():
     import pytest
+    onceki = set(api_durum._IPTAL)  # aynı süreçte önce koşan testlerden iz kalmış olabilir
     with api_durum.islem("prefetch", URL):
         api_durum.canli_guncelle(model="gemma-4-31b-it")
         assert api_durum.iptal_et(URL) is True
@@ -39,7 +40,7 @@ def test_iptal_edilen_islem_sonraki_adimda_durur_ve_kaydi_birakir():
             api_durum.canli_guncelle(model="gemini-3.6-flash")
         with pytest.raises(api_durum.Iptal):
             api_durum.iptal_kontrol()
-    assert api_durum._IPTAL == set()  # işlem bitince iz kalmaz
+    assert api_durum._IPTAL == onceki  # işlem bitince iz kalmaz
     assert api_durum.iptal_et(URL) is False
 
 
