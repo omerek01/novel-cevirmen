@@ -139,13 +139,15 @@ def test_ikinci_kez_gelen_geri_alma_arada_yazilan_ekleri_silmez():
     glossary.set_term(KITAP, "Sage", "Bilge")
     glossary.set_term(KITAP, "Mira", "Mira")
     silinenler = [glossary.delete_term(KITAP, terim) for terim in ("Saint", "Sage", "Mira")]
-    glossary.ice_aktar(KITAP, silinenler, "dosya")
+    for silinen in silinenler:
+        glossary.silmeyi_geri_al(KITAP, silinen["source"], kayit=silinen)
     for terim in ("Saint", "Sage"):
         glossary.anlamlari_yaz(KITAP, terim, [{"target": "Yeni", "kosul": "arada yazıldı"}])
         glossary.yasaklari_yaz(KITAP, terim, ["Sofu"])
     once = hal()
 
-    glossary.ice_aktar(KITAP, silinenler, "dosya")
+    for silinen in silinenler:
+        glossary.silmeyi_geri_al(KITAP, silinen["source"], kayit=silinen)
 
     assert hal() == once
 
@@ -302,6 +304,22 @@ def test_silmeden_sonra_yeniden_eklenen_onaysiz_adayin_ustune_geri_gelir():
 
     assert glossary.get_glossary_rows(KITAP)[0]["target"] == "Aziz"
     assert glossary.ekler(KITAP) == once[0]
+
+
+def test_geri_alma_onaysiz_adaya_arada_yazilan_ekleri_silmez():
+    """Karşılık eskisine döner, ama adayın o arada eklenen ek anlamı ve yasağı durur."""
+    _ekli_terim()
+    glossary.yasaklari_yaz(KITAP, "Saint", ["Sofu"])
+    glossary.delete_term(KITAP, "Saint", istek="n1")
+    glossary.merge_terms(KITAP, {"Saint": "Sen"}, "auto", 9)
+    glossary.anlamlari_yaz(KITAP, "Saint", [{"target": "Yeni", "kosul": "arada yazıldı"}])
+    glossary.yasaklari_yaz(KITAP, "Saint", ["Arada"])
+
+    glossary.silmeyi_geri_al(KITAP, "Saint", istek="n1")
+
+    assert glossary.kayit_bul(KITAP, "Saint")["target"] == "Aziz"
+    assert [a["target"] for a in glossary.ekler(KITAP)["Saint"]["anlamlar"]] == ["Yeni"]
+    assert glossary.yasaklar(KITAP)["Saint"] == ["Arada"]
 
 
 @pytest.mark.parametrize("numarali", [True, False])

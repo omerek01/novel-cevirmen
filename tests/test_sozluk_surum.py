@@ -80,6 +80,23 @@ def test_taban0_kayit_varsa_taban_n_kayit_yoksa_cakisir():
     assert glossary.terimi_yaz(KITAP, "Mira", "Mira", taban_surum=0)["surum"] == 1
 
 
+def test_kunye_ucu_okuma_konumundan_sonraki_terimi_de_verir_yalniz_karsiligi_ve_surumu():
+    """Künye bölümün başındadır, okuma konumu henüz önceki bölümde olabilir: listeden gizlenen terim
+    burada "silinmiş" görünmemeli. Koşul bu yoldan sızmaz."""
+    from fastapi.testclient import TestClient
+
+    import server
+
+    glossary.merge_terms(KITAP, {"Ore Empire": "Maden İmparatorluğu"}, "auto", 9)
+    glossary.set_kosul(KITAP, "Ore Empire", "ileride öğrenilir")
+    c = TestClient(server.app)
+    assert "Ore Empire" not in c.get(f"/api/book/{KITAP}/glossary").json()["terms"]
+    r = c.get(f"/api/book/{KITAP}/glossary/kayitlar", params={"source": ["OreEmpire", "Yok"]})
+    assert r.json() == {"kayitlar": {
+        "OreEmpire": {"source": "Ore Empire", "target": "Maden İmparatorluğu", "surum": _satir("Ore Empire")["surum"]},
+        "Yok": None}}
+
+
 def test_silme_eski_tabanla_cakisir():
     glossary.set_term(KITAP, "Saint", "Aziz")
     glossary.set_term(KITAP, "Saint", "Ermiş")

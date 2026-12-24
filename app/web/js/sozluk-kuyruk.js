@@ -228,9 +228,11 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
      da akıbeti belirsizse "geri" kuyruğa yazılır, uygulama kapansa da unutulmaz. Silmenin yuttuğu
      düzenleme de döner. Döner: geri alınacak bir şey var mıydı. */
   function silmeyiGeriAl(slug, source, silme, kayit) {
-    const { id, istek, yutulan } = silme;
+    const { id, istek } = silme;
     const d = oku();
     const op = d.islemler.find((o) => o.id === id);
+    // Kuyruktaki silmenin yuttuğu düzenlemenin tabanı arada gönderilenlerle tazelendi; `silme`deki basıldığı ankidir.
+    const yutulan = op ? op.yutulan : silme.yutulan && kayit === null ? { ...silme.yutulan, taban_surum: 0 } : silme.yutulan;
     if (op && !op.deneme && id !== ucustakiId) {
       d.islemler = d.islemler.flatMap((o) => (o.id !== id ? [o] : yutulan ? [yutulan] : []));
       yaz(d);
@@ -378,7 +380,10 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
           for (const o of d.islemler) {
             if (o.id > op.id && o.slug === op.slug && anahtarla(o.source) === anahtar &&
                 o.taban_surum !== undefined) {
+              // Geri alma hiçbir şey yazmadı, yerindeki kayıt da okurun düzenlediği: taban geçerli.
+              if (op.tur === "geri" && o.taban_surum === yanit.govde?.kayit?.surum) continue;
               o.taban_surum = yeniSurum;
+              if (o.yutulan?.taban_surum !== undefined) o.yutulan.taban_surum = yeniSurum;
               // Okurun gördüğü sunucu kaydı silinip geri geldi: içeriği aynı, sürümü yeni.
               if (op.tur === "geri" && o.hata?.guncel && o.hata.guncel.surum === op.kayit?.surum) o.hata.guncel.surum = yeniSurum;
             }
@@ -392,8 +397,9 @@ export function kuyrukOlustur({ depo, gonder, simdi = () => Date.now(), olay = (
         }
         if (op.anlamlar !== undefined) {
           for (const o of d.islemler) {
-            if (o.id > op.id && o.slug === op.slug && anahtarla(o.source) === anahtar && o.onceki_anlamlar) {
-              o.onceki_anlamlar = (yanit.govde && yanit.govde.anlamlar) || op.anlamlar;
+            if (o.id <= op.id || o.slug !== op.slug || anahtarla(o.source) !== anahtar) continue;
+            for (const y of [o, o.yutulan]) {
+              if (y?.onceki_anlamlar) y.onceki_anlamlar = (yanit.govde && yanit.govde.anlamlar) || op.anlamlar;
             }
           }
         }

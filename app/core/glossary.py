@@ -6,6 +6,7 @@ chapters.db ile aynı dosyada ayrı bir tabloda tutulur.
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -1105,16 +1106,18 @@ def _yedek_kaydi(ham) -> dict | None:
     if isinstance(kimlik, str) and re.fullmatch(r"[0-9a-f]{8,32}", kimlik):
         kayit["kimlik"] = kimlik
     try:
-        kayit["anlamlar"] = _anlam_listesi(None, [], ham.get("anlamlar"), None, None)
+        if "anlamlar" in ham:
+            kayit["anlamlar"] = _anlam_listesi(None, [], ham["anlamlar"], None, None)
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
-    if any(abs(a["ilk_bolum"] or 0) >= 2**63 for a in kayit["anlamlar"]):  # SQLite tamsayı sınırı
+    if any(abs(a["ilk_bolum"] or 0) >= 2**63 for a in kayit.get("anlamlar", ())):  # SQLite tamsayı sınırı
         return None
     for alan in ("yazimlar", "yasaklar"):
-        deger = ham.get(alan) or []
-        if not isinstance(deger, list) or not all(isinstance(y, str) for y in deger):
-            return None
-        kayit[alan] = [y.strip() for y in deger if fold_term(y)]
+        if alan in ham:
+            deger = ham[alan] or []
+            if not isinstance(deger, list) or not all(isinstance(y, str) for y in deger):
+                return None
+            kayit[alan] = [y.strip() for y in deger if fold_term(y)]
     return kayit
 
 
@@ -1122,9 +1125,10 @@ def ice_aktar(book_slug: str, kayitlar: list, strateji: str = "mevcut") -> dict:
     """Yedek kayıtlarını kitabın sözlüğüne yaz; sayımları döndür.
 
     `mevcut`: kayıtlı terim (yazım varyantı dahil) HİÇ değişmez, yalnız eksikler
-    eklenir — sözlük kullanıcınındır. `dosya`: dosyadaki alanlar kayıtlı terimin
-    üzerine yazılır (masaüstünde toplu düzeltip geri yüklemenin yolu); dosyada
-    OLMAYAN alan korunur. Kayıtlı yazım korunur, değişen yalnız alanlardır.
+    eklenir — sözlük kullanıcınındır. `dosya`: dosyadaki alanlar (ek anlam, öteki
+    yazım ve yasak listeleri dahil) kayıtlı terimin üzerine yazılır (masaüstünde
+    toplu düzeltip geri yüklemenin yolu); dosyada OLMAYAN alan korunur. Kayıtlı
+    ad korunur, değişen yalnız alanlardır.
 
     Kayıttaki `kimlik` kitapta boştaysa korunur: silinip GERİ ALINAN terim aynı
     kimlikle döner ve geçmişi kopmaz.
@@ -1169,7 +1173,9 @@ def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str, *,
             kitap_surumu = _kitap_surumunu_artir(conn, book_slug)
         return kitap_surumu
 
+    tur_al = functools.cache(lambda tur: _tur(tur, book_slug))  # her çağrı yeni bağlantı açar
     dosyada: set[str] = set()
+    yazimlar: list[tuple[dict, list[str]]] = []
     for kayit in kayitlar:
         anahtar = fold_term(kayit["source"])
         if anahtar in dosyada:
@@ -1187,7 +1193,7 @@ def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str, *,
                 "kosul": kayit.get("kosul") or None,
                 "kaynak_cumle": kayit.get("kaynak_cumle") or None,
                 "inceleme": kayit.get("inceleme") or None,
-                "tur": _tur(kayit.get("tur"), book_slug),
+                "tur": tur_al(kayit.get("tur")),
                 "tanim": kayit.get("tanim") or None,
                 "kosul_koken": kayit.get("kosul_koken") or None,
                 "tanim_koken": kayit.get("tanim_koken") or None,
@@ -1214,19 +1220,30 @@ def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str, *,
                            "oneri_bolumleri"):
                     deger = deger or None
                 elif a == "tur":
-                    deger = _tur(deger, book_slug)
+                    deger = tur_al(deger)
                 degisen[a] = deger
             satir = _satiri_guncelle(conn, book_slug, kayitli, degisen, "import", surum_al)
             sonuc["guncellenen"] += 1
         else:
             sonuc["atlanan"] += 1
             continue
-        # O türden eki olan kayda yazılmaz: geri alma geç ya da ikinci kez gelebilir, arada eklenen silinmesin.
-        if kayit["anlamlar"] and not _anlamlar(conn, book_slug, satir["kimlik"]):
-            satir = _anlamlari_degistir(conn, book_slug, satir, kayit["anlamlar"])
-        if kayit["yasaklar"] and satir["source"] not in _yasaklar(conn, book_slug):
+        # Geri almada o türden eki olan kayda yazılmaz: geç ya da ikinci kez gelebilir, arada eklenen silinmesin.
+        anlamlar, eski = kayit.get("anlamlar"), _anlamlar(conn, book_slug, satir["kimlik"])
+        if anlamlar is not None and anlamlar != eski and not (geri_al and eski):
+            satir = _anlamlari_degistir(conn, book_slug, satir, anlamlar)
+        if "yasaklar" in kayit and not (geri_al and satir["source"] in _yasaklar(conn, book_slug)):
             _yasaklari_degistir(conn, book_slug, satir, kayit["yasaklar"])
-        for yazim in kayit["yazimlar"]:
+        if "yazimlar" in kayit:
+            yazimlar.append((satir, kayit["yazimlar"]))
+    # Yazımlar en sonda, önce ayrılıp sonra bağlanır: dosyada başka kayda geçen yazım eskisinde kalmasın.
+    if not geri_al:
+        for satir, istenen in yazimlar:
+            kalan = set(map(fold_term, istenen))
+            for yazim in _yazimlar(conn, book_slug, satir["kimlik"]):
+                if fold_term(yazim) not in kalan:
+                    _yazim_ayir(conn, book_slug, _bul(conn, book_slug, satir["source"]), yazim, "import")
+    for satir, istenen in yazimlar:
+        for yazim in istenen:
             if fold_term(yazim) not in mevcut:  # bu arada ayrı kayıt olduysa ona dokunulmaz
                 _yazim_bagla(conn, book_slug, satir["source"], yazim, "import")
     return sonuc
@@ -2184,15 +2201,19 @@ def yazim_ekle(book_slug: str, source: str, yazim: str, taban_surum: int | None 
     return _islem(book_slug, source, taban_surum, is_)
 
 
-def yazim_sil(book_slug: str, source: str, yazim: str, taban_surum: int | None = None) -> list[str] | None:
-    anahtar = fold_term(normalize_source(yazim) or yazim)
+def _yazim_ayir(conn, book_slug: str, satir: dict, yazim: str, yol: str = "manual") -> dict:
+    """Alternatif yazımı kayıttan ayır; satırın son hâlini döndürür."""
+    # Yedekten gelen yazım iyelikli saklanmış olabilir ("Sunny's"): önce kendisi, sonra kökü aranır.
+    for ad in (yazim, normalize_source(yazim)):
+        if conn.execute("DELETE FROM sozluk_yazim WHERE book_slug = ? AND kimlik = ? AND anahtar = ?",
+                        (book_slug, satir["kimlik"], fold_term(ad))).rowcount:
+            return _kayit_degisti(conn, book_slug, satir, "yazim", {"yazim_silindi": yazim}, yol)
+    return satir
 
+
+def yazim_sil(book_slug: str, source: str, yazim: str, taban_surum: int | None = None) -> list[str] | None:
     def is_(conn, satir):
-        if conn.execute(
-            "DELETE FROM sozluk_yazim WHERE book_slug = ? AND kimlik = ? AND anahtar = ?",
-            (book_slug, satir["kimlik"], anahtar),
-        ).rowcount:
-            _kayit_degisti(conn, book_slug, satir, "yazim", {"yazim_silindi": yazim})
+        _yazim_ayir(conn, book_slug, satir, yazim)
         return _yazimlar(conn, book_slug, satir["kimlik"])
 
     return _islem(book_slug, source, taban_surum, is_)

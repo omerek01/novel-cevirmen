@@ -1486,6 +1486,14 @@ def glossary_unreject(slug: str, source: str = Query(...)) -> dict:
     return {"ok": glossary.reddi_kaldir(library.resolve_slug(slug), source)}
 
 
+@app.get("/api/book/{slug}/glossary/kayitlar")
+def book_glossary_records(slug: str, source: list[str] = Query(...)) -> dict:
+    """Bölüm künyesindeki terimlerin sözlükteki bugünkü hâli; sözlükte olmayan null."""
+    satirlar = {glossary.fold_term(r["source"]): {a: r[a] for a in ("source", "target", "surum")}
+                for r in glossary.get_glossary_rows(library.resolve_slug(slug))}
+    return {"kayitlar": {ad: satirlar.get(glossary.fold_term(ad)) for ad in source}}
+
+
 @app.get("/api/book/{slug}/glossary/history")
 def book_glossary_history(slug: str, source: str = Query(...)) -> dict:
     """Bir terimin değişiklik geçmişi (yeniden eskiye): kim, ne zaman, neyi neye."""

@@ -515,18 +515,20 @@ def test_geri_al_beklerken_eklenen_anlam_okurun_gormedigi_anlami_silmez(sayfa):
 
 
 def test_sozlukten_cikmis_terimin_kunyeden_silinip_geri_alinmasi_onu_kural_yapmaz(sayfa):
-    """Bölüm künyesi sözlükten çıkmış terimi listelemeyi sürdürür; oradaki × silecek bir şey bulmaz."""
+    """Terim, künye açıkken öteki cihazda siliniyor: oradaki × silecek bir şey bulmaz."""
     from core import glossary
 
     tohum.kitap()
     tohum.sozluk(SLUG, {"Silver Tower": "YANLIŞ"})
-    glossary.delete_term(SLUG, "Silver Tower")
     sayfa.goto(sayfa.taban + "/")
     sayfa.locator("#shelves .spine[data-slug]").first.click()
     sayfa.locator("#chapterList .chapter-row").last.click()
     kart = sayfa.locator("#readerBody .kunye").first
     kart.locator("summary").click()
-    kart.locator("li", has_text="Silver Tower").locator(".gloss-del").click()
+    sil = kart.locator("li", has_text="Silver Tower").locator(".gloss-del")
+    expect(sil).to_be_enabled()
+    glossary.delete_term(SLUG, "Silver Tower")
+    sil.click()
     js_bekle(sayfa, KUYRUK_BOS)
     sayfa.locator("#bildirim .bildirim-eylem").click()
     expect(sayfa.locator("#bildirim")).to_contain_text("geri alınamadı")

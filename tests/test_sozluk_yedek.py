@@ -105,6 +105,44 @@ def test_dosya_stratejisi_verilen_alanlari_yazar_verilmeyenleri_korur():
     assert satir["Saint"]["first_chapter"] == 9
 
 
+def test_dosya_stratejisi_ek_listelerini_dosyadakiyle_degistirir():
+    """Dosyadaki ek anlam, öteki yazım ve yasak listesi kayıttakinin yerine geçer: boş liste temizler, başka
+    kayda geçmiş yazım dosyadaki yerine döner. Aynı dosya ikinci kez yüklenince hiçbir sürüm artmaz."""
+    for ad, karsilik in (("Ash", "Kül"), ("Great", "Büyük"), ("Saint", "Aziz")):
+        glossary.set_term(KITAP, ad, karsilik)
+    glossary.anlamlari_yaz(KITAP, "Great", [{"target": "Harika", "kosul": "ünlem", "ilk_bolum": 3}])
+    glossary.yazim_ekle(KITAP, "Ash", "Grate")
+    glossary.yasaklari_yaz(KITAP, "Great", ["Yüce"])
+    yedek = json.loads(json.dumps(glossary.disa_aktar(KITAP), ensure_ascii=False))
+    ekler = glossary.ekler(KITAP), glossary.yasaklar(KITAP)
+
+    glossary.anlamlari_yaz(KITAP, "Great", [{"target": "Ulu", "kosul": "rütbe", "ilk_bolum": 5}])
+    glossary.yasaklari_yaz(KITAP, "Great", ["Koca"])
+    glossary.anlamlari_yaz(KITAP, "Saint", [{"target": "Ermiş", "kosul": "dinî"}])
+    glossary.yasaklari_yaz(KITAP, "Saint", ["Sofu"])
+    glossary.yazim_sil(KITAP, "Ash", "Grate")
+    glossary.yazim_ekle(KITAP, "Saint", "Grate")
+    glossary.yazim_ekle(KITAP, "Saint", "Seint")
+
+    glossary.ice_aktar(KITAP, yedek["kayitlar"], "dosya")
+    assert (glossary.ekler(KITAP), glossary.yasaklar(KITAP)) == ekler
+
+    surumler = {ad: s["surum"] for ad, s in _satirlar().items()}
+    glossary.ice_aktar(KITAP, yedek["kayitlar"], "dosya")
+    assert {ad: s["surum"] for ad, s in _satirlar().items()} == surumler
+
+
+@pytest.mark.parametrize("yol", ["dosya", "panel"])
+def test_dosyadan_gelen_iyelikli_yazim_silinebilir(yol):
+    glossary.set_term(KITAP, "Sunny", "Sunny")
+    glossary.ice_aktar(KITAP, [{"source": "Sunny", "yazimlar": ["Sunless", "Sunless's"]}], "dosya")
+    if yol == "dosya":
+        glossary.ice_aktar(KITAP, [{"source": "Sunny", "yazimlar": ["Sunless"]}], "dosya")
+    else:
+        glossary.yazim_sil(KITAP, "Sunny", "Sunless's")
+    assert glossary.ekler(KITAP)["Sunny"]["yazimlar"] == ["Sunless"]
+
+
 def test_yazim_varyanti_ikinci_satir_acmaz_kayitli_yazim_korunur():
     glossary.set_term(KITAP, "Ore Empire", "Ork İmparatorluğu")
     glossary.ice_aktar(KITAP, [{"source": "OreEmpire", "target": "Maden İmparatorluğu"}], "dosya")

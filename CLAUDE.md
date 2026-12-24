@@ -1528,7 +1528,13 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   arayüz iki değeri yan yana gösterir ("Benimkini yaz" / "Sunucudakini kullan").
   Uçuştaki işlem dönünce aynı terimin sonraki işlemlerinin tabanı yeni sürüme taşınır —
   yoksa kullanıcı KENDİ kaydıyla çakışır. `taban_surum` yok = denetim yok (eski istemci,
-  hızlı ekleme formu, bakım araçları).
+  bakım araçları). Hızlı ekleme satırı ve kişi fişinin "yeni ad"ı 0 gönderir: ad sözlükte varsa
+  karşılığı sorulmadan ezilmez.
+  Bölüm künyesindeki terim satırı (`okuyucu.js` `kunyeTerimSatiri`, 2026-12-24) künye açılınca sözlüğün bugünkü
+  hâlini `GET glossary/kayitlar?source=…`tan alır, gelene dek kapalıdır; kendi kaydı olmayan (silinmiş ya da öteki
+  yazıma dönmüş) terimin üstü çizilir. Kuyrukta düzenleme varken satır onu gösterir, taban da onunkidir.
+  Ortak liste (`glossRows`) kullanılmaz: künye bölümün BAŞINDADIR, okuma konumu henüz önceki bölümdeyken spoiler
+  süzgeci yeni terimleri gizler ve silinmiş görünürlerdi. Sunucuya ulaşılamazsa önbellekteki sözlüğe düşülür.
   Panelin tabanı okurun GÖRDÜĞÜ kayıttır (`terim-paneli.js` `goruldu`), kaydederken listeden okunmaz (açılışta
   liste hiç yüklenmediyse okunur): liste arkada tazelenince öteki cihazın düzeltmesi uyarısız eziliyordu
   (2026-12-23). Taban yalnız okurun kendi işlemi sunucuya ulaşınca ya da kaydın yalnız sürümü artınca (karşılık,
@@ -1589,8 +1595,8 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   (`terimi_yaz(anlamlar=…)`): ayrı giderlerse kısalan koşul yazılıp ek anlam yolda kalabilir. `onceki_anlamlar`
   okurun gördüğü listedir, farklıysa 409. Okurun göremediği ek anlam kaydederken sunucuda korunur.
 - **Silme + GERİ AL** (2026-12-23): `delete_term`in döndürdüğü `silinen` ek anlam, öteki yazım ve yasak
-  karşılıkları da taşır, `silmeyi_geri_al` tek işlemde geri yazar (`ice_aktar` ile ortak `_kayitlari_yaz`). O türden
-  eki zaten olan kayda yazılmaz: kuyruk isteği yineleyebilir, arada eklenen silinmesin. Varlık bağları geri gelmez.
+  karşılıkları da taşır, `silmeyi_geri_al` tek işlemde geri yazar (`ice_aktar` ile ortak `_kayitlari_yaz`). Geri almada
+  o türden eki zaten olan kayda yazılmaz: kuyruk isteği yineleyebilir, arada eklenen silinmesin. Varlık bağları geri gelmez.
   - Okurun kuyruktan giden silmesi kendi numarasını (`istek`) taşır; silinen kayıt `sozluk_silme`de TAM hâliyle
     durur. İnceleme reddi numarasızdır, kaydı istemci geri verir (`kayit`).
     `POST glossary/geri-al` (`glossary.silmeyi_geri_al`) kaydı numarayla bulur, ada göre ARAMAZ: sözlükten çıkmış
@@ -1603,8 +1609,13 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
     gösterdiği listedir; kuyruk onu "geri"nin kaydından ya da yanıtından yenilemez.
   - Geri alınan kayıt onay hâliyle döner (`ONAY_ALANLARI`: aday aday, kural kural); içe aktarma bu alanları yok sayar.
   - Silmenin yuttuğu, sunucuya gitmemiş düzenleme (`yutulan`) GERİ AL ile kuyruğa döner (`kuyruk.silmeyiGeriAl`).
+    Tabanı kuyruktaki işlemlerle birlikte tazelenir; silme "kayıt yoktu" dediyse 0'dır (okur kendi kaydıyla
+    çakışıyordu, 2026-12-24). "Geri" hiçbir şey yazmadıysa ve yerindeki kayıt okurun düzenlediğiyse taban değişmez.
+    Yan etkisi: terimi öteki cihaz silmişse de sorulmaz, okurun düzenlemesi terimi yeniden ekler.
   - GERİ AL basıldığı an kuyruğa "geri" işlemi girer (yalnız hiç gönderilmemiş silmeden vazgeçilir). Geri alınan
     silme bir daha GÖNDERİLMEZ; aynı terimin sonraki kaydı "geri"yi düşürmez, ondan sonra gider.
+- **Dosyadan geri yükleme** (`ice_aktar`, `dosya` stratejisi): ek anlam, öteki yazım ve yasak listeleri de dosyadakiyle
+  değişir (2026-12-24). Dosyada alan yoksa korunur, boş liste temizler; yazımlar en sonda, önce ayrılıp sonra bağlanır.
 - **Çelişen ad** (`sozluk_kapi.ad_celiskileri`, 2026-12-21): aynı ad iki kayıtta başka sözcüklerle çevrilmişse
   ("First Rib Hollow" Oyuğu / "Hollows of the First Rib" Çukurları) çift başına tek kart, ONAYLI kayıtta da.
   "Doğru" yalnız kartta görünen çelişkiyi (`anahtar`) `sozluk_celiski_kabul`e yazar; karşılık değişirse yeniden sorulur. Çoğul/diziliş farkı sayılmaz.

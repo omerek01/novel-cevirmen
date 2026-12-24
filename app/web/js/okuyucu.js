@@ -20,7 +20,11 @@ import { tempoBolumuBitti, yoklamaKur } from "./yoklama.js";
 import { hizAdimi, hizSinirla } from "./oto-kaydir-yardimci.js";
 import { beklemeBaslat, bolumHarfi, kisiselHdk, okumaHiziAktif, okumaHiziEtkinlik, okumaHiziAtlama, okumaHiziKarisik, okumaHiziKaydir, okumaHiziKur } from "./okuma-hizi.js";
 import { getScrollLocal, saveLastRead, saveScrollLocal } from "./konum.js";
-import { saveTerm, tazelemeyiPlanla, terimiSilGeriAlinabilir } from "./sozluk.js";
+import {
+  fetchWithTimeout, glossRows, kuyruk, kuyrukDinle, saveTerm, sozlukBellekte, sozluguIsit, sunucudakiMetin,
+  tazelemeyiPlanla, terimiSilGeriAlinabilir,
+} from "./sozluk.js";
+import { anahtarla } from "./sozluk-kuyruk.js";
 import { ICONS, SVG, el, escapeHtml, localDay } from "./temel.js";
 
 // --- Sonsuz okuma v2 (D-B9v2): tek-bölüm singleton yerine bölüm AKIŞI ---
@@ -1230,11 +1234,39 @@ export function kunyeKarti(entry) {
     ipucu.className = "gloss-hint kunye-satir";
     ipucu.textContent =
       "Bu terimler sonraki bölümlerde de aynı kalır. Karşılığı burada düzeltebilir " +
-      "ya da × ile silebilirsin; değişiklik yeni çevrilen bölümlerde geçerli olur.";
+      "ya da × ile silebilirsin; değişiklik yeni çevrilen bölümlerde geçerli olur. " +
+      "Üstü çizili terimin kendi kaydı yok.";
     govde.appendChild(ipucu);
   }
   kutu.appendChild(govde);
+  kutu.addEventListener("toggle", () => { if (kutu.open) kunyeTerimleriniTazele(kutu); });
   return kutu;
+}
+
+/* Künye bölümün çevrildiği günkü karşılığı taşır; açılınca satırlar sözlüğün BUGÜNKÜ hâline geçer, düzeltme
+   ve silme onun üstüne yapılır. Ortak sözlük listesi kullanılmaz: spoiler süzgeci yeni açılan bölümün
+   terimlerini ondan gizleyebilir. Sunucuya ulaşılamazsa önbellekteki sözlüğe düşülür. */
+async function kunyeTerimleriniTazele(kutu) {
+  const satirlar = [...kutu.querySelectorAll(".kunye-terim")];
+  const slug = satirlar[0]?.dataset.sozlukSlug;
+  if (!slug) return;
+  const basladi = performance.now();
+  let kayitlar;
+  try {
+    const adlar = new URLSearchParams(satirlar.map((li) => ["source", li.dataset.sozlukKaynak]));
+    const res = await fetchWithTimeout(
+      `/api/book/${encodeURIComponent(slug)}/glossary/kayitlar?${adlar}`, { cache: "no-store" }, 3000);
+    if (!res.ok) throw new Error("sunucu " + res.status);
+    ({ kayitlar } = await res.json());
+  } catch {
+    // Asılı kalan sunucu satırları kilitlemesin; Service Worker önbelleğe 4 sn'de düşer.
+    if (!sozlukBellekte(slug)) await Promise.race([sozluguIsit(slug), new Promise((r) => setTimeout(r, 5000))]);
+    kayitlar = sozlukBellekte(slug) ? glossRows : {};
+  }
+  for (const li of satirlar) {
+    // İstek yoldayken okurun kendi kaydı ulaştıysa yanıt ondan eski olabilir.
+    if (!(li.kendiKaydi >= basladi)) li.guncelle(kayitlar[li.dataset.sozlukKaynak]);
+  }
 }
 
 /* Künyedeki terim satırı DÜZENLENEBİLİR.
@@ -1246,21 +1278,25 @@ export function kunyeKarti(entry) {
    düzeltmek için okumayı bırakıp sözlük ekranında terimi aramak gerekiyordu — yani
    onay anı okuma akışının dışındaydı ve pratikte hiç gelmiyordu.
 
+   Satır künye açılıp sözlükteki hâli gelene dek kapalıdır (`kunyeTerimleriniTazele`);
+   `surum` okurun satırda gördüğü kaydın sürümüdür, öteki cihazın değeri uyarısız ezilmez.
+
    Yazma yolu sözlük ekranıyla AYNI kuyruk (`saveTerm`/`terimiSilGeriAlinabilir`)
    → sunucu kapalıyken de çalışır, bağlanınca gönderilir. Kayıt durumu rozeti de
    aynı yerden çizilir (`data-sozluk-*` → `refreshGlossPendingUi`). */
 export function kunyeTerimSatiri(entry, kaynak, karsilik) {
   const slug = entry.bookSlug || durum.currentBookSlug;
-  const korunuyor = !karsilik || karsilik === kaynak;
+  let surum = 0; // 0: sözlükteki hâli bilinmiyor ya da orada yok
   const li = document.createElement("li");
   li.className = "kunye-terim";
   if (slug) {
     li.dataset.sozlukSlug = slug;
     li.dataset.sozlukKaynak = kaynak;
   }
-  li.title = korunuyor
-    ? `${kaynak} İngilizce korunuyor`
-    : `${kaynak} → ${karsilik}`;
+  const basligiYaz = (deger) => {
+    li.title = deger === kaynak ? `${kaynak} İngilizce korunuyor` : `${kaynak} → ${deger}`;
+  };
+  basligiYaz(karsilik || kaynak);
 
   const ad = document.createElement("span");
   ad.className = "gloss-source";
@@ -1281,7 +1317,7 @@ export function kunyeTerimSatiri(entry, kaynak, karsilik) {
   alan.setAttribute("aria-label", kaynak + " karşılığı");
   alan.addEventListener("change", () => {
     if (!slug) return;
-    saveTerm(slug, kaynak, alan.value.replace(/\s+/g, " ").trim() || kaynak);
+    saveTerm(slug, kaynak, alan.value.replace(/\s+/g, " ").trim() || kaynak, undefined, undefined, surum);
   });
 
   const sil = document.createElement("button");
@@ -1297,8 +1333,26 @@ export function kunyeTerimSatiri(entry, kaynak, karsilik) {
   sil.addEventListener("click", () => {
     if (!slug) return;
     silindiIsaretle(true);
-    terimiSilGeriAlinabilir(slug, kaynak, { geriAlindi: () => silindiIsaretle(false) });
+    terimiSilGeriAlinabilir(slug, kaynak, { geriAlindi: () => silindiIsaretle(false), tabanSurum: surum });
   });
+  // `kayit`: sözlükteki hâli; null = orada yok, undefined = öğrenilemedi. `kendi`: okurun kendi işlemi kaydedildi.
+  li.guncelle = (kayit, kendi = false) => {
+    const yaziyor = document.activeElement === alan;
+    if (kendi) li.kendiKaydi = performance.now();
+    else if (yaziyor) return;
+    // Kuyrukta düzenleme varken satır onu gösterir, okur sunucudakini görmedi: taban düzenlemeninki kalır.
+    // Reddedildiyse 0: buradan ezemez, sözlükte seçer.
+    const son = kuyruk.sonIslem(slug, kaynak);
+    surum = !son ? kayit?.surum ?? 0 : son.durum === "hata" ? 0 : son.taban_surum ?? surum;
+    if (yaziyor) return;
+    // Bekleyen düzenleme sunucudaki değerin üstünde görünür.
+    const { terms } = kuyruk.bindir(slug, kayit === null ? {} : { [kaynak]: kayit ? kayit.target : alan.value });
+    const deger = terms[Object.keys(terms).find((s) => anahtarla(s) === anahtarla(kaynak))];
+    silindiIsaretle(deger === undefined);
+    if (deger !== undefined) alan.value = deger;
+    basligiYaz(alan.value);
+  };
+  alan.disabled = sil.disabled = !!slug;
 
   li.append(ad, ok, alan, sil);
   if (slug) tazelemeyiPlanla(); // bekleyen/hatalı kayıt rozeti
@@ -2146,6 +2200,21 @@ export function cycleFind(dir) {
    çağırınca kurulur — döngüsel içe aktarmalarda yarım değerlendirilmiş bir
    modülün fonksiyonuna erken dokunulmasın. */
 export function kur() {
+  // Okurun kendi kaydı sunucuya ulaştı: künyedeki satırın gördüğü sürüm onunla ilerler.
+  kuyrukDinle((olay, { islem, govde, taban, kod } = {}) => {
+    if (!islem?.source) return;
+    for (const li of document.querySelectorAll(".kunye .kunye-terim")) {
+      if (li.dataset.sozlukSlug !== islem.slug ||
+          anahtarla(li.dataset.sozlukKaynak) !== anahtarla(islem.source)) continue;
+      if (olay === "gonderildi" && taban != null) {
+        li.guncelle(islem.tur === "sil" ? null : { target: islem.target, ...govde?.kayit, surum: taban }, true);
+      } else if (olay === "hata" && kod === 409 && !diyalogAcikMi("terimPaneli")) {
+        const { hata } = kuyruk.sonIslem(islem.slug, islem.source) || {};
+        bildir(`${islem.source} gönderilemedi, başka bir cihazda değişti; ${sunucudakiMetin(hata?.guncel)}. ` +
+          "Hangisi kalsın, sözlükten seç.");
+      }
+    }
+  });
   window.addEventListener("online", bekleyenOkumalariGonder);
   bekleyenOkumalariGonder();
   el("altHap").addEventListener("click", () => altOlay("hap"));

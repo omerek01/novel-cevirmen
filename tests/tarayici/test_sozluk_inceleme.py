@@ -271,8 +271,7 @@ def test_karakter_defteri_takma_ad_onerisi_karar_dugmeleriyle_kapanir(sayfa):
     expect(kart).to_contain_text("TAKMA AD?")
     expect(kart).to_contain_text("'Nephis' için takma ad")
     kart.get_by_role("button", name="Ayrı").click()
-    expect(kutu.locator(".inceleme-kart[data-sozluk-kaynak='Changing Star']", has_text="TAKMA AD?")).to_have_count(
-        0, timeout=15000)
+    expect(kutu.locator(".inceleme-kart[data-sozluk-kaynak='Changing Star']", has_text="TAKMA AD?")).to_have_count(0)
     bag = [b for b in varlik_grafigi.baglar(SLUG, durumlar=("reddedildi",)) if b["iliski"] == "takma_adi"]
     assert [(b["kaynak"], b["hedef"]) for b in bag] == [("Nephis", "Changing Star")]
 

@@ -1,7 +1,7 @@
 // SHELL_CACHE: statik kabuk, sürümle değişir → activate'te eskisi silinir.
 // DATA_CACHE: /api yanıtları (bölümler dahil), SABİT isim → sürüm artışı
 // çevrimdışı indirilen bölümleri asla silmez.
-const SHELL_CACHE = "novellink-shell-v224"; // okuma geçmişi, tek ekleme alanı, durum bölümü
+const SHELL_CACHE = "novellink-shell-v225"; // künyedeki terim sözlükteki güncel hâliyle açılır
 const DATA_CACHE = "novellink-data";
 const sozlukNesilleri = new Map(); // ret/yazım sonrası eski GET önbelleğe geri yazamaz
 
@@ -257,6 +257,8 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname === "/api/settings/aws-kredi") return;
   // Sözlük uyarısı da canlıdır: çevrimdışı bayat sayı yanlış bilgidir.
   if (url.pathname.endsWith("/glossary/uyari")) return;
+  // Künyenin terimleri: çevrimdışıyken sayfa sözlüğün önbellekteki kopyasına kendisi düşer.
+  if (url.pathname.endsWith("/glossary/kayitlar")) return;
   // İnceleme listesi ve doğrulama durumu da canlı HESAPTIR ve ilk hesap 4 sn'yi aşabiliyor:
   // networkFirst 4 sn'de önbelleğe düşüyor, önbellekte de olmadığı için istek ERR_FAILED
   // oluyordu (liste telefonda açılmıyor, "Doğru"dan sonraki tazeleme düşüyordu).

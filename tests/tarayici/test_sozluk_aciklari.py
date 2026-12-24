@@ -50,6 +50,21 @@ def test_gonderilemeyen_kaydi_yeniden_acan_okur_sunucudaki_degeri_gorur(sayfa):
     assert _sunucudaki_saint() == ("Azize", "rütbe", ["Ermiş"])
 
 
+def test_hizli_ekleme_sozlukte_olan_terimi_sormadan_ezmez(sayfa):
+    _ekli_saint()
+    _sozluge_git(sayfa)
+    sayfa.locator("#glossSource").fill("Saint")
+    sayfa.locator("#glossTarget").fill("Azize")
+    sayfa.locator("#glossAddBtn").click()
+    uyari = sayfa.locator("#glossPending .gloss-pending-hata")
+    expect(uyari).to_contain_text("sözlükte zaten vardı")
+    expect(uyari).to_contain_text("sunucuda şu an: Aziz")
+    assert _sunucudaki_saint() == ("Aziz", "rütbe", ["Ermiş"])
+    uyari.locator("button", has_text="Benimkini yaz").click()
+    js_bekle(sayfa, KUYRUK_BOS)
+    assert _sunucudaki_saint() == ("Azize", "rütbe", ["Ermiş"])
+
+
 def test_reddedilen_silmeden_sonra_ayni_adi_yazmak_oteki_cihazin_kaydini_ezmez(sayfa):
     from core import glossary
 
@@ -230,3 +245,30 @@ def test_gec_biten_istek_baska_kitabin_sozlugunu_bozmaz(sayfa):
       return [Object.keys(m.glossRows), Object.keys(m.glossTermsSonHal), m.sozlukBellekte(slug), Object.keys(donen)];
     }""", SLUG)
     assert sonuc == [["Saint"], ["Saint"], True, ["Baska"]]
+
+
+def test_kisi_fisinde_yeni_ad_sozlukte_varsa_yazildi_gibi_gosterilmez(sayfa):
+    from core import glossary
+
+    tohum.kitap()
+    tohum.sozluk(SLUG, {"Kaan": "Kaan", "Warden": "Muhafız"})
+    glossary.tanim_yaz(SLUG, "Kaan", None, "kisi")
+    sayfa.goto(sayfa.taban + "/")
+    sayfa.locator("#shelves .spine[data-slug]").first.click()
+    sayfa.locator("#openGlossaryBtn").click()
+    sayfa.evaluate("async ([s, k]) => (await import('/js/kisi-fisi.js')).kisiFisiAc(s, k)",
+                   [SLUG, glossary.kayit_bul(SLUG, "Kaan")["kimlik"]])
+    sayfa.locator("#kisiFisiIcerik button", has_text="Yeni ad").first.click()
+    sayfa.locator("#bagKaynak").fill("Warden")
+    sayfa.locator("#bagKarsilik").fill("Gardiyan")
+    sayfa.locator("#bagKaydet").click()
+    expect(sayfa.locator("#bagDurum")).to_contain_text("sunucuda şu an: Muhafız")
+    expect(sayfa.locator("#bagKarsilik")).to_have_value("Gardiyan")
+    assert glossary.kayit_bul(SLUG, "Warden")["target"] == "Muhafız"
+    js_bekle(sayfa, KUYRUK_BOS)
+
+    sayfa.locator("#bagKaynak").fill("Dawn")
+    sayfa.locator("#bagKarsilik").fill("Şafak")
+    sayfa.locator("#bagKaydet").click()
+    expect(sayfa.locator("#bildirim")).to_contain_text("Bağlandı: Dawn")
+    assert glossary.kayit_bul(SLUG, "Dawn")["target"] == "Şafak"

@@ -677,7 +677,8 @@ export function updateGlossPendingNote() {
       // görünür, karar kullanıcınındır.
       const g = op.hata.guncel;
       metin.textContent =
-        `Başka bir cihazda değişti — senin değişikliğin: ${ne}${ekMetni(op.anlamlar)}; ${sunucudakiMetin(g)}.`;
+        `Başka bir cihazda değişti${op.taban_surum === 0 && g ? " ya da sözlükte zaten vardı" : ""} — ` +
+        `senin değişikliğin: ${ne}${ekMetni(op.anlamlar)}; ${sunucudakiMetin(g)}.`;
       dene.textContent = op.tur === "sil" ? "Yine de sil" : "Benimkini yaz";
       dene.addEventListener("click", () => {
         kuyruk.tabaniYenile(op.id, g ? g.surum : 0);
@@ -892,7 +893,8 @@ export async function addGlossTerm() {
   const source = el("glossSource").value.trim();
   if (!source) return el("glossSource").focus();
   const target = el("glossTarget").value.trim() || source;
-  saveTerm(durum.currentBookSlug, source, target); // çevrimdışıysa kuyrukta bekler
+  // Çevrimdışıysa kuyrukta bekler. Taban 0: ad sözlükte varsa karşılığı sorulmadan ezilmez.
+  saveTerm(durum.currentBookSlug, source, target, undefined, undefined, 0);
   el("glossSource").value = "";
   el("glossTarget").value = "";
   await listeyiTazele(durum.currentBookSlug);

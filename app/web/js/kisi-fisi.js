@@ -10,8 +10,8 @@ import { bildir } from "./bildirim.js";
 import { diyalogAc, diyalogKapat } from "./diyalog.js";
 import { durum } from "./durum.js";
 import {
-  flushGlossQueue, foldTerim, glossRows, glossTermsSonHal, kokeneGit, saveTerm,
-  sozlukBellekte, sozluguIsit,
+  flushGlossQueue, foldTerim, glossRows, glossTermsSonHal, kokeneGit, kuyruk, saveTerm,
+  sozlukBellekte, sozluguIsit, sunucudakiMetin,
 } from "./sozluk.js";
 import { terimPaneliAc } from "./terim-paneli.js";
 import { el, markSegment } from "./temel.js";
@@ -528,8 +528,15 @@ async function formuKaydet(f) {
     adAdi = el("bagKaynak").value.trim();
     if (!adAdi) return durumYaz("Kaynak ad gerekli.");
     const kosul = el("bagKosul").value.trim();
-    saveTerm(fis.slug, adAdi, el("bagKarsilik").value.trim(), kosul || undefined, null, undefined, undefined);
+    const { id } = saveTerm(fis.slug, adAdi, el("bagKarsilik").value.trim(), kosul || undefined, null, 0);
     await flushGlossQueue();
+    if (kuyruk.islemDurumu(id) === "hata") {
+      const { hata } = kuyruk.sonIslem(fis.slug, adAdi);
+      kuyruk.vazgec(id); // değer formda duruyor, sözlük ekranında ikinci kez sorulmasın
+      return durumYaz(hata.kod === 409
+        ? `Yazılmadı: ${adAdi} sözlükte zaten var, ${sunucudakiMetin(hata.guncel)}. "Sözlükten seç" ile bağlayabilirsin.`
+        : `Yazılmadı: ${hata.mesaj || hata.kod}`);
+    }
     govde.ad_kaynak = adAdi;
   }
   el("bagKaydet").disabled = true;
