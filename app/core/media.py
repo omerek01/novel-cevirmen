@@ -17,6 +17,10 @@ def media_root() -> Path:
     return db.db_path().parent / "media"
 
 
+def toplam_bayt() -> int:
+    return sum(f.stat().st_size for f in media_root().rglob("*") if f.is_file())
+
+
 def safe_name(name: str) -> str:
     """Yalnız güvenli karakterler (harf/rakam/._-); `..`, `/`, `\\` elenir."""
     return re.sub(r"[^A-Za-z0-9._-]", "_", name or "") or "x"

@@ -11,14 +11,13 @@
 import { bildir } from "./bildirim.js";
 import { durum, views } from "./durum.js";
 import {
-  fetchGlossary,
   fetchWithTimeout,
   glossRows,
   glossSpoiler,
   kuyruk,
   kuyrukDinle,
   flushGlossQueue,
-  renderGlossary,
+  listeyiTazele,
   sunucudaSilindi,
 } from "./sozluk.js";
 import { anahtarla } from "./sozluk-kuyruk.js";
@@ -778,8 +777,6 @@ async function reddiKaldir(slug, source, tazeleSonra = true) {
 }
 
 async function tazele(slug) {
-  if (slug === durum.currentBookSlug && !views.glossary.hidden) {
-    renderGlossary(await fetchGlossary(slug, { taze: true }));
-  }
+  if (slug === durum.currentBookSlug && !views.glossary.hidden) await listeyiTazele(slug, { taze: true });
   await incelemeyiYukle(slug);
 }

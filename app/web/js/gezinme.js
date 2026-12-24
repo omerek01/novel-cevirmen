@@ -5,6 +5,7 @@ import { diyalogAcikMi, diyalogKapat } from "./diyalog.js";
 import { settings } from "./ayarlar.js";
 import { startOfflineDownloadAll } from "./cevrimdisi.js";
 import { views } from "./durum.js";
+import { openGecmis } from "./gecmis.js";
 import { openBook } from "./kitap.js";
 import { renderLibrary } from "./kutuphane.js";
 import { bolumdeAra, hudGoster, kokeneOdaklan, loadChapter, persistScroll } from "./okuyucu.js";
@@ -64,6 +65,9 @@ export function applyNavState(state, kitapGorununce) {
       break;
     case "apidurum":
       apiDurumGoster();
+      break;
+    case "gecmis":
+      openGecmis();
       break;
     case "reader":
       // Köken varken KAYITLI KONUM geri yüklenmez: kullanıcı "kaldığın yere"

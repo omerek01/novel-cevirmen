@@ -1,31 +1,37 @@
-/* Kitap ekle: URL / metin yapıştır / dosya (EPUB, PDF, manga). */
+/* Kitap ekle: tek alan. Bağlantı, bölüm metni ya da dosya (EPUB, PDF, manga); türü uygulama anlar. */
 
 import { diyalogAc, diyalogKapat } from "./diyalog.js";
+import { girdiyiCoz } from "./ekle-yardimci.js";
 import { navigate } from "./gezinme.js";
 import { fetchBooks } from "./kutuphane.js";
-import { el, markSegment } from "./temel.js";
+import { el } from "./temel.js";
 
 /* ---------- kitap ekle ---------- */
-/* Kitap Ekle: URL · METİN sekmeleri (D-B4/5/8v2). Paste taslağı localStorage'da
-   yaşar — modal kapansa da kaybolmaz; başarılı gönderimde temizlenir. */
+/* Metin taslağı localStorage'da yaşar — modal kapansa da kaybolmaz; başarılı gönderimde temizlenir. */
 export const LS_PASTE_DRAFT = "novellink:pasteDraft";
-export let addTab = "url";
 
-export function setAddTab(tab) {
-  addTab = tab;
-  markSegment("addtab", tab, "data-add-tab");
-  el("addTabUrl").hidden = tab !== "url";
-  el("addTabPaste").hidden = tab !== "paste";
-  el("addTabDosya").hidden = tab !== "dosya";
-  el("addConfirm").textContent = tab === "dosya" ? "Yükle ve Oku" : "Ekle ve Oku";
+const seciliDosya = () => el("fileInput").files[0] || null;
+
+const TUR_METNI = {
+  url: "Bağlantı: bölüm çekilir, çevrilir ve açılır.",
+  manga: "Manga bağlantısı: sayfalar çekilir, balonlar çevrilir.",
+  metin: "Bölüm metni: arka planda çevrilir, rafa eklenir. Kapatsan da taslağın kaybolmaz.",
+  dosya: "Dosya: PDF sayfa sayfa, EPUB bölüm bölüm, manga balon balon, okudukça çevrilir.",
+};
+
+function turuGoster() {
+  const girdi = girdiyiCoz(el("addGirdi").value);
+  const tur = seciliDosya() ? "dosya" : isMangaUrl(girdi.url) ? "manga" : girdi.tur;
+  el("addTur").textContent = TUR_METNI[tur] || "";
+  el("addMetinAlanlari").hidden = tur !== "metin";
+  el("addConfirm").textContent = tur === "dosya" ? "Yükle ve Oku" : "Ekle ve Oku";
 }
 
 // EPUB/PDF dosyasını içe aktar: ham gövde + XHR (yükleme yüzdesi). Başarıda ilk bölüme
 // gider (reader sayfayı/bölümü OKUDUKÇA çevirir: PDF sayfa görseli, EPUB yerinde HTML).
 // İçe aktarım ÇEVİRMEZ, yalnız sahneler → kota tek dosyayla tükenmez.
 export function uploadFile() {
-  const f = el("fileInput").files[0] || null;
-  if (!f) return el("fileInput").focus();
+  const f = seciliDosya();
   const isPdf = /\.pdf$/i.test(f.name);
   const isEpub = /\.epub$/i.test(f.name);
   const isManga = /\.(cbz|zip|jpe?g|png|webp)$/i.test(f.name);
@@ -88,7 +94,7 @@ export function savePasteDraft() {
       book: el("pasteBookTitle").value,
       title: el("pasteChapterTitle").value,
       no: el("pasteChapterNo").value,
-      text: el("pasteText").value,
+      text: girdiyiCoz(el("addGirdi").value).metin || "",
     }));
   } catch {}
 }
@@ -99,7 +105,7 @@ export function restorePasteDraft() {
     el("pasteBookTitle").value = d.book || "";
     el("pasteChapterTitle").value = d.title || "";
     el("pasteChapterNo").value = d.no || "";
-    el("pasteText").value = d.text || "";
+    el("addGirdi").value = d.text || "";
   } catch {}
 }
 
@@ -117,16 +123,16 @@ export async function fillPasteBookSelect() {
 }
 
 export async function openAddModal() {
-  el("addUrlInput").value = "";
+  el("addGirdi").value = "";
   restorePasteDraft();
-  // Dosya sekmesini sıfırla (önceki hata/ilerleme kalmasın).
+  // Dosyayı sıfırla (önceki hata/ilerleme kalmasın).
   el("fileInput").value = "";
   el("uploadProgress").hidden = true;
   el("uploadStatus").textContent = "";
-  setAddTab(addTab);
+  turuGoster();
   diyalogAc("addModal");
   fillPasteBookSelect();
-  if (addTab === "url") el("addUrlInput").focus();
+  el("addGirdi").focus();
 }
 export function closeAddModal() {
   savePasteDraft(); // taslak kaybolmasın
@@ -135,12 +141,8 @@ export function closeAddModal() {
 
 export async function submitPaste() {
   const btn = el("addConfirm");
-  const text = el("pasteText").value.trim();
+  const text = girdiyiCoz(el("addGirdi").value).metin;
   const title = el("pasteChapterTitle").value.trim();
-  if (!text) {
-    el("pasteText").focus();
-    return;
-  }
   const slug = el("pasteBookSelect").value || null;
   const no = parseInt(el("pasteChapterNo").value, 10);
   btn.disabled = true;
@@ -161,7 +163,7 @@ export async function submitPaste() {
     try {
       localStorage.removeItem(LS_PASTE_DRAFT);
     } catch {}
-    ["pasteBookTitle", "pasteChapterTitle", "pasteChapterNo", "pasteText"].forEach(
+    ["pasteBookTitle", "pasteChapterTitle", "pasteChapterNo", "addGirdi"].forEach(
       (id) => (el(id).value = "")
     );
     diyalogKapat("addModal");
@@ -212,35 +214,32 @@ export function kur() {
 
   /* ---------- kitap ekle olayları ---------- */
   el("addCancel").addEventListener("click", closeAddModal);
-  document.querySelectorAll("[data-add-tab]").forEach((b) =>
-    b.addEventListener("click", () => setAddTab(b.getAttribute("data-add-tab")))
-  );
-  ["pasteBookTitle", "pasteChapterTitle", "pasteChapterNo", "pasteText"].forEach((id) =>
+  ["pasteBookTitle", "pasteChapterTitle", "pasteChapterNo", "addGirdi"].forEach((id) =>
     el(id).addEventListener("input", savePasteDraft)
   );
+  el("addGirdi").addEventListener("input", () => {
+    el("fileInput").value = ""; // son yaptığı geçerli: yazmaya dönen okur dosyadan vazgeçti
+    turuGoster();
+  });
+  el("fileInput").addEventListener("change", turuGoster);
   el("pasteBookSelect").addEventListener("change", () => {
     // Mevcut kitaba eklerken kitap adı alanı anlamsız — gizle.
     el("pasteBookTitle").hidden = !!el("pasteBookSelect").value;
   });
 
   el("addConfirm").addEventListener("click", () => {
-    if (addTab === "paste") {
-      submitPaste();
-      return;
-    }
-    if (addTab === "dosya") {
-      uploadFile();
-      return;
-    }
-    const url = el("addUrlInput").value.trim();
-    if (url) {
-      if (isMangaUrl(url)) return importMangaUrl(url); // manga sitesi → sayfaları çek+çevir
-      closeAddModal();
-      navigate({ view: "reader", url });
-    }
+    if (seciliDosya()) return uploadFile();
+    const { tur, url } = girdiyiCoz(el("addGirdi").value);
+    if (!tur) return el("addGirdi").focus();
+    if (tur === "metin") return submitPaste();
+    if (isMangaUrl(url)) return importMangaUrl(url); // manga sitesi → sayfaları çek+çevir
+    closeAddModal();
+    navigate({ view: "reader", url });
   });
-  el("addUrlInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") el("addConfirm").click();
+  el("addGirdi").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || girdiyiCoz(el("addGirdi").value).tur !== "url") return;
+    e.preventDefault(); // bağlantıda Enter gönderir, metinde satır açar
+    el("addConfirm").click();
   });
   el("addModal").addEventListener("click", (e) => {
     if (e.target === el("addModal")) closeAddModal();

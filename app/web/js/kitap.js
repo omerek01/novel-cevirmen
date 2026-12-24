@@ -65,7 +65,9 @@ export async function openBook(slug, gorununce) {
     const res = await fetch(`/api/book/${encodeURIComponent(slug)}/chapters`);
     const data = await res.json();
     durum.currentChapters = data.chapters || [];
-    el("bookHeroInfo").textContent = `${durum.currentChapters.length} bölüm çevrildi`;
+    const yeni = durum.currentChapters.filter((c) => c.yeni).length;
+    el("bookHeroInfo").textContent =
+      `${durum.currentChapters.length} bölüm çevrildi` + (yeni ? ` · ${yeni} yeni` : "");
     if (sonArama) metinSonuclariniCiz(sonArama);
     else applyChapterFilter();
     // Beklemeden: toplu çeviriyle hazırlanmış bölümler de "çevrimdışı indir"
@@ -245,6 +247,17 @@ export function renderChapterList(chapters, book, query) {
       yer.className = "chapter-here";
       yer.textContent = "burada";
       row.append(yer);
+    } else if (ch.yeni || ch.okundu) {
+      row.classList.toggle("okundu", !ch.yeni);
+      const isaret = document.createElement("span");
+      isaret.className = "chapter-isaret";
+      isaret.textContent = ch.yeni ? "yeni" : "✓";
+      if (!ch.yeni) {
+        isaret.setAttribute("role", "img");
+        isaret.setAttribute("aria-label", "okundu");
+        isaret.title = new Date(ch.okundu * 1000).toLocaleDateString("tr-TR") + " okundu";
+      }
+      row.append(isaret);
     }
     row.addEventListener("click", () => navigate({ view: "reader", url: ch.url }));
     const del = document.createElement("button");

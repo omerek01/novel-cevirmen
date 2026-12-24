@@ -58,6 +58,7 @@
          arka plan isi kullanicinin onunu kesmemeli. -->
     <p id="autoOffline" class="lib-stats auto-offline" hidden></p>
     <div class="lib-actions">
+      <button id="gecmisBtn" class="ghost-line-btn">OKUMA GEÇMİŞİ →</button>
       <button id="offlineAllBtn" class="ghost-line-btn">⤓ HEPSİNİ ÇEVRİMDIŞI İNDİR</button>
     </div>
   </section>
@@ -243,6 +244,22 @@
     </div>
   </section>
 
+  <!-- OKUMA GEÇMİŞİ (js/gecmis.js) -->
+  <section id="gecmisView" class="view" hidden>
+    <header class="reader-bar">
+      <button id="gecmisGeri" class="ghost-btn" aria-label="Kütüphaneye dön">←</button>
+      <div class="reader-titles">
+        <h1 class="book-view-title">OKUMA GEÇMİŞİ</h1>
+      </div>
+      <span class="ghost-btn bar-spacer" aria-hidden="true">←</span>
+    </header>
+    <div class="book-body">
+      <div id="gecmisListe"></div>
+      <p id="gecmisBilgi" class="gloss-hint" role="status" aria-live="polite"></p>
+      <button id="gecmisDevam" class="pill" hidden>Daha eski</button>
+    </div>
+  </section>
+
   <!-- OKUYUCU -->
   <!-- API DURUMU: beş Gemini anahtarının son gözlemi, bugünkü istekler, model
        geçişleri. Yalnız sunucunun KAYDINI okur (Google'a istek atmaz). -->
@@ -371,23 +388,15 @@
   <dialog id="addModal" class="modal" aria-labelledby="addModal-baslik">
     <div class="modal-card">
       <h3 id="addModal-baslik" class="modal-title">KİTAP EKLE</h3>
-      <!-- D-B4/5/8v2: tek giriş, açık sekmeler (DOSYA sekmesi EPUB/PDF dilimiyle gelir). -->
-      <div class="segmented add-tabs" role="group" aria-label="Ekleme türü">
-        <button class="seg" data-add-tab="url" aria-pressed="true">URL</button>
-        <button class="seg" data-add-tab="paste" aria-pressed="false">METİN</button>
-        <button class="seg" data-add-tab="dosya" aria-pressed="false">DOSYA</button>
-      </div>
-      <div id="addTabUrl">
-        <p class="modal-hint">Roman bölüm linki (novelbin, freewebnovel…) ya da manga bölüm
-          linki (asurascans) yapıştır. Manga sayfaları çekilip balonlar çevrilir.</p>
-        <input id="addUrlInput" type="url" inputmode="url" autocomplete="off"
-               placeholder="https://…/chapter-1" />
-      </div>
-      <div id="addTabPaste" hidden>
-        <p class="modal-hint">
-          İngilizce bölüm metnini yapıştır: arka planda çevrilir, rafa eklenir.
-          Taslağın kapansa da kaybolmaz.
-        </p>
+      <!-- Tek alan: yazılanın bağlantı mı metin mi olduğunu js/ekle-yardimci.js ayırır. -->
+      <p id="addAciklama" class="modal-hint">Bölümün bağlantısını ya da İngilizce metnini yapıştır, veya dosya seç.</p>
+      <textarea id="addGirdi" class="paste-field paste-text" rows="4" autocomplete="off"
+                aria-label="Bölüm bağlantısı ya da metni" aria-describedby="addAciklama"
+                placeholder="https://…/chapter-1 ya da bölüm metni"></textarea>
+      <input id="fileInput" class="paste-field" type="file" aria-label="Dosya: EPUB, PDF ya da manga"
+             accept=".epub,.pdf,.cbz,.zip,.jpg,.jpeg,.png,.webp" />
+      <p id="addTur" class="modal-hint" role="status" aria-live="polite"></p>
+      <div id="addMetinAlanlari" hidden>
         <select id="pasteBookSelect" class="paste-field" aria-label="Hedef kitap">
           <option value="">— Yeni kitap —</option>
         </select>
@@ -397,21 +406,10 @@
                autocomplete="off" placeholder="Bölüm başlığı (örn. Chapter 12)" />
         <input id="pasteChapterNo" class="paste-field" type="number" min="1"
                inputmode="numeric" placeholder="Bölüm no (boş = otomatik sıradaki)" />
-        <textarea id="pasteText" class="paste-field paste-text" rows="7"
-                  placeholder="İngilizce metni buraya yapıştır…"></textarea>
       </div>
-      <div id="addTabDosya" hidden>
-        <p class="modal-hint">
-          EPUB, PDF veya manga (CBZ/ZIP/görsel) seç. PDF <b>sayfa sayfa</b> (düzen
-          korunarak), EPUB <b>bölüm bölüm</b>, manga <b>balonlar</b> Türkçe'ye çevrilir.
-          Çeviri okudukça yapılır — kotan tek dosyayla tükenmez.
-        </p>
-        <input id="fileInput" class="paste-field" type="file"
-               accept=".epub,.pdf,.cbz,.zip,.jpg,.jpeg,.png,.webp" />
-        <div id="uploadProgress" class="upload-progress" hidden>
-          <div class="upload-bar"><span></span></div>
-          <p id="uploadStatus" class="modal-hint" aria-live="polite"></p>
-        </div>
+      <div id="uploadProgress" class="upload-progress" hidden>
+        <div class="upload-bar"><span></span></div>
+        <p id="uploadStatus" class="modal-hint" aria-live="polite"></p>
       </div>
       <div class="modal-actions">
         <button id="addCancel" class="pill">Vazgeç</button>
@@ -813,6 +811,9 @@
       <span>Önceki çeviri</span>
       <button id="arsivGeri" class="pill">Geri dön</button>
     </div>
+    <!-- Sunucudan ve cihazdan okunur (js/durum-yardimci.js). -->
+    <p class="ayar-bolumu">Durum</p>
+    <dl id="durumKutusu" class="api-ozet"></dl>
     <p class="ayar-bolumu">Bakım</p>
     <div class="setting-row">
       <span>Cloudflare oturumu</span>

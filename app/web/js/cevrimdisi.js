@@ -7,7 +7,7 @@ import { durum, views } from "./durum.js";
 import { openBook, pollBulk } from "./kitap.js";
 import { fetchBooks } from "./kutuphane.js";
 import { chapterListFor } from "./okuyucu.js";
-import { ICONS, el } from "./temel.js";
+import { ICONS, boyutYaz, el } from "./temel.js";
 import { onbellekBayatMi } from "./terim-yardimci.js";
 
 export let offlineStop = false;
@@ -250,11 +250,6 @@ export async function kitapOnbellekOzeti(urller) {
     return null;
   }
   return { adet: bulunan.size, bayt, bilinmeyen, son: son || null };
-}
-
-function boyutYaz(bayt) {
-  if (bayt < 1048576) return Math.max(1, Math.round(bayt / 1024)) + " KB";
-  return (bayt / 1048576).toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " MB";
 }
 
 /* `navigator.storage.persist()` bir İSTEKTİR, garanti değil: tarayıcı reddedebilir

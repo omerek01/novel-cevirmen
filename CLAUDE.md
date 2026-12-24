@@ -1267,7 +1267,8 @@ Her şey **tek SQLite dosyasında**: `cache/chapters.db` (WAL modu). Mantıksal 
 `settings` (sunucu-taraflı genel ayarlar — bugün yalnız çeviri modeli seçimi) ve
 `kullanim` (ücretli model token sayacı). **Merkezi şema/migration
 dosyası yoktur** — her modülün `_connect()`'i kendi tablosunu `CREATE TABLE IF NOT EXISTS`
-ile tembel oluşturur. **Yeni sütun eklerken `db.ensure_column()` kullan** (idempotent;
+ile tembel oluşturur. Bağlantı yalnız `db.connect()`ten alınır (WAL + 10 sn kilit bekleme; 2026-12-24'ten beri
+sözlük ve kütüphane de; salt okunur açan `kitap_profili` hariç). **Yeni sütun eklerken `db.ensure_column()` kullan** (idempotent;
 SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştirir;
 `tests/conftest.py` her testi geçici DB'ye yönlendiren autouse fixture ile izole eder.
 
@@ -1534,8 +1535,19 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
   koşul, ek anlam aynı) ilerler. Koşul ve ek anlam da panelin GÖSTERDİĞİNDEN farklıysa gönderilir (`eskiKosul`,
   `eskiAnlamlar`): listeyle kıyaslanınca okurun hiç görmediği koşul silinmiş sayılıyordu. Reddedilen işlemde
   `eskiAnlamlar` sunucudaki listedir. Ad değişince eski adla kuyrukta işlem kaldıysa ikisi de sunucudaki kayıttan
-  alınır, formun tamamı yeni adla gider (yoksa yazılan koşul eski adla reddediliyordu). Aynı kitap tazelenirken
+  alınır, formun tamamı yeni adla gider (yoksa yazılan koşul eski adla reddediliyordu). "Gönderilemedi" diyen kayıt
+  yeniden açılınca taban, durum satırında gösterilen sunucu kaydıdır (`reddedileniGor`). Ad değişmeden önce bekleyen
+  kayıt gönderilir; o sırada reddedilirse ad DEĞİŞMEZ, okur önce sunucudaki değeri görür. Aynı kitap tazelenirken
   `glossRows` boşaltılmaz: o sırada açılan panel gördüğü sürümü bulamıyordu. Başka kitaba geçince boşaltılır.
+- **İstek numarası** (2026-12-24): kuyruktaki her kaydetme ve silme `istek` numarası taşır, `sozluk_silme`de durur;
+  ikinci kez gelen istek yazmaz. Yerine yenisi konan, yanıtı gelmemiş isteklerin numaraları `yerine` ile gider
+  (`glossary._yerine_gec`): ulaşmamış olan iptal edilir (geç gelen ekleme sildiğin terimi geri getirmez), ulaşmış
+  olanın yazdığı sürüm taban sayılır (okur kendi kaydıyla çakışmaz). Yanıttaki `taban_surum` o isteğin yazdığı
+  sürümdür; `kayit` sonradan okunur, öteki cihazın olabilir, sonraki düzenlemenin tabanı ondan ALINMAZ.
+- **Boşalan sürüm** (`sozluk_surumu.bosalan`): silinen ya da adı değişen kaydın en yüksek sürümü. Aynı adla yeniden
+  eklenen ya da o ada taşınan kayıt bunun üstünden başlar, eskisini görmüş cihazın tabanıyla denk düşmez. Kitap
+  birleştirmede hedefe geçer. Kayda sürüm yazan yeni bir yol da buna bakmalı.
+- Sözlük uçları kitabın eski (birleştirilmiş) adresini `library.resolve_slug` ile çözer; yeni uç da çözmeli.
 - **Geçmiş**: sözlüğe YAZAN her fonksiyon `_gecmise_yaz` çağırır; `tests/test_sozluk_surum.py`
   statik tel tuzağı atlayanı yakalar. Yeni bir yazma yolu eklerken ya geçmişe yaz ya da
   (yalnız prompt dışı alan yazıyorsa) istisna listesine gerekçesiyle ekle.
@@ -1589,6 +1601,8 @@ SQLite'ta `ADD COLUMN IF NOT EXISTS` yok). `NOVEL_DB_PATH` env'i yolu değiştir
     (ulaşmadı, 409 aldı, kayıt yoktu) null, istemcininki kalır. Yanıttaki `kayit.surum`a TAŞINMAZ: o kayıt öteki
     cihazın olabilir, okur görmediği düzeltmeyi uyarısız ezerdi. `onceki_anlamlar` da panelin
     gösterdiği listedir; kuyruk onu "geri"nin kaydından ya da yanıtından yenilemez.
+  - Geri alınan kayıt onay hâliyle döner (`ONAY_ALANLARI`: aday aday, kural kural); içe aktarma bu alanları yok sayar.
+  - Silmenin yuttuğu, sunucuya gitmemiş düzenleme (`yutulan`) GERİ AL ile kuyruğa döner (`kuyruk.silmeyiGeriAl`).
   - GERİ AL basıldığı an kuyruğa "geri" işlemi girer (yalnız hiç gönderilmemiş silmeden vazgeçilir). Geri alınan
     silme bir daha GÖNDERİLMEZ; aynı terimin sonraki kaydı "geri"yi düşürmez, ondan sonra gider.
 - **Çelişen ad** (`sozluk_kapi.ad_celiskileri`, 2026-12-21): aynı ad iki kayıtta başka sözcüklerle çevrilmişse
@@ -1727,7 +1741,8 @@ da ek anlam taşıyan kayıt kalır. Bilinen sınır: ad yanlışlıkla Türkçe
 doğrulama 12-07'den beri kapalıydı; araştırma: KeywordGacha/LinguaGacha, Smartcat, dinamik örnekleme).
 (1) **Görülme eşiği** `glossary.GORULME_ESIGI=2`: otomatik aday `oneri_bolumleri`nde önerildiği bölümleri
 sayar; iki farklı bölümde önerilmeden inceleme listesinde görünmez ve modele sorulmaz (`esik_altinda`;
-sayımı NULL eski kayıt muaf). (2) **Kararlardan öğrenme**: `glossary.okur_kararlari` (sozluk_red, onaylanan
+sayımı NULL eski kayıt muaf). Kullanıcı kararı (2026-12-23): eşik sıkı kalır. Adayın yalnız metinde geçmesi sayılmaz,
+modelin kararsız kaldığı elle kayıtlar listeye eklenmez; ikisi yazılıp denendi, kullanıcı istemedi. (2) **Kararlardan öğrenme**: `glossary.okur_kararlari` (sozluk_red, onaylanan
 otomatik kayıtlar, geçmişteki karşılık düzeltmeleri) → `sozluk_dogrulama.benzer_kararlar` partideki
 adaylara en benzerleri `okur_kararlari` alanıyla isteme koyar (karar yoksa istem değişmez). (3) **Ayrı
 model**: Ayarlar → "Sözlük doğrulaması" (`dogrulama_modeli`; çeviri modelleri + Sonnet 5; boş = çeviri
@@ -2028,6 +2043,21 @@ Onarımların ortak kabul ilkesi MQM-APE'dir (Lu ve ark. 2025): hata ancak düze
 hâl gerçekten iyileşmişse (ölçülen kusur azalmış, yeni sözlük ihlali / kalıntı /
 sapma / yabancı alfabe yok, paragraf kısalmamış) düzeltilir; aksi hâlde özgün metin
 kalır.
+
+## Okuma kaydı (2026-12-24)
+
+- **Geçmiş** (`js/gecmis.js`, `GET /api/reading-log`): `reading_log` satırını istemci yazar. Çevrimdışı okunan bölüm
+  cihazda bekler (`novellink:bekleyenOkuma`), bağlantı gelince okunduğu zamanla (`ts`) gider. Kitaptan silinen bölüm
+  listede kalır ama açılmaz: açmak yeniden çevirtirdi.
+- **Okundu / yeni** (`reading_log.bolumleri_isaretle`): "yeni" = kitap okunmaya başladıktan sonra, son 7 günde gelmiş ve
+  okunmamış bölüm. Geliş anı `chapters.eklendi`dir; `created_at` her yazımda tazelenir. Önceden ısıtılan sıradaki bölüm
+  de okunana dek "yeni" görünür.
+- **Bekleme** (`okuma-hizi.js` `beklemeBaslat`, `reading_wait`): okurun ekrandayken bölümün gelmesini beklediği süre; akışa
+  eklenen bölümde yalnız yükleniyor satırı görünürken işler. 2 sn altı yazılmaz. Çeviri mi, yavaş ağ mı ayrılmaz: hazır
+  bölümün gelişi yavaşsa o da girer. Özet ölçümün başladığı günden sayılır, aynı günlerin okuma süresiyle yan yana verilir.
+- **Ayarlardaki Durum** (`GET /api/settings/durum`, `js/durum-yardimci.js`): "Son kontrol" sunucunun bu cihaza en son yanıt
+  verdiği andır; siteleri yeni bölüm için yoklayan bir iş YOK.
+- **Kitap ekle** tek alandır (`js/ekle-yardimci.js` `girdiyiCoz`): boşluksuz tek adres bağlantı, gerisi metin.
 
 ## Ortam değişkenleri (`.env`, kök dizinde)
 

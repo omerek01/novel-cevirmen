@@ -35,8 +35,10 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
-def log_read(day: str, slug: str, url: str) -> bool:
+def log_read(day: str, slug: str, url: str, ts: float | None = None) -> bool:
     """Bir bölüm okumasını günlüğe yaz (günde bölüm başına bir kez).
+
+    `ts`: okunduğu an; çevrimdışı okuma sonradan gönderilir. Yoksa şimdi.
 
     True = yeni satır yazıldı; False = tekrar/geçersiz girdi/DB meşgul (yutulur —
     istatistik 1 eksik kalır, kabul edilmiş maliyet).
@@ -52,7 +54,7 @@ def log_read(day: str, slug: str, url: str) -> bool:
             cur = conn.execute(
                 "INSERT OR IGNORE INTO reading_log (day, slug, url, ts) "
                 "VALUES (?, ?, ?, ?)",
-                (day, slug, url, time.time()),
+                (day, slug, url, min(ts or time.time(), time.time())),
             )
             conn.commit()
             return cur.rowcount > 0
@@ -80,6 +82,53 @@ def stats(day: str) -> dict:
     finally:
         conn.close()
     return {"today": row[1] or 0, "total": row[0] or 0}
+
+
+def gecmis(atla: int = 0, limit: int = 100) -> dict:
+    """Okunan bölümler, yeniden eskiye. `var`: bölüm hâlâ kitapta mı (silineni açmak yeniden çevirtirdi)."""
+    from . import cache, library  # döngüsel: library -> glossary
+
+    cache._connect().close()  # birleştirilen tablolar yeni veritabanında henüz yok
+    library._connect().close()
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT r.day, r.ts, r.slug, r.url, b.title, c.title, c.chapter_no, c.url IS NOT NULL"
+            " FROM reading_log r LEFT JOIN chapters c ON c.url = r.url LEFT JOIN books b ON b.slug = r.slug"
+            " ORDER BY r.ts DESC, r.rowid DESC LIMIT ? OFFSET ?",
+            (limit + 1, atla),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {
+        "kayitlar": [
+            {"gun": r[0], "ts": r[1], "slug": r[2], "url": r[3], "kitap": r[4] or r[2],
+             "bolum": r[5], "bolum_no": r[6], "var": bool(r[7])}
+            for r in rows[:limit]
+        ],
+        "devami": len(rows) > limit,
+    }
+
+
+YENI_GUN = 7
+
+
+def bolumleri_isaretle(slug: str, bolumler: list[dict]) -> list[dict]:
+    """`okundu`: son okunduğu an ya da None. `yeni`: kitap okunmaya başlandıktan sonra, son `YENI_GUN` günde
+    gelmiş ve okunmamış bölüm (toplu içe aktarılan kitabın bütün sayfaları yeni görünmesin)."""
+    import time
+
+    conn = _connect()
+    try:
+        okunan = dict(conn.execute("SELECT url, MAX(ts) FROM reading_log WHERE slug = ? GROUP BY url", (slug,)))
+        ilk = conn.execute("SELECT MIN(ts) FROM reading_log WHERE slug = ?", (slug,)).fetchone()[0]
+    finally:
+        conn.close()
+    sinir = max(ilk or 0, time.time() - YENI_GUN * 86400)
+    for b in bolumler:
+        b["okundu"] = okunan.get(b["url"])
+        b["yeni"] = bool(ilk and not b["okundu"] and (b["eklendi"] or 0) > sinir)
+    return bolumler
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +173,56 @@ def _hiz_connect() -> sqlite3.Connection:
     # yalnız 0 girer, öbekli hız boya göre ayrı karşılaştırılır.
     db.ensure_column(conn, "reading_speed", "obek", "obek INTEGER NOT NULL DEFAULT 0")
     return conn
+
+
+def _bekleme_connect() -> sqlite3.Connection:
+    conn = db.connect()
+    # `book_slug`: kitap silme ve birleştirme bu sütunu taşıyan tabloları kendiliğinden bulur.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS reading_wait (day TEXT NOT NULL, book_slug TEXT NOT NULL, "
+        "url TEXT NOT NULL, ms INTEGER NOT NULL, ts REAL)")
+    return conn
+
+
+def log_wait(day: str, book_slug: str, url: str, ms: int) -> bool:
+    """Okurun bölümün gelmesini beklediği süre. Bölümün kendi çeviri süresi değil: hazır gelen bölümde yazılmaz."""
+    import time
+
+    try:
+        conn = _bekleme_connect()
+        try:
+            conn.execute("INSERT INTO reading_wait (day, book_slug, url, ms, ts) VALUES (?, ?, ?, ?, ?)",
+                         (day, book_slug, url, ms, time.time()))
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.OperationalError:
+        return False  # best-effort: okuma akışı bozulmasın
+    return True
+
+
+def bekleme_ozeti(day: str) -> dict | None:
+    """Son 30 günün beklemesi ve AYNI günlerin okuma süresi; ölçüm daha yeniyse ilk kaydın gününden sayılır."""
+    if not _DAY_RE.match(day or ""):
+        return None
+    conn = _bekleme_connect()
+    try:
+        satirlar = conn.execute("SELECT day, ms FROM reading_wait WHERE day BETWEEN ? AND ?",
+                                (_gun_ekle(day, -(GUNLUK_GUN - 1)), day)).fetchall()
+    finally:
+        conn.close()
+    if not satirlar:
+        return None
+    bas = min(g for g, _ms in satirlar)
+    conn = _hiz_connect()
+    try:
+        okuma = conn.execute("SELECT COALESCE(SUM(active_ms), 0) FROM reading_speed WHERE day BETWEEN ? AND ?",
+                             (bas, day)).fetchone()[0]
+    finally:
+        conn.close()
+    sureler = [ms for _g, ms in satirlar]
+    return {"bas_gun": bas, "sayi": len(sureler), "toplam_ms": sum(sureler),
+            "ortanca_ms": round(statistics.median(sureler)), "okuma_ms": okuma}
 
 
 def _hdk(chars: int, active_ms: int) -> float:

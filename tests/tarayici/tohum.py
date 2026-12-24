@@ -47,6 +47,11 @@ def temizle() -> None:
             except sqlite3.OperationalError:
                 pass
         try:
+            # Satır kalır (sunucu sürümü önbellek anahtarı sayar); silinmiş terimin sürümü sonraki teste taşınmasın.
+            conn.execute("UPDATE sozluk_surumu SET bosalan = 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
             # Genel tohum kuralları (book_slug NULL) tablo kurulurken bir kez yazılır, kalır.
             conn.execute("DELETE FROM kalip_kurali WHERE book_slug IS NOT NULL")
         except sqlite3.OperationalError:

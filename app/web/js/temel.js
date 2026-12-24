@@ -25,11 +25,16 @@ export const THEME_ICON = { light: ICONS.moon, sepia: ICONS.sun, dark: ICONS.sun
 export const el = (id) => document.getElementById(id);
 
 // İstemcinin YEREL günü (YYYY-MM-DD) — "bugün" sayacı gece yarısı UTC'ye kaymaz.
-export function localDay() {
-  const d = new Date();
+export function localDay(d = new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+export function boyutYaz(bayt) {
+  if (bayt < 1048576) return Math.max(1, Math.round(bayt / 1024)) + " KB";
+  const [bol, birim] = bayt < 1073741824 ? [1048576, " MB"] : [1073741824, " GB"];
+  return (bayt / bol).toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + birim;
+}
+
 export function markSegment(group, value, attr) {
   for (const b of document.querySelectorAll(`[${attr}]`)) {
     b.setAttribute("aria-pressed", b.getAttribute(attr) === value ? "true" : "false");

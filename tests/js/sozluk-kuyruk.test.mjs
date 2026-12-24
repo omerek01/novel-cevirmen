@@ -350,6 +350,20 @@ test("uçuştaki silmenin kimliği okunabilir (geri alma uçuştaki işleme doku
   assert.equal(k.ucustakiKimlik(), null);
 });
 
+test("uçuştaki silme geri alınınca ondan vazgeçilmez, arkasından geri alma gider", async () => {
+  const g = elleGonderici();
+  const k = kuyrukOlustur({ depo: bellekDepo(), gonder: g.gonder });
+  const silme = k.ekle("kitap", "Great", { tur: "sil" });
+  const ucus = k.bosalt();
+  await bekle();
+  k.silmeyiGeriAl("kitap", "Great", silme);
+  g.bekleyen[0].coz(tamam({ silinen: { source: "Great", target: "Ulu" } }));
+  await bekle();
+  assert.deepEqual([g.bekleyen[1].op.tur, g.bekleyen[1].op.istek], ["geri", silme.istek]);
+  g.bekleyen[1].coz(tamam());
+  await ucus;
+});
+
 test("ÇAKIŞMA TABANI: bekleyen eski işlemin tabanı birleşmede korunur", () => {
   const k = kuyrukOlustur({ depo: bellekDepo(), gonder: elleGonderici().gonder });
   k.ekle("kitap", "Saint", { tur: "yaz", target: "Aziz", taban_surum: 3 });
@@ -636,4 +650,122 @@ test("409 alan silme yeniden istenince taze tabanla yeni işlem açılır", asyn
   k.ekle("kitap", "Saint", { tur: "sil", taban_surum: 5 });
   await k.bosalt();
   assert.deepEqual([tabanlar, k.islemler()], [[3, 5], []]);
+});
+
+// ---------- istek numarası (2026-12-24) ----------
+const agHatasi = () => { throw new TypeError("Failed to fetch"); };
+
+test("yerine yenisi yazılan işlemlerin numaraları yeni işlemle gider", async () => {
+  const gidenler = [];
+  let bagli = false;
+  const k = kuyrukOlustur({
+    depo: bellekDepo(),
+    gonder: async (op) => (bagli ? (gidenler.push(op), tamam()) : agHatasi()),
+  });
+  const numaralar = [];
+  for (const alanlar of [{ tur: "yaz", target: "Aziz" }, { tur: "yaz", target: "Ermiş" }, { tur: "sil" }]) {
+    numaralar.push(k.ekle("kitap", "Saint", { ...alanlar, taban_surum: 3 }).istek);
+    await k.bosalt(); // istek yola çıktı, yanıtı gelmedi: sunucuya ulaşmış olabilir
+  }
+  assert.equal(new Set(numaralar.filter(Boolean)).size, 3);
+  bagli = true;
+  await k.bosalt();
+  assert.deepEqual(gidenler.map((o) => [o.tur, o.istek, o.yerine]), [["sil", numaralar[2], numaralar.slice(0, 2)]]);
+});
+
+test("sonraki düzenlemenin tabanı yazılan sürümdür, yanıta karışan öteki cihazın kaydı değil", async () => {
+  const g = elleGonderici();
+  const k = kuyrukOlustur({ depo: bellekDepo(), gonder: g.gonder });
+  k.ekle("kitap", "Saint", { tur: "yaz", target: "Aziz", taban_surum: 1 });
+  const ucus = k.bosalt();
+  await bekle();
+  k.ekle("kitap", "Saint", { tur: "yaz", target: "Ermiş", taban_surum: 1 });
+  g.bekleyen[0].coz(tamam({ kayit: { source: "Saint", target: "ÖTEKİ", surum: 3 }, taban_surum: 2 }));
+  await bekle();
+  assert.equal(g.bekleyen[1].op.taban_surum, 2);
+  g.bekleyen[1].coz(tamam());
+  await ucus;
+});
+
+for (const denendi of [false, true]) {
+  test(`gönderilmemiş düzenleme + sil + GERİ AL düzenlemeyi geri getirir (istek ${denendi ? "denendi" : "yola çıkmadı"})`, async () => {
+    const gidenler = [];
+    let bagli = false;
+    const k = kuyrukOlustur({
+      depo: bellekDepo(),
+      gonder: async (op) => {
+        if (!bagli) agHatasi();
+        gidenler.push([op.tur, op.target, op.taban_surum, op.kosul]);
+        return tamam(op.tur === "geri" ? { kayit: { source: "Saint", surum: 7 }, taban_surum: 7 } : {});
+      },
+    });
+    k.ekle("kitap", "Saint", { tur: "yaz", target: "Ermiş", kosul: "rütbe", taban_surum: 3 });
+    const silme = k.ekle("kitap", "Saint", { tur: "sil", taban_surum: 3 });
+    if (denendi) await k.bosalt();
+    k.silmeyiGeriAl("kitap", "Saint", silme);
+    assert.deepEqual(k.bindir("kitap", { Saint: "Aziz" }), { terms: { Saint: "Ermiş" }, kosullar: { Saint: "rütbe" } });
+    bagli = true;
+    await k.bosalt();
+    assert.deepEqual(gidenler, denendi
+      ? [["geri", undefined, undefined, undefined], ["yaz", "Ermiş", 7, "rütbe"]]
+      : [["yaz", "Ermiş", 3, "rütbe"]]);
+    assert.deepEqual(k.islemler(), []);
+  });
+}
+
+test("sunucuda hiç olmayan terimin silinmesi geri alınınca yalnız yazma gider, yeni numarayla", () => {
+  const k = kuyrukOlustur({ depo: bellekDepo(), gonder: elleGonderici().gonder });
+  const ilk = k.ekle("kitap", "Neph", { tur: "yaz", target: "Nef", taban_surum: 0 });
+  const silme = k.ekle("kitap", "Neph", { tur: "sil", taban_surum: 0 });
+  k.vazgec(silme.id); // silme tamamlandı: sunucu "kayıt yoktu" dedi
+  k.silmeyiGeriAl("kitap", "Neph", silme, null);
+  const [op, ...kalan] = k.islemler();
+  assert.deepEqual([op.tur, op.target, op.yerine, kalan], ["yaz", "Nef", [ilk.istek], []]);
+  assert.ok(op.istek && op.istek !== ilk.istek); // eskisi sunucuda iptal edildi
+});
+
+test("reddedilmiş düzenleme + sil + GERİ AL: düzenleme reddedilmiş hâliyle döner, kendiliğinden gitmez", async () => {
+  const gidenler = [];
+  const k = kuyrukOlustur({
+    depo: bellekDepo(),
+    gonder: async (op) => {
+      gidenler.push(op.tur);
+      return op.tur === "yaz" ? { durum: 409, guncel: { target: "ÖTEKİ", surum: 5 } } : tamam({ taban_surum: 7 });
+    },
+  });
+  k.ekle("kitap", "Saint", { tur: "yaz", target: "Ermiş", taban_surum: 3 });
+  await k.bosalt();
+  const silme = k.ekle("kitap", "Saint", { tur: "sil", taban_surum: 5 });
+  await k.bosalt();
+  k.silmeyiGeriAl("kitap", "Saint", silme, { source: "Saint", target: "ÖTEKİ" });
+  await k.bosalt();
+  assert.deepEqual(gidenler, ["yaz", "sil", "geri"]);
+  assert.deepEqual(k.islemler().map((o) => [o.target, o.durum]), [["Ermiş", "hata"]]);
+});
+
+test("uçuştayken üstüne yazılan düzenleme de sil + GERİ AL ile döner, numarası ve tabanıyla", async () => {
+  let bagli = false;
+  const gidenler = [];
+  const k = kuyrukOlustur({
+    depo: bellekDepo(),
+    gonder: async (op) => {
+      if (!bagli) {
+        // İstek yoldayken okur karşılığı da düzeltiyor, sonra bağlantı kopuyor.
+        if (op.kosul) k.ekle("kitap", "Saint", { tur: "yaz", target: "Azize", taban_surum: 3 });
+        agHatasi();
+      }
+      gidenler.push(op);
+      return tamam({ taban_surum: 7 });
+    },
+  });
+  const ilk = k.ekle("kitap", "Saint", { tur: "yaz", target: "Ermiş", kosul: "yeni", taban_surum: 3 });
+  await k.bosalt();
+  const silme = k.ekle("kitap", "Saint", { tur: "sil", taban_surum: 3 });
+  k.silmeyiGeriAl("kitap", "Saint", silme);
+  assert.deepEqual(k.bindir("kitap", { Saint: "Aziz" }, { Saint: "eski" }), { terms: { Saint: "Azize" }, kosullar: { Saint: "yeni" } });
+  bagli = true;
+  await k.bosalt();
+  const yazma = gidenler.at(-1);
+  assert.deepEqual([yazma.target, yazma.kosul, yazma.taban_surum], ["Azize", "yeni", 3]);
+  assert.ok(yazma.yerine.includes(ilk.istek));
 });

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from pathlib import Path
 
 _DEFAULT_DB = Path(__file__).resolve().parent.parent.parent / "cache" / "chapters.db"
@@ -21,12 +22,22 @@ def db_path() -> Path:
 
 
 def connect() -> sqlite3.Connection:
-    """Veritabanına bağlanır ve WAL modu ile busy_timeout pragmalarını kurar."""
+    """Veritabanına bağlanır: WAL kipi, kilitliyse 10 sn bekleme. Bütün modüller bağlantıyı buradan alır."""
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=10000")
+    conn = sqlite3.connect(str(path), timeout=10)
+    # WAL kipi dosyada kalıcıdır, yalnız yeni veritabanında açılır. O geçiş busy_timeout'u BEKLEMEZ: eşzamanlı
+    # ilk bağlantılardan biri anında "database is locked" alıyordu (4 bağlantıyla 300 denemede 197).
+    son = time.monotonic() + 10
+    while conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            break
+        except sqlite3.OperationalError:
+            if time.monotonic() > son:
+                conn.close()
+                raise
+            time.sleep(0.01)
     return conn
 
 

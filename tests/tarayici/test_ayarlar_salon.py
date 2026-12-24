@@ -19,5 +19,5 @@ def _ayarlar(sayfa):
 def test_ayarlar_bolumleri_ve_tema_ornekleri(sayfa):
     panel = _ayarlar(sayfa)
     expect(panel.locator(".ayar-bolumu")).to_have_text(
-        ["Sayfa", "Okuma hızı", "Çeviri modeli", "Çeviri aşamaları", "Bakım"])
+        ["Sayfa", "Okuma hızı", "Çeviri modeli", "Çeviri aşamaları", "Durum", "Bakım"])
     expect(panel.locator("[data-theme-opt] i.theme-swatch")).to_have_count(3)

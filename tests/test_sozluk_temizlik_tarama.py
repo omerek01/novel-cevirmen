@@ -122,3 +122,13 @@ def test_onaylanan_aday_yazma_kapisindan_gecerek_eklenir():
     # Seçilen aday DB'ye gelir; ayrı bağlamlı API onayından önce kural olmaz.
     assert eklenen == {}
     assert 'Ash Gate' not in glossary.ceviri_sozlugu(KITAP)
+
+
+def test_eklenemeyen_alternatif_yazim_kaydi_aynen_birakir():
+    """Eskiden kayıt önce siliniyor, yazım eklenemeyince yalnız karşılığıyla geri yazılıyordu."""
+    glossary.merge_terms(KITAP, {'daemon': 'Şeytan'}, 'auto', 3, {'daemon': 'A daemon came.'})
+    onceki = glossary.kayit_bul(KITAP, 'daemon')
+    rapor = sozluk_temizlik.onerileri_uygula(KITAP, [dict(
+        source='daemon', islem='alternatif_yazim', kanonik='Yok', onay=True, durum='oneri', eski_karsilik='Şeytan')])
+    assert not rapor[0]['uygulandi']
+    assert glossary.kayit_bul(KITAP, 'daemon') == onceki

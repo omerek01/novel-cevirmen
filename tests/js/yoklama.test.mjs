@@ -59,3 +59,10 @@ test("kart: veri yokken yönlendirme, veriyle dakika, hız, değişim, grafik, �
   assert.match(h, /<svg class="hk-grafik"/);
   assert.match(h, /Öbek 3 sözcük: <b>260<\/b>/);
 });
+
+test("hız kartı bölüm bekleme süresini aynı günlerin okuma süresiyle yazar", () => {
+  const h = kartHtml({ bugun_dk: 0, bekleme: {
+    bas_gun: "2026-12-20", sayi: 3, toplam_ms: 180_000, ortanca_ms: 45_000, okuma_ms: 6_000_000 } });
+  assert.match(h, /20 Aralık gününden beri 3 kez .*<b>3 dk<\/b>, ortanca 45 sn\. Aynı günlerde 100 dk okudun/);
+  assert.doesNotMatch(kartHtml({ bugun_dk: 0, bekleme: null }), /bekledin/);
+});

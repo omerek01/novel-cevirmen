@@ -24,9 +24,7 @@ from . import db
 
 
 def _connect() -> sqlite3.Connection:
-    path = db.db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10)
+    conn = db.connect()
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS glossary (
@@ -162,6 +160,9 @@ def _connect() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS sozluk_surumu "
         "(book_slug TEXT PRIMARY KEY, surum INTEGER NOT NULL)"
     )
+    # Adı boşalan (silinen, yeniden adlandırılan) kayıtların en yüksek sürümü. Yeni kayıt bunun üstünden
+    # başlar: aynı adla yeniden eklenen terim, eskisini görmüş cihazın tabanıyla denk düşmesin.
+    db.ensure_column(conn, "sozluk_surumu", "bosalan", "bosalan INTEGER NOT NULL DEFAULT 0")
     conn.execute("CREATE TABLE IF NOT EXISTS sozluk_onceki_onay "
                  "(book_slug TEXT, kimlik TEXT, veri TEXT NOT NULL, PRIMARY KEY(book_slug,kimlik))")
     # Okurun "Doğru" dediği ad çelişkisi (`sozluk_kapi.ad_celiskileri`): bir daha gösterilmez.
@@ -184,11 +185,13 @@ def _connect() -> sqlite3.Connection:
     # SİLME NUMARASI (2026-12-23): okurun her silmesi kendi numarasını taşır, silinen kayıt ekleriyle burada
     # durur. Yanıt yolda kalsa da GERİ AL kendi silmesini bulur; ikinci kez gelen ya da geri alındıktan
     # sonra ulaşan silme bir daha silmez. `kayit` NULL: geri alma silmeden önce geldi. `geri` NULL: geri
-    # alınmadı; sayı: geri yazılan kaydın sürümü, hiçbir şey yazılmadıysa 0.
+    # alınmadı; sayı: geri yazılan kaydın sürümü, hiçbir şey yazılmadıysa 0. Kaydetme isteği de buradadır
+    # (2026-12-24): `surum` yazdığı sürüm. `kayit` ve `surum` birlikte NULL ise istek iptaldir, gelse de uygulanmaz.
     conn.execute(
         "CREATE TABLE IF NOT EXISTS sozluk_silme (istek TEXT PRIMARY KEY, book_slug TEXT NOT NULL, "
         "kayit TEXT, geri INTEGER)"
     )
+    db.ensure_column(conn, "sozluk_silme", "surum", "surum INTEGER")
     # ALTERNATİF YAZIM: aynı varlığın kullanıcı ONAYLI ikinci yazımı (`Orc Empire`
     # kayıtlıyken kaynak sitenin `Ore Empire` yazımı). Otomatik birleştirme YOK —
     # `Orc`/`Ore` farklı anlam da taşıyabilir. Anahtar kitapta tekildir.
@@ -316,12 +319,28 @@ def _tabani_denetle(mevcut: dict | None, taban_surum: int | None) -> None:
         raise SurumCakismasi(mevcut)
 
 
+def _yerine_gec(conn, book_slug: str, yerine: list[str] | None, mevcut: dict | None,
+                taban_surum: int | None) -> int | None:
+    """Okurun yanıtını almadığı ve yerine bu isteği koyduğu istekler. Döner: geçerli çakışma tabanı.
+
+    Hiç ulaşmamış istek iptal edilir: sonradan gelirse uygulanmaz. Ulaşmışsa ve terim hâlâ onun bıraktığı
+    hâldeyse taban odur: okur kendi kaydıyla çakışmaz, araya giren öteki cihazla çakışır."""
+    simdiki = (mevcut or {}).get("surum") or 0
+    for istek in yerine or ():
+        r = conn.execute("SELECT kayit, geri, surum FROM sozluk_silme WHERE istek = ?", (istek,)).fetchone()
+        if r is None:
+            conn.execute("INSERT INTO sozluk_silme (istek, book_slug, geri) VALUES (?, ?, 0)", (istek, book_slug))
+        elif taban_surum is not None and (r[0] or r[2]) and simdiki == (r[2] or r[1] or 0):
+            taban_surum = simdiki
+    return taban_surum
+
+
 def _zaten_yazili(mevcut, taban_surum, target, kosul, origin, tur, book_slug) -> bool:
     """Eski tabanlı yazım, sunucuda ZATEN istenen değeri buluyorsa çakışma değildir.
 
     Canlı vaka (2026-11-09): yazım kilit beklerken 8 sn sürdü, istemci zaman aşımıyla
     vazgeçip AYNI işlemi eski tabanla yeniden gönderdi ve kendi kaydıyla çakıştı
-    (10 sahte 409). Değer aynıysa ezilecek bir şey yoktur; yazmadan başarı döner."""
+    (10 sahte 409). Değer aynıysa ezilecek bir şey yoktur; taban denetlenmez."""
     if taban_surum is None or mevcut is None:
         return False
     if (mevcut.get("surum") or 1) == taban_surum:
@@ -332,16 +351,16 @@ def _zaten_yazili(mevcut, taban_surum, target, kosul, origin, tur, book_slug) ->
         return False
     if tur is not None and mevcut.get("tur") != _tur(tur, book_slug):
         return False
-    # Elle yazım kaydı ELLE yapar (inceleme onayı); otomatik kayıt üstüne aynı değerle
-    # yazılan elle kayıt bu yüzden no-op sayılamaz.
+    # Elle yazım kaydı ELLE yapar (inceleme onayı): okur otomatik kaydın bugünkü hâlini görmüş olmalı.
     return not (origin == "manual" and mevcut.get("origin") != "manual")
 
 
-def _kitap_surumunu_artir(conn: sqlite3.Connection, book_slug: str) -> int:
+def _kitap_surumunu_artir(conn: sqlite3.Connection, book_slug: str, bosalan: int | None = 0) -> int:
+    """`bosalan`: aynı işlemde adı boşalan kaydın sürümü (`sozluk_surumu.bosalan`)."""
     conn.execute(
-        "INSERT INTO sozluk_surumu (book_slug, surum) VALUES (?, 1) "
-        "ON CONFLICT(book_slug) DO UPDATE SET surum = surum + 1",
-        (book_slug,),
+        "INSERT INTO sozluk_surumu (book_slug, surum, bosalan) VALUES (?, 1, ?) "
+        "ON CONFLICT(book_slug) DO UPDATE SET surum = surum + 1, bosalan = MAX(bosalan, excluded.bosalan)",
+        (book_slug, bosalan or 0),
     )
     return conn.execute(
         "SELECT surum FROM sozluk_surumu WHERE book_slug = ?", (book_slug,)
@@ -535,9 +554,10 @@ def _gecmise_yaz(conn, book_slug, islem, onceki, sonraki, yol, kitap_surumu, ek=
 
 def _satir_ekle(conn: sqlite3.Connection, book_slug: str, satir: dict) -> dict:
     """Yeni satır: kimlik/sürüm/zaman eksikse doldurulur. Yazılan satırı döndürür."""
+    bosalan = conn.execute("SELECT bosalan FROM sozluk_surumu WHERE book_slug = ?", (book_slug,)).fetchone()
     yeni = {a: satir.get(a) for a in _SATIR_ALANLARI}
     yeni["kimlik"] = yeni["kimlik"] or uuid.uuid4().hex[:16]
-    yeni["surum"] = yeni["surum"] or 1
+    yeni["surum"] = max(yeni["surum"] or 1, (bosalan[0] if bosalan else 0) + 1)
     yeni["created_at"] = yeni["created_at"] or time.time()
     yeni["updated_at"] = time.time()
     conn.execute(
@@ -553,6 +573,9 @@ def _satiri_guncelle(conn, book_slug, mevcut, degisen, yol, kitap_surumu_al) -> 
     yazılır; yalnız köken/origin değiştiyse sürüm artmaz, geçmiş yazılmaz."""
     # ELLE düzeltme ve içe aktarma kullanıcının iradesidir: BEKLEMEZ (kullanıcı kararı 2026-10-09).
     # Önce-bekleme yalnız OTOMATİK adaylar içindir (`merge_terms`, origin='auto').
+    if degisen.get("target", mevcut["target"]) != mevcut["target"]:
+        # Modelin notu eski karşılık içindi.
+        degisen = {"dogrulama": None, "dogrulama_notu": None, **degisen}
     yeni = {**mevcut, **degisen}
     prompt_degisti = any(yeni.get(a) != mevcut.get(a) for a in _PROMPT_ALANLARI)
     if prompt_degisti:
@@ -600,6 +623,8 @@ def terimi_yaz(
     anlamlar: list[dict] | None = None,
     onceki_anlamlar: list[dict] | None = None,
     konum: int | None = None,
+    istek: str | None = None,
+    yerine: list[str] | None = None,
 ) -> dict | None:
     """Terimi TEK işlemde ekle/güncelle; yazılan satırı döndürür.
 
@@ -608,6 +633,9 @@ def terimi_yaz(
     * `taban_surum`: istemcinin gördüğü sürüm; uyuşmazsa `SurumCakismasi`.
     * `anlamlar`: None = ek anlamlara dokunma. Koşulla AYNI işlemde yazılır: koşul kısalıp
       ek anlam yazılmazsa öteki anlam kaybolur (`_anlam_listesi`).
+    * `konum`: yazanın okuma konumu; koşulun ve yeni ek anlamın bölüm kökeni olur.
+    * `istek`: isteğin numarası (`sozluk_silme`); ikinci kez gelen ya da iptal edilen istek yazmaz, dönen
+      satırın `surum`u ilk gelişinde yazdığıdır. `yerine`: bkz. `_yerine_gec`.
 
     Koşul ve köken TAŞINIR: okuyucunun kuyruğu çoğu zaman yalnız {source, target}
     gönderir ve sıradan bir karşılık düzeltmesinin bağlam kuralını ya da "ilk
@@ -621,13 +649,19 @@ def terimi_yaz(
     try:
         conn.execute("BEGIN IMMEDIATE")
         mevcut = _bul(conn, book_slug, source)
+        gelmis = conn.execute("SELECT surum FROM sozluk_silme WHERE istek = ?", (istek,)).fetchone()
+        if gelmis:
+            conn.rollback()
+            return {**(mevcut or {}), "surum": gelmis[0] or 0}
         eski_ek = _anlamlar(conn, book_slug, mevcut["kimlik"]) if mevcut else []
+        taban = _yerine_gec(conn, book_slug, yerine, mevcut, taban_surum)
+        if taban != taban_surum and onceki_anlamlar is not None:
+            onceki_anlamlar = gorunur_anlamlar(eski_ek, konum)  # terim okurun kendi yazdığı hâlde
         ek = eski_ek if anlamlar is None else _anlam_listesi(
             mevcut, eski_ek, anlamlar, onceki_anlamlar if mevcut else None, konum)
-        if ek == eski_ek and _zaten_yazili(mevcut, taban_surum, target, kosul, origin, tur, book_slug):
-            conn.rollback()
-            return mevcut
-        _tabani_denetle(mevcut, taban_surum)
+        if ek != eski_ek or not _zaten_yazili(mevcut, taban, target, kosul, origin, tur, book_slug):
+            _tabani_denetle(mevcut, taban)
+        kosul_koken = _koken(kosul.strip(), konum) if isinstance(kosul, str) else None
         kitap_surumu = None
 
         def surum_al() -> int:
@@ -640,6 +674,7 @@ def terimi_yaz(
             satir = _satir_ekle(conn, book_slug, {
                 "source": source, "target": target, "origin": origin or "manual",
                 "kosul": None if kosul is KORU else ((kosul or "").strip() or None),
+                "kosul_koken": kosul_koken,
                 "tur": _tur(tur, book_slug),
                 "durum": None, "inceleme": None,  # elle eklenen kayıt beklemez
             })
@@ -650,6 +685,8 @@ def terimi_yaz(
                 degisen["origin"] = origin
             if kosul is not KORU:
                 degisen["kosul"] = (kosul or "").strip() or None
+                if kosul_koken:
+                    degisen["kosul_koken"] = kosul_koken
             if tur is not None:
                 degisen["tur"] = _tur(tur, book_slug)
             # Kullanıcı kaydı düzenledi: incelemeden geçmiş sayılır. Kapıda TUTULAN
@@ -665,6 +702,9 @@ def terimi_yaz(
             satir = _satiri_guncelle(conn, book_slug, mevcut, degisen, origin or "manual", surum_al)
         if ek != eski_ek:
             satir = _anlamlari_degistir(conn, book_slug, satir, ek)
+        if istek:
+            conn.execute("INSERT INTO sozluk_silme (istek, book_slug, surum) VALUES (?, ?, ?)",
+                         (istek, book_slug, satir["surum"]))
         conn.commit()
         return satir
     except BaseException:
@@ -762,6 +802,10 @@ def _metin_ozeti(metin: str | None) -> str | None:
     return hashlib.sha1(metin.encode("utf-8")).hexdigest()[:16] if metin else None
 
 
+def _koken(metin: str | None, bolum: int | None) -> str | None:
+    return json.dumps({"bolum": int(bolum), "ozet": _metin_ozeti(metin)}) if metin and bolum is not None else None
+
+
 def alan_kokeni_yaz(book_slug: str, source: str, alan: str, bolum: int | None) -> bool:
     """Koşul/tanım metninin hangi bölümün bilgisiyle yazıldığını kaydet (prompt DIŞI).
 
@@ -774,10 +818,9 @@ def alan_kokeni_yaz(book_slug: str, source: str, alan: str, bolum: int | None) -
         satir = _bul(conn, book_slug, normalize_source(source) or source)
         if satir is None or not satir.get(alan):
             return False
-        koken = None if bolum is None else json.dumps({"bolum": int(bolum), "ozet": _metin_ozeti(satir[alan])})
         conn.execute(
             f"UPDATE glossary SET {alan}_koken = ? WHERE book_slug = ? AND source = ?",
-            (koken, book_slug, satir["source"]),
+            (_koken(satir[alan], bolum), book_slug, satir["source"]),
         )
         conn.commit()
         return True
@@ -992,24 +1035,31 @@ YEDEK_ALANLARI = (
     # Görülme eşiğinin sayımı: geri alınan silme adayı eşiğin altına düşürmesin.
     "oneri_bolumleri",
 )
+# Silme GERİ ALINIRKEN kaydın onay hâli de döner. İçe aktarmada yok sayılır: okurun dosyası beklemez.
+ONAY_ALANLARI = ("durum", "kapi", "dogrulama", "dogrulama_notu")
 IMPORT_STRATEJILERI = ("mevcut", "dosya")
 _METIN_SINIRI = {
     "source": 200, "target": 500, "kosul": 2000, "origin": 40, "kaynak_cumle": 2000,
     "inceleme": 20, "tur": 40, "tanim": 2000, "kosul_koken": 2000, "tanim_koken": 2000,
-    "oneri_bolumleri": 20000,
+    "oneri_bolumleri": 20000, "durum": 20, "kapi": 200_000, "dogrulama": 20, "dogrulama_notu": 200_000,
 }
 
 
 def disa_aktar(book_slug: str) -> dict:
     """Kitabın sözlüğünü TAM kayıtlarıyla yedek sözlüğüne çevir (JSON'a hazır)."""
     satirlar = get_glossary_rows(book_slug)
+    ekler_, yasaklar_ = ekler(book_slug), yasaklar(book_slug)
     return {
         "bicim": YEDEK_BICIMI,
         "surum": YEDEK_SURUMU,
         "book_slug": book_slug,
         "disa_aktarim_zamani": time.time(),
         "kayit_sayisi": len(satirlar),
-        "kayitlar": satirlar,
+        "kayitlar": [
+            {**r, **ekler_.get(r["source"], {"yazimlar": [], "anlamlar": []}),
+             "yasaklar": yasaklar_.get(r["source"], [])}
+            for r in satirlar
+        ],
         # GERİYE UYUM: eski okuyucu yalnız bu eşlemeyi okur.
         "terms": {r["source"]: r["target"] for r in satirlar},
     }
@@ -1033,7 +1083,7 @@ def _yedek_kaydi(ham) -> dict | None:
         return None
     kayit: dict = {"source": kaynak}
     for alan in ("target", "kosul", "origin", "kaynak_cumle", "inceleme", "tur", "tanim", "kosul_koken",
-                 "tanim_koken", "oneri_bolumleri"):
+                 "tanim_koken", "oneri_bolumleri", *ONAY_ALANLARI):
         if alan in ham:
             deger = ham[alan]
             if deger is not None and (not isinstance(deger, str) or len(deger) > _METIN_SINIRI[alan]):
@@ -1097,8 +1147,9 @@ def ice_aktar(book_slug: str, kayitlar: list, strateji: str = "mevcut") -> dict:
     return {"gelen": len(kayitlar), **sonuc, "gecersiz": len(kayitlar) - len(gecerli)}
 
 
-def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str) -> dict:
-    """`ice_aktar`ın yazan yarısı: doğrulanmış kayıtları çağıranın işlemine yazar."""
+def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str, *, geri_al: bool = False) -> dict:
+    """`ice_aktar`ın yazan yarısı: doğrulanmış kayıtları çağıranın işlemine yazar. `geri_al`: kaydın onay
+    hâli de yazılır; aday aday olarak, kural kural olarak döner."""
     sonuc = {"eklenen": 0, "guncellenen": 0, "atlanan": 0}
     mevcut = {
         fold_term(r["source"]): r
@@ -1144,6 +1195,7 @@ def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str) ->
                 "kimlik": kayit.get("kimlik") if kayit.get("kimlik") not in kimlikler else None,
                 "surum": (kayit.get("surum") or 0) + 1,
                 "inceleme": kayit.get("inceleme") or None,  # içe aktarılan kayıt beklemez
+                **({a: kayit.get(a) or None for a in ONAY_ALANLARI} if geri_al else {}),
             }
             satir = _satir_ekle(conn, book_slug, yeni)
             kimlikler.add(satir["kimlik"])
@@ -1151,7 +1203,7 @@ def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str) ->
             mevcut[anahtar] = satir
             sonuc["eklenen"] += 1
         elif strateji == "dosya":
-            degisen = {}
+            degisen = {a: kayit.get(a) or None for a in ONAY_ALANLARI} if geri_al else {}
             for a in YEDEK_ALANLARI:
                 if a not in kayit:
                     continue
@@ -1169,8 +1221,7 @@ def _kayitlari_yaz(conn, book_slug: str, kayitlar: list[dict], strateji: str) ->
         else:
             sonuc["atlanan"] += 1
             continue
-        # Ekleri yalnız `silinen` (geri alma) taşır. O türden eki olan kayda yazılmaz: geri alma
-        # geç ya da ikinci kez gelebilir, arada eklenen silinmesin.
+        # O türden eki olan kayda yazılmaz: geri alma geç ya da ikinci kez gelebilir, arada eklenen silinmesin.
         if kayit["anlamlar"] and not _anlamlar(conn, book_slug, satir["kimlik"]):
             satir = _anlamlari_degistir(conn, book_slug, satir, kayit["anlamlar"])
         if kayit["yasaklar"] and satir["source"] not in _yasaklar(conn, book_slug):
@@ -1263,6 +1314,10 @@ def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> 
         for r in conn.execute("SELECT source, kimlik FROM glossary WHERE book_slug = ?", (hedef_slug,))
     }
     kimlik_esle = {s["kimlik"]: hedef_kimligi.get(fold_term(s["source"]), s["kimlik"]) for s in satirlar}
+    # Eski adreste bekleyen düzenleme hedefteki kaydı kendi gördüğü sürüm numarasıyla ezmesin.
+    conn.executemany("UPDATE glossary SET surum = ? WHERE book_slug = ? AND kimlik = ? AND surum < ?",
+                     [((s["surum"] or 1) + 1, hedef_slug, kimlik_esle[s["kimlik"]], (s["surum"] or 1) + 1)
+                      for s in satirlar if kimlik_esle[s["kimlik"]] != s["kimlik"]])
     if _tablo_var(conn, "varlik_bag"):
         def esle(k):
             # Anlam düğümü (`abc#golge`) tabanı eşlenip eki korunarak taşınır.
@@ -1287,6 +1342,9 @@ def kitaba_tasi(conn: sqlite3.Connection, kaynak_slug: str, hedef_slug: str) -> 
             conn.execute(f"INSERT OR IGNORE INTO varlik_deger VALUES ({', '.join('?' for _ in yeni_d)})", yeni_d)
         conn.execute("DELETE FROM varlik_deger WHERE book_slug = ?", (kaynak_slug,))
     conn.execute("DELETE FROM glossary WHERE book_slug = ?", (kaynak_slug,))
+    conn.execute(
+        "INSERT INTO sozluk_surumu (book_slug, surum, bosalan) SELECT ?, 0, bosalan FROM sozluk_surumu WHERE book_slug = ? "
+        "ON CONFLICT(book_slug) DO UPDATE SET bosalan = MAX(bosalan, excluded.bosalan)", (hedef_slug, kaynak_slug))
     conn.execute("DELETE FROM sozluk_surumu WHERE book_slug = ?", (kaynak_slug,))
     return {**{eski: yeni for eski, yeni in kimlik_esle.items() if eski != yeni}, **dusen_aday}
 
@@ -1296,7 +1354,7 @@ def delete_term(
     source: str,
     taban_surum: int | None = None,
     yol: str = "manual",
-    *, reddi_kaydet: bool = False, istek: str | None = None,
+    *, reddi_kaydet: bool = False, istek: str | None = None, yerine: list[str] | None = None,
 ) -> dict | None:
     """Terimi sil; silinen satırı TAM hâliyle döndür (yoksa None).
 
@@ -1308,7 +1366,7 @@ def delete_term(
     Eşleştirme `fold_term` ile: "OreEmpire" silme isteği "Ore Empire" kaydını
     bulur — `set_term` de aynı kuralla yazıyor. `taban_surum` verilirse ve kayıt
     o sürümde değilse `SurumCakismasi` fırlar (öteki cihazın düzeltmesi sessizce
-    silinmesin). `istek`: okurun silmesinin numarası (`sozluk_silme`).
+    silinmesin). `istek`: okurun silmesinin numarası (`sozluk_silme`); `yerine`: bkz. `_yerine_gec`.
     """
     anahtar = normalize_source(source) or source
     conn = _connect()
@@ -1317,12 +1375,13 @@ def delete_term(
         onceki = conn.execute("SELECT kayit, geri FROM sozluk_silme WHERE istek = ?", (istek,)).fetchone()
         if onceki:  # aynı silme ikinci kez geldi ya da okur geri aldı
             conn.rollback()
-            return json.loads(onceki[0]) if onceki[1] is None else None
+            return json.loads(onceki[0]) if onceki[0] and onceki[1] is None else None
         bulunan = _bul(conn, book_slug, anahtar)
+        taban_surum = _yerine_gec(conn, book_slug, yerine, bulunan, taban_surum)
         if bulunan is None:
             # Silinmek istenen kayıt zaten yok: zaman aşımından sonra yinelenen silme
             # (ya da öteki cihazın silmesi) istenen sonuca ulaşmıştır, çakışma değil.
-            conn.rollback()
+            conn.commit()  # `yerine`deki iptaller kalsın
             return None
         _tabani_denetle(bulunan, taban_surum)
         silinen = {
@@ -1354,7 +1413,8 @@ def delete_term(
                 f"DELETE FROM {tablo} WHERE book_slug = ? AND kimlik = ?",
                 (book_slug, bulunan["kimlik"]),
             )
-        _gecmise_yaz(conn, book_slug, "sil", bulunan, None, yol, _kitap_surumunu_artir(conn, book_slug))
+        _gecmise_yaz(conn, book_slug, "sil", bulunan, None, yol,
+                     _kitap_surumunu_artir(conn, book_slug, bulunan["surum"]))
         if istek:
             conn.execute("INSERT INTO sozluk_silme (istek, book_slug, kayit) VALUES (?, ?, ?)",
                          (istek, book_slug, json.dumps(silinen, ensure_ascii=False)))
@@ -1396,7 +1456,7 @@ def silmeyi_geri_al(book_slug: str, source: str, istek: str | None = None,
         if kayit and taban is None and (mevcut is None or (
                 mevcut["origin"] == "auto" and mevcut["inceleme"] != "onaylandi"
                 and mevcut["kimlik"] != kayit.get("kimlik"))):
-            _kayitlari_yaz(conn, book_slug, [kayit], "dosya")
+            _kayitlari_yaz(conn, book_slug, [kayit], "dosya", geri_al=True)
             mevcut = _bul(conn, book_slug, source)
             taban = mevcut["surum"]
         taban = taban or 0
@@ -2063,12 +2123,13 @@ def kaynagi_degistir(book_slug: str, source: str, yeni: str,
         # Kaydın kendi yazımı ana ad olunca yazım listesinden düşer (ikisi aynı olmaz).
         conn.execute("DELETE FROM sozluk_yazim WHERE book_slug = ? AND kimlik = ? AND anahtar = ?",
                      (book_slug, satir["kimlik"], anahtar))
-        yeni_surum = (satir.get("surum") or 1) + 1
+        bosalan = conn.execute("SELECT bosalan FROM sozluk_surumu WHERE book_slug = ?", (book_slug,)).fetchone()
+        yeni_surum = max(satir.get("surum") or 1, bosalan[0] if bosalan else 0) + 1
         conn.execute(
             "UPDATE glossary SET source = ?, surum = ?, updated_at = ? WHERE book_slug = ? AND source = ?",
             (yeni, yeni_surum, time.time(), book_slug, satir["source"]))
         _gecmise_yaz(conn, book_slug, "kaynak", satir, {**satir, "source": yeni, "surum": yeni_surum},
-                     "manual", _kitap_surumunu_artir(conn, book_slug),
+                     "manual", _kitap_surumunu_artir(conn, book_slug, yeni_surum),
                      ek={"eski_kaynak": satir["source"]})
         return _bul(conn, book_slug, yeni)
 
@@ -2104,7 +2165,7 @@ def yazim_ekle(book_slug: str, source: str, yazim: str, taban_surum: int | None 
                     f"DELETE FROM {tablo} WHERE book_slug = ? AND kimlik = ?", (book_slug, baska["kimlik"])
                 )
             _gecmise_yaz(conn, book_slug, "sil", baska, None, "yazim_birlestir",
-                         _kitap_surumunu_artir(conn, book_slug))
+                         _kitap_surumunu_artir(conn, book_slug, baska["surum"]))
         mevcut = conn.execute(
             "SELECT kimlik FROM sozluk_yazim WHERE book_slug = ? AND anahtar = ?", (book_slug, anahtar)
         ).fetchone()

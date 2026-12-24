@@ -30,6 +30,7 @@ import {
 import {
   fetchGlossary,
   fetchWithTimeout,
+  flushGlossQueue,
   glossKosullarSonHal,
   ekAnlamlari,
   glossEkler,
@@ -38,13 +39,15 @@ import {
   kokeneGit,
   kuyruk,
   kuyrukDinle,
+  listeyiTazele,
   overlayGloss,
-  renderGlossary,
   saveTerm,
   sozlukBellekte,
   sozluguIsit,
   spoilerParam,
+  sunucudakiMetin,
   terimDurumu,
+  terimSatiri,
   terimiSilGeriAlinabilir,
   yenidenSuz,
 } from "./sozluk.js";
@@ -281,6 +284,7 @@ function kaynagiSec(kaynak, { oner = false, alandan = false } = {}) {
     yaz("terimDurum", kaynak ? "Sözlükte yok — kaydedince eklenir." : "Kaynak terim gerekli.");
     if (oner && kaynak) oneriIste();
   }
+  reddedileniGor(kayitli || kaynak);
   bolumDugmesiniAyarla();
 }
 
@@ -663,7 +667,15 @@ function kaydet() {
    ardından karşılık/koşul/tür değişiklikleri normal kaydet yolundan yeni adla gider. */
 async function adiDegistirVeKaydet(eski, yeni) {
   const slug = panel.slug;
+  durumuBirak(); // eski adın kaydı bitince ad değişmeden "Sunucuya kaydedildi" yazmasın
   yaz("terimDurum", "Kaynak adı değiştiriliyor…");
+  // Yanıtı beklenen kayıt sürümü ilerletir: ad ondan önce giderse okur kendi kaydıyla çakışır.
+  if (kuyruk.kaynakDurumu(slug, eski) === "bekliyor") {
+    await flushGlossQueue();
+    if (!panel || panel.slug !== slug || panel.kayitli !== eski) return;
+    // Reddedildi: okur sunucudaki hâli görmeden ad değişmesin.
+    if (kuyruk.kaynakDurumu(slug, eski) === "hata") return durumuIzle(eski);
+  }
   let veri;
   try {
     const res = await fetch(`/api/book/${encodeURIComponent(slug)}/glossary/kaynak`, {
@@ -677,8 +689,7 @@ async function adiDegistirVeKaydet(eski, yeni) {
     yaz("terimDurum", "Ad değiştirilemedi: " + err.message);
     return;
   }
-  const terms = await fetchGlossary(slug, { taze: true });
-  if (slug === durum.currentBookSlug && !views.glossary.hidden) renderGlossary(terms);
+  await listeyiTazele(slug, { taze: true });
   const ad = veri.kayit?.source || yeni;
   if (!panel || panel.slug !== slug) return;
   panel.kayitli = ad;
@@ -687,12 +698,19 @@ async function adiDegistirVeKaydet(eski, yeni) {
     yaz("terimDurum", "Ad değişti; sözlük tazelenemedi, paneli yeniden aç.");
     return;
   }
+  yazimlariCiz(ad, glossEkler[ad]?.yazimlar || []); // düğmeler eski adla istek atmasın
+  goruldu(ad, veri.taban_surum); // ad değişikliği de sürümü ilerletti
   // Eski adla kuyrukta kalan düzenleme yeni ada ulaşmaz: fark sunucudaki kayda göre alınır, formdakinin tamamı gider.
+  const eskiler = anahtarla(ad) === anahtarla(eski) ? []
+    : kuyruk.islemler(slug).filter((o) => anahtarla(o.source) === anahtarla(eski));
   if (kuyruk.kaynakDurumu(slug, eski)) {
     panel.eskiKosul = gorunenSozluk(slug).kosullar[ad] || "";
     panel.eskiAnlamlar = glossEkler[ad]?.anlamlar || [];
+    panel.eskiTur = glossRows[ad]?.tur || "";
   }
   kaydet(); // artık kayıtlı: karşılık / koşul / tür normal yoldan yazılır
+  // Yeni adla kuyruğa girdiyse eski addaki kopyası kalmaz: "Gönderilemedi" diye dururdu.
+  if (kuyruk.kaynakDurumu(slug, ad)) eskiler.forEach((o) => kuyruk.vazgec(o.id));
 }
 
 /* Çakışma tabanı: kullanıcının panelde GÖRDÜĞÜ kaydın sürümü. Panel açıkken liste arkada
@@ -704,7 +722,19 @@ function cakismaTabani(ad) {
 }
 
 function goruldu(ad, surum = listedekiSurum(ad)) {
-  panel.gorulen = { surum, icerik: surum ? listedekiIcerik(ad) : null };
+  // Yanıta öteki cihazın kaydı karıştıysa listedeki içerik bu sürümün değildir.
+  panel.gorulen = { surum, icerik: surum && surum === listedekiSurum(ad) ? listedekiIcerik(ad) : null };
+}
+
+/* Reddedilmiş düzenleme ("Gönderilemedi"): çakıştıysa okur sunucudaki hâli `hataMetni`nde görür, tabanı odur;
+   başka hatada bildiği sürüm işleminkidir. Reddedilen silmede panel "Sözlükte yok" der, okur sunucudaki
+   kaydı görmüş sayılmaz. */
+function reddedileniGor(ad) {
+  const op = kuyruk.sonIslem(panel.slug, ad);
+  if (op?.durum !== "hata") return;
+  const { kod, guncel } = op.hata;
+  panel.gorulen = { surum: !panel.kayitli ? 0 : kod === 409 ? guncel?.surum ?? 0 : op.taban_surum, icerik: null };
+  if (guncel?.anlamlar) panel.eskiAnlamlar = guncel.anlamlar;
 }
 
 function listedekiIcerik(ad) {
@@ -753,7 +783,7 @@ function ekleriCiz(kaynak) {
 function notuGuncelle() {
   const ekVar = el("terimAnlamlar").querySelector(".terim-anlam") !== null;
   const kosulVar = !!el("terimKosul").value.trim();
-  const kayit = (panel && panel.kayitli && glossRows[panel.kayitli]) || {};
+  const kayit = panel && panel.kayitli ? terimSatiri(panel.slug, panel.kayitli) : {};
   // Spoiler süzgeci koşulu gizlediyse boş alan "koşulsuz" sanılmasın.
   const gizli = (kayit.gizli_alanlar || []).includes("kosul");
   el("terimKosul").placeholder = gizli ? "gizli koşul" : ekVar ? DIGER : HER_YERDE;
@@ -1044,13 +1074,20 @@ function durumuIzle(kaynak) {
     const metin = {
       bekliyor: "Cihazda bekliyor — sunucuya ulaşınca kendiliğinden kaydedilecek.",
       bellekte: "KAYDEDİLMEDİ: cihaza yazılamadı; uygulamayı kapatırsan kaybolur.",
-      hata: "Gönderilemedi — sözlük ekranındaki uyarıdan tekrar deneyebilirsin.",
+      hata: hataMetni(kaynak),
       kaydedildi: "Sunucuya kaydedildi.",
     }[d.sinif];
     yaz("terimDurum", metin || d.etiket);
   };
   guncelle();
   durumDinleyici = kuyrukDinle(() => queueMicrotask(guncelle));
+}
+
+function hataMetni(kaynak) {
+  const { hata } = kuyruk.sonIslem(panel.slug, kaynak) || {};
+  return hata?.kod === 409
+    ? `Gönderilemedi: başka bir cihazda değişti; ${sunucudakiMetin(hata.guncel)}. Kaydedersen seninki yazılır.`
+    : "Gönderilemedi — sözlük ekranındaki uyarıdan tekrar deneyebilirsin.";
 }
 
 function durumuBirak() {
@@ -1468,7 +1505,7 @@ export function kur() {
   // Tür silinince o türdeki kayıtların türü sunucuda boşaldı: satırları tazele.
   document.addEventListener("sozluk-turler-degisti", async () => {
     const slug = durum.currentBookSlug;
-    if (slug && !views.glossary.hidden) renderGlossary(await fetchGlossary(slug));
+    if (slug && !views.glossary.hidden) await listeyiTazele(slug);
   });
   // Ayarlar → "Önceki çeviri — Geri dön": açık bölümün en son arşivlenen çevirisi.
   el("arsivGeri")?.addEventListener("click", async () => {
@@ -1515,12 +1552,14 @@ export function kur() {
     });
   }
   // Okurun kendi işlemi sunucuya ulaştı: açık panelin çakışma tabanı onunla ilerler.
-  kuyrukDinle((olay, { islem, taban }) => {
+  kuyrukDinle((olay, { islem, taban } = {}) => {
     const ad = panel && (panel.kayitli || panel.kaynak);
-    if (olay === "gonderildi" && taban != null && ad && islem.slug === panel.slug &&
-        anahtarla(islem.source) === anahtarla(ad)) {
+    if (!ad || !islem?.source || islem.slug !== panel.slug || anahtarla(islem.source) !== anahtarla(ad)) return;
+    if (olay === "gonderildi" && taban != null) {
       goruldu(ad, taban);
       if (islem.anlamlar) panel.eskiAnlamlar = islem.anlamlar;
+    } else if (olay === "hata") {
+      reddedileniGor(ad);
     }
   });
   el(PANEL).addEventListener("close", () => {

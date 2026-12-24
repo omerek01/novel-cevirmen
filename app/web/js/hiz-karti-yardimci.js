@@ -3,6 +3,8 @@
 // ikincil, hedefe dönüşmesin. Girdi `/api/reading-speed/stats` yanıtı (yalnız sayılar).
 const sayi = (n, k = 0) => Number(n).toLocaleString("tr-TR", { maximumFractionDigits: k });
 
+const sure = (ms) => (ms < 60_000 ? `${sayi(ms / 1000)} sn` : `${sayi(ms / 60_000)} dk`);
+
 function cizgi(gunluk, alan, sinif) {
   const noktalar = gunluk.map((g, i) => [i, g[alan]]).filter(([, v]) => v > 0);
   if (noktalar.length < 2) return "";
@@ -29,6 +31,12 @@ export function kartHtml(v) {
       const y = Math.round(v.degisim * 100);
       parca.push(`<p class="hk-degisim">İlk 5 bölümüne göre <b>${y >= 0 ? "+" : "−"}%${Math.abs(y)}</b></p>`);
     }
+  }
+  const b = v && v.bekleme;
+  if (b) {
+    const bas = new Date(b.bas_gun + "T12:00").toLocaleDateString("tr-TR", { day: "numeric", month: "long" });
+    parca.push(`<p class="hk-bekleme">${bas} gününden beri ${sayi(b.sayi)} kez bölümün gelmesini bekledin: toplam ` +
+      `<b>${sure(b.toplam_ms)}</b>, ortanca ${sure(b.ortanca_ms)}. Aynı günlerde ${sure(b.okuma_ms)} okudun.</p>`);
   }
   const g = (v && v.gunluk) || [];
   const yollar = cizgi(g, "hdk", "hk-serbest") + cizgi(g, "tempo_hdk", "hk-tempo");

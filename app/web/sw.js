@@ -1,7 +1,7 @@
 // SHELL_CACHE: statik kabuk, sürümle değişir → activate'te eskisi silinir.
 // DATA_CACHE: /api yanıtları (bölümler dahil), SABİT isim → sürüm artışı
 // çevrimdışı indirilen bölümleri asla silmez.
-const SHELL_CACHE = "novellink-shell-v223"; // sözlükte GERİ AL bağlantı kesikken de korunur
+const SHELL_CACHE = "novellink-shell-v224"; // okuma geçmişi, tek ekleme alanı, durum bölümü
 const DATA_CACHE = "novellink-data";
 const sozlukNesilleri = new Map(); // ret/yazım sonrası eski GET önbelleğe geri yazamaz
 
@@ -50,7 +50,10 @@ const SHELL = [
   "/js/cevrimdisi.js",
   "/js/diyalog.js",
   "/js/durum.js",
+  "/js/durum-yardimci.js",
   "/js/ekle.js",
+  "/js/ekle-yardimci.js",
+  "/js/gecmis.js",
   "/js/gezinme.js",
   "/js/kitap.js",
   "/js/kitap-profili.js",
@@ -261,6 +264,8 @@ self.addEventListener("fetch", (event) => {
   // Kitap içi metin arama canlı sorgudur: her sorgu önbelleğe yazılıp birikmesin.
   if (/^\/api\/book\/[^/]+\/ara$/.test(url.pathname)) return;
   if (url.pathname === "/api/reading-speed/stats") return; // canlı istatistik: önbelleğe alınmaz
+  // Geçmişin her sayfası ayrı adrestir, birikmesin; durum bölümü de canlıdır.
+  if (url.pathname === "/api/reading-log" || url.pathname === "/api/settings/durum") return;
 
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(networkFirst(request)); // /api/books, /chapters, /glossary (GET)

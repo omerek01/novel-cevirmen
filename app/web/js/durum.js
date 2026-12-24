@@ -13,6 +13,7 @@ export const views = {
   glossary: el("glossaryView"),
   reader: el("readerView"),
   apidurum: el("apiDurumView"),
+  gecmis: el("gecmisView"),
 };
 
 export const durum = {

@@ -101,9 +101,9 @@ def append_chapter(
         url = chapter_url(slug, no, scheme)
         conn.execute(
             "INSERT INTO chapters (url, book_slug, book_title, title, chapter_no, "
-            "translation, next_url, prev_url, raw_source, created_at, content_type) "
-            "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)",
-            (url, slug, book_title, chapter_title, no, prev_url, raw_text, time.time(), content_type),
+            "translation, next_url, prev_url, raw_source, created_at, content_type, eklendi) "
+            "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)",
+            (url, slug, book_title, chapter_title, no, prev_url, raw_text, time.time(), content_type, time.time()),
         )
         if prev_url:  # önceki kuyruğun next'i yeni bölüme bağlanır (n±1 zinciri)
             conn.execute(
@@ -177,9 +177,9 @@ def stage_url_chapter(
         no = chapter_no if chapter_no is not None else (prev_no or 0) + 1
         conn.execute(
             "INSERT INTO chapters (url, book_slug, book_title, title, chapter_no, "
-            "translation, next_url, prev_url, raw_source, created_at) "
-            "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)",
-            (url, slug, book_title, chapter_title, no, prev_url, raw_text, time.time()),
+            "translation, next_url, prev_url, raw_source, created_at, eklendi) "
+            "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)",
+            (url, slug, book_title, chapter_title, no, prev_url, raw_text, time.time(), time.time()),
         )
         if link_forward and prev_url:
             conn.execute(

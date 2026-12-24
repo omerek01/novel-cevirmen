@@ -21,6 +21,7 @@ import { kur as terimPaneliKur } from "./js/terim-paneli.js";
 import { kur as apiDurumKur } from "./js/api-durum.js";
 import { kur as kitapProfiliKur } from "./js/kitap-profili.js";
 import { kur as kisiFisiKur } from "./js/kisi-fisi.js";
+import { kur as gecmisKur } from "./js/gecmis.js";
 
 diyalogKur();
 kurallarEkraniniKur();
@@ -37,6 +38,7 @@ kitapProfiliKur();
 okuyucuKur();
 cevrimdisiKur();
 ekleKur();
+gecmisKur();
 
 /* ---------- başlangıç ---------- */
 applySettings();

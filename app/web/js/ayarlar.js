@@ -7,7 +7,8 @@ import { awsKrediMetni } from "./kredi-yardimci.js";
 import { obekBoyuDegistir, obekModuDegistir, refreshStreamEnd, setStatus } from "./okuyucu.js";
 import { hizIstatistigi, hizTazele } from "./okuma-hizi.js";
 import { kartHtml } from "./hiz-karti-yardimci.js";
-import { fetchWithTimeout } from "./sozluk.js";
+import { durumSatirlari } from "./durum-yardimci.js";
+import { fetchWithTimeout, kuyruk } from "./sozluk.js";
 import { ICONS, THEME_ICON, el, markSegment } from "./temel.js";
 
 export const LS_SETTINGS = "novellink:settings";
@@ -62,6 +63,29 @@ async function hizKartiCiz() {
   kutu.innerHTML = kartHtml(hizIstatistigi());
   await hizTazele();
   kutu.innerHTML = kartHtml(hizIstatistigi());
+}
+
+const LS_SON_YANIT = "novellink:sonSunucuYaniti";
+async function durumuCiz() {
+  let sunucu = null;
+  try {
+    const res = await fetchWithTimeout("/api/settings/durum", { cache: "no-store" }, 15000);
+    if (!res.ok) throw new Error(`sunucu ${res.status}`);
+    sunucu = await res.json();
+    localStorage.setItem(LS_SON_YANIT, Date.now());
+  } catch {} // ulaşılamadığı aşağıda yazar
+  const depo = await navigator.storage?.estimate?.().catch(() => null);
+  const satirlar = durumSatirlari({
+    sunucu, sonYanit: Number(localStorage.getItem(LS_SON_YANIT)) || null,
+    sozluk: kuyruk.islemler().length, cihazBayt: depo?.usage ?? null,
+  });
+  el("durumKutusu").replaceChildren(...satirlar.flatMap(([ad, deger]) => {
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = ad;
+    dd.textContent = deger;
+    return [dt, dd];
+  }));
 }
 
 export function updateSettingsUI() {
@@ -669,6 +693,7 @@ export function kur() {
     loadModelSecim();
     loadAwsKredi();
     loadAsamalar();
+    durumuCiz();
   });
 
   el("shellReset")?.addEventListener("click", async () => {

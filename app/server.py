@@ -40,7 +40,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from pydantic import BaseModel, Field, model_validator  # noqa: E402
 
-from core import api_durum, aws_kredi, cache, epub_export, glossary, import_book, jobs, karakter_defteri, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi  # noqa: E402
+from core import api_durum, aws_kredi, cache, db, epub_export, glossary, import_book, jobs, karakter_defteri, library, media, pipeline, reading_log, settings, sozluk_dogrulama, synthetic, varlik_grafigi  # noqa: E402
 from core import anlam_nobeti, anlam_onerisi, ceviri_asamalari, kalip_kurali, profil_cikarim  # noqa: E402
 from core import translate as translate_mod  # noqa: E402
 from core.synthetic import ImportedChapterMissing, MangaTranslating  # noqa: E402
@@ -239,7 +239,7 @@ def list_books() -> dict:
 @app.get("/api/book/{slug}/chapters")
 def book_chapters(slug: str) -> dict:
     """Bir kitabın çevrilmiş (önbellekteki) bölümlerinin listesi."""
-    return {"chapters": cache.list_chapters(slug)}
+    return {"chapters": reading_log.bolumleri_isaretle(slug, cache.list_chapters(slug))}
 
 
 @app.get("/api/book/{slug}/ara")
@@ -293,6 +293,10 @@ class GlossaryTerm(BaseModel):
     # düzenlemeye başlarken gördüğü liste; sunucudaki farklıysa 409.
     anlamlar: list[GlossaryAnlam] | None = None
     onceki_anlamlar: list[dict] | None = None
+    # İSTEK NUMARASI: aynı istek ikinci kez gelirse yeniden yazılmaz. `yerine`: okurun yanıtını almadığı ve
+    # yerine bunu koyduğu istekler (`glossary._yerine_gec`).
+    istek: str | None = None
+    yerine: list[str] | None = None
 
 
 class GlossaryGeriAl(BaseModel):
@@ -413,6 +417,14 @@ class ReadingLogRequest(BaseModel):
     day: str  # istemcinin YEREL günü (YYYY-MM-DD) — "bugün" UTC'ye kaymasın
     slug: str
     url: str
+    ts: float | None = None  # okunduğu an (çevrimdışı okuma sonradan gönderilir)
+
+
+class ReadingWaitRequest(BaseModel):
+    day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    slug: str = Field(min_length=1, max_length=2000)
+    url: str = Field(min_length=1, max_length=2000)
+    ms: int = Field(ge=0, le=86_400_000)
 
 
 class ReadingSpeedRequest(BaseModel):
@@ -731,8 +743,20 @@ def post_reading_log(req: ReadingLogRequest) -> dict:
 
     İstemci olayıdır: SW cache-first GET'i sunucuya ulaştırmadığı için sunucu-yanı
     loglama mümkün değil. Günde bölüm başına bir satır (UNIQUE ile tekil)."""
-    logged = reading_log.log_read(req.day, library.resolve_slug(req.slug), req.url)
+    logged = reading_log.log_read(req.day, library.resolve_slug(req.slug), req.url, req.ts)
     return {"ok": logged}
+
+
+@app.get("/api/reading-log")
+def get_reading_log(atla: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500)) -> dict:
+    """Okuma geçmişi: hangi bölüm ne zaman okundu, yeniden eskiye."""
+    return reading_log.gecmis(atla, limit)
+
+
+@app.post("/api/reading-wait")
+def post_reading_wait(req: ReadingWaitRequest) -> dict:
+    """Bölüm açılırken beklenen süre (best-effort)."""
+    return {"ok": reading_log.log_wait(req.day, library.resolve_slug(req.slug), req.url, req.ms)}
 
 
 @app.post("/api/reading-speed")
@@ -746,8 +770,8 @@ def post_reading_speed(req: ReadingSpeedRequest) -> dict:
 
 @app.get("/api/reading-speed/stats")
 def get_reading_speed_stats(day: str = Query(..., description="İstemcinin yerel günü (YYYY-MM-DD)")) -> dict:
-    """Kişisel okuma hızı, başlangıç çizgisi, değişim, son 30 gün, bugünkü dakika."""
-    return reading_log.speed_stats(day)
+    """Kişisel okuma hızı, başlangıç çizgisi, değişim, son 30 gün, bugünkü dakika, bölüm bekleme süresi."""
+    return {**reading_log.speed_stats(day), "bekleme": reading_log.bekleme_ozeti(day)}
 
 
 @app.get("/api/stats")
@@ -875,6 +899,7 @@ def get_book_glossary(
     HİÇ dönmez (`glossary.gorunur_sozluk`) — kayıt, kökeni bilinmeyen/geç koşul ve
     tanım, ek anlam, uyarı çiftleri. Etkin bölüm `konum`, yoksa okuma konumu.
     """
+    slug = library.resolve_slug(slug)
     etkin = _okur_bolumu(slug, konum, spoiler)
     g = glossary.gorunur_sozluk(slug, etkin)
     veri = {
@@ -924,38 +949,40 @@ def set_book_glossary(slug: str, term: GlossaryTerm, spoiler: bool = Query(False
     # Karşılık + koşul TEK işlemde yazılır: iki ayrı yazım iki sürüm artışı ve
     # arada yarım bir kayıt demekti. KOŞUL yalnız ALANI GÖNDERİLDİĞİNDE yazılır —
     # okuyucunun çevrimdışı kuyruğu çoğu zaman {source, target} gönderiyor.
+    slug = library.resolve_slug(slug)
     onceki = _kayit(slug, term.source)
     konum = _okuma_konumu(slug)
     try:
-        glossary.terimi_yaz(
+        yazilan = glossary.terimi_yaz(
             slug, term.source, term.target,
             kosul=glossary.KORU if term.kosul is None else term.kosul,
             taban_surum=term.taban_surum,
             tur=term.tur,
             anlamlar=None if term.anlamlar is None else [a.model_dump() for a in term.anlamlar],
-            onceki_anlamlar=term.onceki_anlamlar, konum=konum,
+            onceki_anlamlar=term.onceki_anlamlar, konum=konum, istek=term.istek, yerine=term.yerine,
         )
     except glossary.SurumCakismasi as exc:
-        if exc.guncel and term.anlamlar is not None:
-            # Okur iki listeyi yan yana görsün; "Benimkini yaz" da bunu taban alır.
-            exc.guncel = {**exc.guncel, "anlamlar": _gorunur_ek(slug, exc.guncel, spoiler)}
+        if exc.guncel:
+            exc.guncel = glossary.gorunur_satir(exc.guncel, _okur_bolumu(slug, None, spoiler))
+            if term.anlamlar is not None:
+                # Okur iki listeyi yan yana görsün; "Benimkini yaz" da bunu taban alır.
+                exc.guncel["anlamlar"] = _gorunur_ek(slug, exc.guncel, spoiler)
         raise _surum_cakismasi(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # Karşılık değiştiyse eski bölümler de güncellensin (arka planda, ücretsiz).
     sonraki = _kayit(slug, term.source)
     if onceki and sonraki and onceki.get("target") != sonraki.get("target"):
-        pipeline.yerinde_otomatik(library.resolve_slug(slug), sonraki["source"])
+        pipeline.yerinde_otomatik(slug, sonraki["source"])
     if term.ornek is not None:
         glossary.ornek_doldur(slug, term.source, term.ornek.kaynak_cumle, term.ornek.bolum)
-    if term.kosul:
-        # Elle yazılan koşul YAZANIN okuma konumundaki bilgiyle yazılmıştır.
-        glossary.alan_kokeni_yaz(slug, term.source, "kosul", konum)
     kayit = _kayit(slug, term.source)
     return {
         **_gorunur_terimler(slug, spoiler),
-        # İstemci bir sonraki düzenlemenin tabanını buradan alır.
         "kayit": _gorunur_kayit(slug, term.source, spoiler),
+        # Sonraki düzenlemenin tabanı: BU isteğin yazdığı sürüm. `kayit` yeniden okunur; araya giren öteki
+        # cihazın sürümünü taşıyabilir, okur onu görmüş sayılmasın.
+        "taban_surum": (yazilan or {}).get("surum"),
         **({"anlamlar": _gorunur_ek(slug, kayit, spoiler)} if kayit and term.anlamlar is not None else {}),
     }
 
@@ -964,12 +991,15 @@ def set_book_glossary(slug: str, term: GlossaryTerm, spoiler: bool = Query(False
 def delete_book_glossary(
     slug: str, source: str = Query(...), taban_surum: int | None = Query(None),
     istek: str | None = Query(None, description="Silmenin numarası: GERİ AL bununla bulur"),
+    yerine: list[str] | None = Query(None, description="Yerine geçtiği istekler (`glossary._yerine_gec`)"),
     spoiler: bool = Query(False),
 ) -> dict:
     # `silinen` null: silinecek kayıt yoktu.
+    slug = library.resolve_slug(slug)
     try:
-        silinen = glossary.delete_term(slug, source, taban_surum=taban_surum, istek=istek)
+        silinen = glossary.delete_term(slug, source, taban_surum=taban_surum, istek=istek, yerine=yerine)
     except glossary.SurumCakismasi as exc:
+        exc.guncel = glossary.gorunur_satir(exc.guncel, _okur_bolumu(slug, None, spoiler))
         raise _surum_cakismasi(exc) from exc
     if silinen and istek:
         # Ekran GERİ AL beklerken bunu gösterir: GET ile aynı süzgeç. Numara göndermeyen eski istemci
@@ -1016,7 +1046,7 @@ def _gorunur_kayit(slug: str, source: str, spoiler: bool) -> dict | None:
 
 
 def _gorunur_ek(slug: str, kayit: dict, spoiler: bool) -> list[dict]:
-    return glossary.gorunur_anlamlar(glossary.ek_anlamlar(library.resolve_slug(slug), kayit["kimlik"]),
+    return glossary.gorunur_anlamlar(glossary.ek_anlamlar(slug, kayit["kimlik"]),
                                      None if spoiler else _okuma_konumu(slug))
 
 
@@ -1024,6 +1054,7 @@ def _gorunur_ek(slug: str, kayit: dict, spoiler: bool) -> list[dict]:
 def rename_glossary_source(slug: str, req: GlossaryKaynak) -> dict:
     """Kaydın kaynak adını değiştir (Chaos Beings -> Chaos Being); kayıt aynı kalır:
     köken cümlesi, ilk bölüm, karşılık, yazımlar ve geçmiş korunur."""
+    slug = library.resolve_slug(slug)
     try:
         kayit = glossary.kaynagi_degistir(slug, req.source, req.yeni, taban_surum=req.taban_surum)
     except glossary.SurumCakismasi as exc:
@@ -1032,12 +1063,13 @@ def rename_glossary_source(slug: str, req: GlossaryKaynak) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if kayit is None:
         raise _kayit_bulunamadi()
-    return {"kayit": _kayit(slug, kayit["source"])}
+    return {"kayit": _kayit(slug, kayit["source"]), "taban_surum": kayit["surum"]}
 
 
 @app.post("/api/book/{slug}/glossary/yazim")
 def add_glossary_spelling(slug: str, req: GlossaryYazim, spoiler: bool = Query(False)) -> dict:
     """Onaylı alternatif yazım ekle (aynı varlığın kaynak sitedeki öteki yazımı)."""
+    slug = library.resolve_slug(slug)
     ayri = _kayit(slug, req.yazim)  # yazım ayrı bir kayıtsa ekleme onu siler
     try:
         yazimlar = glossary.yazim_ekle(slug, req.source, req.yazim, taban_surum=req.taban_surum)
@@ -1057,6 +1089,7 @@ def delete_glossary_spelling(
     slug: str, source: str = Query(...), yazim: str = Query(...),
     taban_surum: int | None = Query(None), spoiler: bool = Query(False),
 ) -> dict:
+    slug = library.resolve_slug(slug)
     try:
         yazimlar = glossary.yazim_sil(slug, source, yazim, taban_surum=taban_surum)
     except glossary.SurumCakismasi as exc:
@@ -1073,6 +1106,7 @@ def set_glossary_senses(slug: str, req: GlossaryAnlamlar, spoiler: bool = Query(
     # Köken: koşul/tanımla AYNI kural — elle yazılan ek anlam yazanın okuma konumunu alır
     # (`_okuma_konumu`). Eksikti: `ilk_bolum` None kalınca spoiler süzgeci anlamı gizliyor,
     # kullanıcı "Sunucuya kaydedildi" görüp eklediği anlamı listede bulamıyordu.
+    slug = library.resolve_slug(slug)
     konum = _okuma_konumu(slug)
     try:
         anlamlar = glossary.anlamlari_yaz(slug, req.source, [a.model_dump() for a in req.anlamlar],
@@ -1221,6 +1255,7 @@ def kitap_profili_oner(slug: str, req: ProfilOner) -> dict:
 def set_glossary_forbidden(slug: str, req: GlossaryYasak) -> dict:
     """Kaydın YASAK karşılıklarını tümüyle değiştir (TBX "forbidden"): prompt'a
     `[YASAK: ...]` olarak çıkar ve kapı bu karşılığı başka bir adaya da vermez."""
+    slug = library.resolve_slug(slug)
     try:
         liste = glossary.yasaklari_yaz(slug, req.source, req.yasaklar, taban_surum=req.taban_surum)
     except glossary.SurumCakismasi as exc:
@@ -1233,6 +1268,7 @@ def set_glossary_forbidden(slug: str, req: GlossaryYasak) -> dict:
 @app.put("/api/book/{slug}/glossary/tanim")
 def set_glossary_definition(slug: str, req: GlossaryTanim) -> dict:
     """Kaydın tanımını ve türünü yaz (prompt'a girmez, sürüm artmaz)."""
+    slug = library.resolve_slug(slug)
     if not glossary.tanim_yaz(slug, req.source, req.tanim, req.tur):
         raise _kayit_bulunamadi()
     if req.tanim:
@@ -1979,6 +2015,22 @@ def get_aws_kredi(response: Response) -> dict:
     Ayrı uç, çünkü AWS'ye gider; model seçimi beklemesin."""
     response.headers["Cache-Control"] = "no-store"
     return aws_kredi.durum()
+
+
+@app.get("/api/settings/durum")
+def get_durum(response: Response) -> dict:
+    """Ayarlardaki durum bölümü: süren ve bekleyen işler, sunucuda saklanan verinin boyutu."""
+    response.headers["Cache-Control"] = "no-store"
+    adlar = {b["slug"]: b["title"] for b in library.list_books()}
+    yol = db.db_path()
+    dosyalar = [yol.with_name(yol.name + ek) for ek in ("", "-wal")]
+    return {
+        "isler": [{"kitap": adlar.get(i["slug"]) or i["slug"], "durum": i["state"], "done": i["done"],
+                   "total": i["total"]} for i in jobs.bekleyenler()],
+        "veritabani_bayt": sum(d.stat().st_size for d in dosyalar if d.exists()),
+        "gorsel_bayt": media.toplam_bayt(),
+        "bolum": cache.bolum_sayisi(),
+    }
 
 
 # ---------- API durum paneli (salt okunur) ----------

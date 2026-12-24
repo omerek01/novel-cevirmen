@@ -32,9 +32,7 @@ def acik_mi() -> bool:
 
 
 def _connect() -> sqlite3.Connection:
-    yol = db.db_path()
-    yol.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(yol, timeout=10)
+    conn = db.connect()
     conn.execute(
         "CREATE TABLE IF NOT EXISTS sozluk_kullanim (book_slug TEXT, kimlik TEXT, bolum INTEGER, "
         "yalin INTEGER, artikelli INTEGER, bilesik INTEGER, cumle_basi INTEGER, kucuk INTEGER, "
@@ -561,9 +559,7 @@ def karar_ver(slug: str, id_: int, karar: str, satirlar: list[dict] | None) -> d
         if ne and ao.katla(ne) not in _BOS_NE_ZAMAN and not (kayit.get("kosul") or "").strip():
             # origin=None: koşul yazmak kaydı onaylamaz, kapı nedenlerini ve TUTULDU'yu silmez.
             kayit = glossary.terimi_yaz(slug, kayit["source"], kayit["target"], kosul=ne, origin=None,
-                                        taban_surum=kayit.get("surum")) or kayit
-            glossary.alan_kokeni_yaz(slug, kayit["source"], "kosul", konum)
-            kayit = glossary.kayit_bul(slug, kayit["source"]) or kayit
+                                        taban_surum=kayit.get("surum"), konum=konum) or kayit
         mevcut = glossary.ek_anlamlar(slug, kimlik)
         hedefler = [kayit.get("target") or ""] + [a["target"] for a in mevcut]
         yeni = list(mevcut)

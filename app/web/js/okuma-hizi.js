@@ -134,6 +134,43 @@ function tikla() {
   });
 }
 
+/* ---------- bölüm bekleme süresi ---------- */
+const EN_AZ_BEKLEME_MS = 2000; // altı olağan ağ gecikmesi
+
+/* Okurun bölümün gelmesini beklediği süre: yalnız sayfa ekrandayken, `oge` verildiyse o da görünürken işler.
+   Dönen işlev ölçümü bitirir, `slug` verildiyse yazar. */
+export function beklemeBaslat(oge) {
+  const sayfaAcik = () => document.visibilityState === "visible";
+  let ms = 0;
+  let son = performance.now();
+  let gorunur = sayfaAcik();
+  let ekranda = !oge;
+  let bitti = false;
+  const isle = () => {
+    const simdi = performance.now();
+    if (gorunur && ekranda) ms += simdi - son;
+    son = simdi;
+  };
+  const sekme = () => { isle(); gorunur = sayfaAcik(); };
+  document.addEventListener("visibilitychange", sekme);
+  const goz = oge && new IntersectionObserver((g) => { isle(); ekranda = g.at(-1).isIntersecting; });
+  if (goz) goz.observe(oge);
+  return (slug, url) => {
+    if (bitti) return;
+    bitti = true;
+    isle();
+    document.removeEventListener("visibilitychange", sekme);
+    if (goz) goz.disconnect();
+    if (!slug || ms < EN_AZ_BEKLEME_MS) return;
+    fetch("/api/reading-wait", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ day: localDay(), slug, url, ms: Math.round(ms) }),
+      keepalive: true,
+    }).catch(() => {});
+  };
+}
+
 /* ---------- okuyucudan gelen olaylar ---------- */
 
 // Aktif bölüm değişti. İleri geçişte eski bölüm biter (yeterince okunduysa geçerli);

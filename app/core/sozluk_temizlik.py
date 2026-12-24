@@ -251,16 +251,11 @@ def onerileri_uygula(book_slug: str, oneriler: list[dict]) -> list[dict]:
             # Kullanıcı onayladığı için elle düzeltme sayılır (origin='manual'): otomatik algılama ezmez.
             glossary.set_term(book_slug, x["source"], x["yeni_karsilik"])
         elif x["islem"] == "alternatif_yazim":
-            # Yazım başka bir KAYDIN kaynağıyken eklenemez: önce o kayıt silinir (tam hâli saklanır),
-            # yazım eklenemezse kayıt geri yazılır — yarım işlem kalmaz.
-            silinen = glossary.delete_term(book_slug, x["source"], yol="inceleme")
+            # `yazim_ekle` ayrı duran kaydı aynı işlemde siler; eklenemezse hiçbir şey değişmez.
             try:
                 if glossary.yazim_ekle(book_slug, x["kanonik"], x["source"]) is None:
                     raise glossary.YazimCakismasi("kanonik kayıt yok")
             except glossary.YazimCakismasi as hata:
-                if silinen:
-                    glossary.set_term(book_slug, silinen["source"], silinen.get("target"),
-                                      origin=silinen.get("origin") or "auto")
                 rapor.append({**x, "uygulandi": False, "neden": f"alternatif yazım eklenemedi: {hata}"})
                 continue
         elif x["islem"] == "sil":

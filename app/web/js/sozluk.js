@@ -57,7 +57,7 @@ async function islemiGonder(op) {
   let res;
   if (op.tur === "sil") {
     const taban = op.taban_surum !== undefined ? `&taban_surum=${op.taban_surum}` : "";
-    const istek = op.istek ? `&istek=${op.istek}` : "";
+    const istek = op.istek ? `&istek=${op.istek}` + (op.yerine || []).map((n) => `&yerine=${n}`).join("") : "";
     const sp = spoilerParam() ? `&${spoilerParam()}` : "";
     res = await fetchWithTimeout(
       `/api/book/${slug}/glossary?source=${encodeURIComponent(op.source)}${taban}${istek}${sp}`,
@@ -74,6 +74,8 @@ async function islemiGonder(op) {
     if (op.kosul !== undefined) govde.kosul = op.kosul; // yok = sunucu koşulu korur
     if (op.ornek) govde.ornek = op.ornek; // okurken eklenen terimin kökeni (boşsa yazılır)
     if (op.taban_surum !== undefined) govde.taban_surum = op.taban_surum; // çakışma denetimi
+    if (op.istek) govde.istek = op.istek;
+    if (op.yerine) govde.yerine = op.yerine;
     if (op.terim_turu !== undefined) govde.tur = op.terim_turu; // kisi/yer/… (prompt'a girmez)
     if (op.anlamlar !== undefined) {
       govde.anlamlar = op.anlamlar;
@@ -106,6 +108,14 @@ const tarayiciDepo = {
   yaz: (k, v) => localStorage.setItem(k, v),
   sil: (k) => localStorage.removeItem(k),
 };
+
+/* Terimin satırı. Silmesi geri alınıp yanıtı beklenen terim sunucu listesinde yoktur, silinen kaydı
+   görünür: koşulunun gizli olduğu da ondan okunur. */
+export function terimSatiri(slug, ad) {
+  return glossRows[ad] ||
+    kuyruk.islemler(slug).filter((o) => o.tur === "geri" && o.kayit && anahtarla(o.source) === anahtarla(ad))
+      .pop()?.kayit || {};
+}
 
 /* Başarılı gönderimlerin günlüğü. Bir GET, kendisinden SONRA tamamlanan bir
    gönderimi görmemiş olabilir: gönderim bitip liste tazelendikten sonra yola
@@ -377,6 +387,7 @@ async function bolumdeGecenleriYukle() {
 // Bellekteki sözlüğün kitabı ve sunucudan alındığı an (terim paneli beklemeden açılsın).
 let glossYuklenen = { slug: null, zaman: 0 };
 let isitme = null; // { slug, vaat } — uçuştaki ön yükleme
+let istenenKitap = null; // sözlüğü en son istenen kitap: ortak belleğe yalnız onun yanıtı yazılır
 
 /* Bu kitabın sözlüğü bellekte mi; `enFazlaMs` verilirse o süreden taze mi. */
 export function sozlukBellekte(slug, enFazlaMs = Infinity) {
@@ -387,7 +398,10 @@ export function sozlukBellekte(slug, enFazlaMs = Infinity) {
    istek paylaşılır. Bellekteyse taze çekim (liste silinmeden), değilse ilk çekim. */
 export function sozluguIsit(slug) {
   if (!slug) return Promise.resolve();
-  if (isitme && isitme.slug === slug) return isitme.vaat;
+  if (isitme && isitme.slug === slug) {
+    istenenKitap = slug;
+    return isitme.vaat;
+  }
   const vaat = fetchGlossary(slug, { taze: sozlukBellekte(slug) }).finally(() => {
     if (isitme && isitme.vaat === vaat) isitme = null;
   });
@@ -396,6 +410,7 @@ export function sozluguIsit(slug) {
 }
 
 export async function fetchGlossary(slug, { taze = false } = {}) {
+  istenenKitap = slug;
   let terms = taze ? { ...glossTermsSonHal } : {};
   let kosullar = taze ? { ...glossKosullarSonHal } : {};
   // Aynı kitap tazelenirken satırlar durur: o sırada açılan panel çakışma tabanını buradan okur.
@@ -413,6 +428,7 @@ export async function fetchGlossary(slug, { taze = false } = {}) {
       taze ? { cache: "no-store" } : {});
     if (!res.ok) throw new Error("sunucu " + res.status);
     const data = await res.json();
+    if (istenenKitap !== slug) return overlayGloss(slug, data.terms || {}).terms;
     glossGizlenen = (data.spoiler_suzgeci && data.spoiler_suzgeci.gizlenen_kayit) || 0;
     terms = data.terms || {};
     kosullar = data.kosullar || {};
@@ -425,6 +441,7 @@ export async function fetchGlossary(slug, { taze = false } = {}) {
     glossYuklenemedi = false;
     glossYuklenen = { slug, zaman: Date.now() };
   } catch {
+    if (istenenKitap !== slug) return {};
     // Taze istek başarısızsa az önce onaylanan yerel hâl korunur. İlk açılışta
     // çevrimdışı ve önbelleksizse yalnız bekleyen kayıtlar görünür.
     if (!taze) glossYuklenemedi = true;
@@ -446,6 +463,13 @@ export async function fetchGlossary(slug, { taze = false } = {}) {
   glossKosullarSonHal = kosullar;
   return overlayGloss(slug, terms, kosullar).terms;
 }
+
+/* Sözlüğü çek; ekranda hâlâ bu kitabın sözlüğü duruyorsa listeyi çiz. */
+export async function listeyiTazele(slug, secenek) {
+  const terms = await fetchGlossary(slug, secenek);
+  if (slug === durum.currentBookSlug && !views.glossary.hidden) renderGlossary(terms);
+}
+
 /* Kayıt ANINDA yereldir; gönderim arka planda. Sunucuyu beklemek, PC kapalıyken
    "Ekle" düğmesini saniyelerce dondururdu — kayıt zaten kuyrukta güvende.
    Döner: { id, kalici } — çağıran bu işlemin durumunu izleyebilir.
@@ -470,38 +494,27 @@ export function deleteTerm(slug, source, tabanSurum) {
   return sonuc;
 }
 
-/* Silme + GERİ AL bildirimi. Geri almanın üç hâli var:
-     * silme hiç gönderilmedi -> işlemden vazgeçilir, sunucuya hiçbir şey gitmez
-     * sunucu silinecek kayıt bulamadı -> geri alınacak şey yok
-     * gönderildi ya da akıbeti belirsiz (uçuşta, yanıtı kayıp) -> "geri" HEMEN kuyruğa yazılır:
-       uygulama kapansa da unutulmaz
+/* Silme + GERİ AL bildirimi (`kuyruk.silmeyiGeriAl`).
    `geriAlindi`: ekranı eski hâline getiren geri çağrı (satırı geri koymak vb.). */
 export function terimiSilGeriAlinabilir(slug, source, { geriAlindi = () => {}, tabanSurum } = {}) {
-  const { id, istek } = deleteTerm(slug, source, tabanSurum);
+  const silme = deleteTerm(slug, source, tabanSurum);
   bildir(`${source} sözlükten silindi.`, {
-    eylem: { etiket: "GERİ AL", fn: () => silmeyiGeriAl(slug, source, id, istek, geriAlindi) },
+    eylem: {
+      etiket: "GERİ AL",
+      fn: () => {
+        if (!kuyruk.silmeyiGeriAl(slug, source, silme, silinenKayitlar.get(silme.id))) {
+          bildir(`${source} geri alınamadı: sözlükte zaten yoktu.`);
+          return;
+        }
+        const bekliyor = kuyruk.kaynakDurumu(slug, source) === "bekliyor";
+        bildir(`${source} ${bekliyor ? "geri alınıyor…" : "geri alındı."}`);
+        geriAlindi();
+        refreshGlossPendingUi();
+        flushGlossQueue();
+      },
+    },
   });
-  return id;
-}
-
-function silmeyiGeriAl(slug, source, id, istek, geriAlindi) {
-  const silme = kuyruk.islemler(slug).find((o) => o.id === id);
-  if (silme && !silme.deneme && kuyruk.ucustakiKimlik() !== id) {
-    kuyruk.vazgec(id);
-    geriAlindi();
-    bildir(`${source} geri alındı.`);
-    return;
-  }
-  const kayit = silinenKayitlar.get(id);
-  if (kayit === null) {
-    bildir(`${source} geri alınamadı: sözlükte zaten yoktu.`);
-    return;
-  }
-  bildir(`${source} geri alınıyor…`);
-  kuyruk.ekle(slug, kayit?.source || source, { tur: "geri", istek, kayit });
-  geriAlindi();
-  refreshGlossPendingUi();
-  flushGlossQueue();
+  return silme.id;
 }
 
 /* Aynı görev içinde birden çok satır kurulurken (künyede 10 terim) tazelemeyi
@@ -564,6 +577,7 @@ export async function openGlossary(slug, filtre = null) {
   // fetchBooks() sunucuya ulaşamazsa null döner — sözlük çevrimdışı da açılmalı,
   // başlık slug'a düşer.
   const books = (await fetchBooks()) || [];
+  if (durum.currentBookSlug !== slug) return; // beklerken başka kitaba geçildi
   const book = books.find((b) => b.slug === slug) || null;
   // "Okuduğum bölümde" süzgeci okuma konumunu buradan okur.
   if (book) durum.currentBook = book;
@@ -581,7 +595,7 @@ export async function openGlossary(slug, filtre = null) {
 
   // Liste ÖNCE çizilir (bekleyen kayıtlar overlay'den gelir), gönderim arka planda:
   // sunucu kapalıyken flush'ın zaman aşımını beklemek ekranı boş bırakırdı.
-  renderGlossary(await fetchGlossary(slug));
+  await listeyiTazele(slug);
   // İnceleme listesi sunucu hesabıdır; beklenmez (çevrimdışıysa kutu gizli kalır). Ekran
   // açılırken ilk liste çizilir; sunucu hâlâ hesaplıyorsa sonraki tazelemeler arka plan sayılır.
   incelemeyiYukle(slug, { sonraki: true }).then(() => {
@@ -592,11 +606,22 @@ export async function openGlossary(slug, filtre = null) {
     // Kuyruk boşaldı: listeyi sunucudan tazele, yoksa gönderim sırasında alınmış
     // eski yanıt yeni terimi eksik gösterebilir.
     if (durum.currentBookSlug === slug && !views.glossary.hidden) {
-      renderGlossary(await fetchGlossary(slug));
+      await listeyiTazele(slug);
     } else {
       refreshGlossPendingUi();
     }
   });
+}
+
+/* Çakışmada sunucudaki kayıt (409 yanıtı): okur neyin üstüne yazacağını görsün. */
+export function sunucudakiMetin(g) {
+  if (!g) return "sunucuda silinmiş";
+  const gizli = (g.gizli_alanlar || []).includes("kosul") ? " [koşulu gizli]" : "";
+  return `sunucuda şu an: ${g.target}${g.kosul ? " [koşul: " + g.kosul + "]" : gizli}${ekMetni(g.anlamlar)}`;
+}
+
+function ekMetni(xs) {
+  return xs && xs.length ? ` [ek anlamlar: ${xs.map((a) => `${a.target} (${a.kosul})`).join(", ")}]` : "";
 }
 
 // Bekleyen ve REDDEDİLEN düzenlemeleri sözlük ekranının başında duyur. Reddedilen
@@ -644,8 +669,6 @@ export function updateGlossPendingNote() {
           ? `${op.source} geri alınması`
           : `${op.source} → ${op.target}`;
     const cakisma = op.hata.kod === 409;
-    const ekMetni = (xs) =>
-      xs && xs.length ? ` [ek anlamlar: ${xs.map((a) => `${a.target} (${a.kosul})`).join(", ")}]` : "";
     const dene = document.createElement("button");
     dene.type = "button";
     dene.className = "pill";
@@ -653,10 +676,8 @@ export function updateGlossPendingNote() {
       // ÇAKIŞMA: öteki cihazın değeri SESSİZCE ezilmez. İki değer yan yana
       // görünür, karar kullanıcınındır.
       const g = op.hata.guncel;
-      const sunucuda = g
-        ? `sunucuda şu an: ${g.target}${g.kosul ? " [koşul: " + g.kosul + "]" : ""}${ekMetni(g.anlamlar)}`
-        : "sunucuda silinmiş";
-      metin.textContent = `Başka bir cihazda değişti — senin değişikliğin: ${ne}${ekMetni(op.anlamlar)}; ${sunucuda}.`;
+      metin.textContent =
+        `Başka bir cihazda değişti — senin değişikliğin: ${ne}${ekMetni(op.anlamlar)}; ${sunucudakiMetin(g)}.`;
       dene.textContent = op.tur === "sil" ? "Yine de sil" : "Benimkini yaz";
       dene.addEventListener("click", () => {
         kuyruk.tabaniYenile(op.id, g ? g.surum : 0);
@@ -677,7 +698,7 @@ export function updateGlossPendingNote() {
     vazgec.addEventListener("click", async () => {
       kuyruk.vazgec(op.id);
       if (cakisma && durum.currentBookSlug === op.slug && !views.glossary.hidden) {
-        renderGlossary(await fetchGlossary(op.slug)); // güncel değer ekrana gelsin
+        await listeyiTazele(op.slug); // güncel değer ekrana gelsin
       } else {
         yenidenSuz();
       }
@@ -762,7 +783,7 @@ export function renderGlossary(terms) {
       b.addEventListener("click", async () => {
         b.disabled = true;
         b.textContent = "Yükleniyor…";
-        renderGlossary(await fetchGlossary(durum.currentBookSlug));
+        await listeyiTazele(durum.currentBookSlug);
       });
       list.appendChild(b);
     }
@@ -813,7 +834,7 @@ export function renderGlossary(terms) {
     // KOŞUL görünür kalır: prompt'a çıkan bir kural; saklanırsa terim beklenmedik
     // çevrildiğinde sebebi hiçbir yerde okunamaz. Tam metni panelde.
     if (gorunenKosullar[source]) cipler.appendChild(cip("KOŞULLU", "gloss-cip-kosul", gorunenKosullar[source]));
-    const kok = glossRows[source] || {};
+    const kok = terimSatiri(durum.currentBookSlug, source);
     if ((kok.gizli_alanlar || []).includes("kosul")) {
       cipler.appendChild(cip("KOŞUL GİZLİ", "gloss-cip-gizli",
         "Bu koşul hangi bölümün bilgisiyle yazıldığı bilinmiyor ya da ilerideki bir bölüme ait — spoiler olabilir"));
@@ -874,7 +895,7 @@ export async function addGlossTerm() {
   saveTerm(durum.currentBookSlug, source, target); // çevrimdışıysa kuyrukta bekler
   el("glossSource").value = "";
   el("glossTarget").value = "";
-  renderGlossary(await fetchGlossary(durum.currentBookSlug));
+  await listeyiTazele(durum.currentBookSlug);
   el("glossSource").focus();
 }
 
@@ -949,7 +970,7 @@ export function kur() {
       if (veri.atlanan) parcalar.push(`${veri.atlanan} tanesi zaten kayıtlıydı, korundu`);
       if (veri.gecersiz) parcalar.push(`${veri.gecersiz} tanesi geçersizdi, atlandı`);
       setGlossIoState(parcalar.join(", ") + ".");
-      renderGlossary(await fetchGlossary(durum.currentBookSlug));
+      await listeyiTazele(durum.currentBookSlug);
     } catch (err) {
       setGlossIoState("Yüklenemedi (" + err.message + ") — sunucu açıkken tekrar dene.");
     }
@@ -964,7 +985,7 @@ export function kur() {
   });
   el("glossSpoilerBtn")?.addEventListener("click", async () => {
     glossSpoiler = !glossSpoiler;
-    renderGlossary(await fetchGlossary(durum.currentBookSlug));
+    await listeyiTazele(durum.currentBookSlug);
   });
   for (const btn of document.querySelectorAll("[data-gloss-filter]")) {
     btn.addEventListener("click", async () => {
@@ -993,7 +1014,7 @@ export function kur() {
   window.addEventListener("online", async () => {
     if (!(await flushGlossQueue())) return;
     if (durum.currentBookSlug && !views.glossary.hidden) {
-      renderGlossary(await fetchGlossary(durum.currentBookSlug));
+      await listeyiTazele(durum.currentBookSlug);
     } else {
       updateGlossPendingNote();
     }

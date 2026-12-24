@@ -271,6 +271,17 @@ def get_book_job(slug: str, job_type: str | None = None) -> dict | None:
     return _public(job)
 
 
+def bekleyenler() -> list[dict]:
+    """Bütün kitapların süren ve bekleyen işleri (kitap başına rozetin seçtiği iş)."""
+    conn = _connect()
+    try:
+        sluglar = [r[0] for r in conn.execute("SELECT DISTINCT slug FROM jobs WHERE state IN ('running', 'paused')")]
+    finally:
+        conn.close()
+    isler = [get_book_job(slug) for slug in sluglar]
+    return [i for i in isler if i and i["state"] in ("running", "paused")]
+
+
 def stop(job_id: str) -> bool:
     with _LOCK:
         job = _JOBS.get(job_id)

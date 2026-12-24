@@ -18,7 +18,7 @@ import { openBook } from "./kitap.js";
 import { kapat as otoKaydirKapat, otoKaydirAkiyor, otoKaydirBaslat, otoKaydirCiz, otoKaydirKur } from "./oto-kaydir.js";
 import { tempoBolumuBitti, yoklamaKur } from "./yoklama.js";
 import { hizAdimi, hizSinirla } from "./oto-kaydir-yardimci.js";
-import { bolumHarfi, kisiselHdk, okumaHiziAktif, okumaHiziEtkinlik, okumaHiziAtlama, okumaHiziKarisik, okumaHiziKaydir, okumaHiziKur } from "./okuma-hizi.js";
+import { beklemeBaslat, bolumHarfi, kisiselHdk, okumaHiziAktif, okumaHiziEtkinlik, okumaHiziAtlama, okumaHiziKarisik, okumaHiziKaydir, okumaHiziKur } from "./okuma-hizi.js";
 import { getScrollLocal, saveLastRead, saveScrollLocal } from "./konum.js";
 import { saveTerm, tazelemeyiPlanla, terimiSilGeriAlinabilir } from "./sozluk.js";
 import { ICONS, SVG, el, escapeHtml, localDay } from "./temel.js";
@@ -121,11 +121,42 @@ export function logReadOnce(e) {
   if (incelemeGezintisi) return;
   if (!e || !e.loaded || !e.bookSlug || loggedReads.has(e.url)) return;
   loggedReads.add(e.url);
-  fetch("/api/reading-log", {
+  const kayit = { day: localDay(), slug: e.bookSlug, url: e.url, ts: Date.now() / 1000 };
+  okumayiGonder(kayit).then(bekleyenOkumalariGonder, () => okumalariSakla([...bekleyenOkumalar(), kayit]));
+}
+
+/* Çevrimdışı okunan bölümün kaydı cihazda bekler, bağlantı gelince okunduğu zamanla gider. Aynı kaydın iki kez
+   gitmesi zararsız: sunucu gün + bölüm başına tek satır tutar. */
+const LS_BEKLEYEN_OKUMA = "novellink:bekleyenOkuma";
+function bekleyenOkumalar() {
+  try {
+    return JSON.parse(localStorage.getItem(LS_BEKLEYEN_OKUMA)) || [];
+  } catch {
+    return [];
+  }
+}
+function okumalariSakla(kayitlar) {
+  try {
+    localStorage.setItem(LS_BEKLEYEN_OKUMA, JSON.stringify(kayitlar));
+  } catch {} // depolama kapalı ya da dolu: kayıt düşer, okuma sürer
+}
+async function okumayiGonder(kayit) {
+  const res = await fetch("/api/reading-log", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ day: localDay(), slug: e.bookSlug, url: e.url }),
-  }).catch(() => {});
+    body: JSON.stringify(kayit),
+  });
+  if (res.status >= 500) throw new Error(`HTTP ${res.status}`);
+}
+async function bekleyenOkumalariGonder() {
+  for (const kayit of bekleyenOkumalar()) {
+    try {
+      await okumayiGonder(kayit);
+    } catch {
+      return;
+    }
+    okumalariSakla(bekleyenOkumalar().filter((k) => k.url !== kayit.url || k.day !== kayit.day));
+  }
 }
 
 export function persistScroll() {
@@ -461,9 +492,12 @@ export async function loadChapter(url, opts = {}) {
   const iptal = iptalDugmesi(url, ac);
   const durdurCanli = canliDurumIzle(url, (m) => { setStatus(m); el("status").append(" ", iptal); },
     refresh ? "Yeniden çevriliyor…" : "Yükleniyor…");
+  const bekleme = beklemeBaslat();
 
   try {
     const data = await fetchChapterData(url, refresh, true, false, ac.signal).finally(durdurCanli);
+    // Okurun kendi istediği yeniden çeviri beklemeden sayılmaz; terk edilen bölümün ne zaman bırakıldığı bilinmez.
+    bekleme(nesil === akisNesli && !refresh && data.book_slug, url);
     if (nesil !== akisNesli) return; // bu arada başka bölüm açıldı
     setStatus(null);
     gecisiBildir(url, data);
@@ -490,6 +524,7 @@ export async function loadChapter(url, opts = {}) {
     // SW önbelleğine girer ve telefon çevrimdışıyken de indirilmiş bölümlere devam eder.
     ensureChapterList(entry.bookSlug);
   } catch (err) {
+    bekleme(nesil === akisNesli && !refresh && durum.currentBookSlug, url);
     if (nesil !== akisNesli) return; // eski isteğin hatası yeni bölümü bozmasın
     isNavigating = false;
     isRestoring = false;
@@ -733,19 +768,21 @@ export function renderTranslatingPlaceholder(entry, done, total) {
 
 // Çevriliyor sayfayı poll et: hazır olunca görsele çevir, değilse ilerlemeyi güncelle.
 export async function pollTranslating(entry) {
+  entry.bekleme ||= beklemeBaslat(entry.el);
   await new Promise((r) => setTimeout(r, 3500));
-  if (views.reader.hidden || !stream.includes(entry)) return; // reader kapandı/akış sıfırlandı
+  if (views.reader.hidden || !stream.includes(entry)) return entry.bekleme(); // reader kapandı/akış sıfırlandı
   let data;
   try {
     data = await fetchChapterData(entry.url, false, false);
   } catch {
     return pollTranslating(entry); // ağ hatası → tekrar dene
   }
-  if (!stream.includes(entry)) return;
+  if (!stream.includes(entry)) return entry.bekleme();
   if (data.content_type === "translating") {
     renderTranslatingPlaceholder(entry, data.done, data.total);
     return pollTranslating(entry);
   }
+  entry.bekleme(entry.bookSlug, entry.url);
   if (data.content_type === "html") {
     entry.html = data.translation || "";
     entry.translating = false;
@@ -1412,12 +1449,14 @@ export async function maybeAppendNext() {
   streamBusy = true;
   const nesil = akisNesli;
   let ok = false;
+  let bekleme = null;
+  let targetUrl = null;
   const s = el("streamEnd");
   try {
     // Zincir + bölüm listesi (liste ilk kullanımda çekilir; çevrimdışıysa SW verir).
     await ensureChapterList(last.bookSlug);
     if (nesil !== akisNesli) return; // akış sıfırlandı: eski kitabın devamı yazılmaz
-    let targetUrl = pickNextTarget(last);
+    targetUrl = pickNextTarget(last);
     // Sıradaki bölüm yok ama manga'nın site'de devamı olabilir → otomatik devam.
     const mangaContinue =
       !targetUrl && last.isManga && last.bookSlug && !mangaNextExhausted;
@@ -1433,6 +1472,7 @@ export async function maybeAppendNext() {
     };
     yukYaz("Sonraki bölüm yükleniyor…");
     s.appendChild(load);
+    bekleme = beklemeBaslat(load); // önden istenir: okur bölümün sonuna varana dek bekleme sayılmaz
     if (mangaContinue) {
       // Site'den SONRAKİ bölümü çek + zincire ekle (novel sonsuz okumanın manga karşılığı).
       const cont = await fetch("/api/manga/continue", {
@@ -1481,6 +1521,7 @@ export async function maybeAppendNext() {
     band.append(msg, retry);
     s.appendChild(band);
   } finally {
+    bekleme?.(nesil === akisNesli && last.bookSlug, targetUrl);
     // Akış sıfırlandıysa yeni akışın kendi uçuşu olabilir: onun meşgul bayrağına dokunma.
     if (nesil !== akisNesli) return;
     streamBusy = false;
@@ -2105,6 +2146,8 @@ export function cycleFind(dir) {
    çağırınca kurulur — döngüsel içe aktarmalarda yarım değerlendirilmiş bir
    modülün fonksiyonuna erken dokunulmasın. */
 export function kur() {
+  window.addEventListener("online", bekleyenOkumalariGonder);
+  bekleyenOkumalariGonder();
   el("altHap").addEventListener("click", () => altOlay("hap"));
   el("altKapat").addEventListener("click", () => altOlay("kapat"));
   const altGit = (hedef) => {

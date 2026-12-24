@@ -117,6 +117,9 @@ def _connect() -> sqlite3.Connection:
     # yalnız BU bölümü etkileyen değişikliği söyler (WTR-LAB her bölümde aynısını
     # tutuyor). NULL = damgasız (eski bölüm), bilinmiyor.
     db.ensure_column(conn, "chapters", "sozluk_damgasi", "sozluk_damgasi TEXT")
+    # Bölümün kitaba İLK girdiği an ("yeni" işareti); `created_at` her yazımda tazelenir.
+    # NULL = sütundan önceki bölüm.
+    db.ensure_column(conn, "chapters", "eklendi", "eklendi REAL")
     # ÇEVİRİ ARŞİVİ: yeniden çeviri (sözlük düzeltmesi sonrası) eski çeviriyi
     # sessizce eziyordu; yeni çeviri daha kötü çıkarsa (hizalama kaybı, kalıntı)
     # geri dönüş yoktu. Metin değişen HER yazımda eski hâl buraya düşer, url
@@ -497,7 +500,7 @@ def list_chapters(book_slug: str) -> list[dict]:
     try:
         rows = conn.execute(
             "SELECT url, title, chapter_no, "
-            "       (translation IS NOT NULL AND trim(translation) <> ''), created_at "
+            "       (translation IS NOT NULL AND trim(translation) <> ''), created_at, eklendi "
             "  FROM chapters WHERE book_slug = ? "
             " ORDER BY chapter_no IS NULL, chapter_no",
             (book_slug,),
@@ -509,9 +512,17 @@ def list_chapters(book_slug: str) -> list[dict]:
     # başka cihazdan yeniden çevrilen bölüm, telefona kendiliğinden inmez.
     return [
         {"url": r[0], "title": r[1], "chapter_no": r[2], "translated": bool(r[3]),
-         "ceviri_zamani": r[4]}
+         "ceviri_zamani": r[4], "eklendi": r[5]}
         for r in rows
     ]
+
+
+def bolum_sayisi() -> int:
+    conn = _connect()
+    try:
+        return conn.execute("SELECT COUNT(*) FROM chapters").fetchone()[0]
+    finally:
+        conn.close()
 
 
 def _tr_kucuk(s: str) -> str:
@@ -955,8 +966,8 @@ def save_chapter(url: str, data: dict) -> None:
                  prev_url, source_text, content_type, engine, added_terms, model,
                  glossary_leaks, ingilizce_kalinti, uzunluk_orani, sozluk_surumu, anlam_denetimi,
                  onerilen_terimler, ceviri_kalitesi, karsilik_sapmasi, sayi_uyumsuzlugu,
-                 sozluk_damgasi, alfabe_kalintisi, sure_dokumu)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 sozluk_damgasi, alfabe_kalintisi, sure_dokumu, eklendi)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url) DO UPDATE SET
                 book_slug = excluded.book_slug, book_title = excluded.book_title,
                 title = excluded.title, chapter_no = excluded.chapter_no,
@@ -1045,6 +1056,7 @@ def save_chapter(url: str, data: dict) -> None:
                 if data.get("alfabe_kalintisi") is not None else None,
                 json.dumps(data["sure_dokumu"], ensure_ascii=False)
                 if data.get("sure_dokumu") is not None else None,
+                time.time(),
             ),
         )
         conn.commit()
