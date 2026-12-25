@@ -17,7 +17,7 @@ satma/yayınlama yok (yasal gri alan). Tasarım gerekçesi: `TASARIM.md`.
 
 ## Çalışma düzeni (2026-12-21)
 
-- Yeni iş yalnızca `Calismalarim\novel-cevirmen\.worktrees\roman-baglam` kopyasında (dal `roman-baglam`) yapılır.
+- Yeni iş yalnızca `repos\novel-cevirmen\.worktrees\roman-baglam` kopyasında (dal `roman-baglam`) yapılır.
   Kök klasör eski bir daldadır ve kaydedilmemiş değişiklik içerir; silinmez, geri alınmaz. Eski kopya
   `Desktop\PROJELER\gstack\novel-cevirmen` altında duruyor, orada çalışılmaz.
 - Kullanıcı onayı olmadan push, dağıtım ya da sunucuda değişiklik yapılmaz. `.env` okunmaz.
@@ -2240,7 +2240,7 @@ Dört kural:
 ### Günlük yedek (2026-12-23)
 
 Kullanıcı kararı: yedek ev bilgisayarında durur, yenisi alınınca eskisi silinir (tek kopya).
-`Calismalarim\novel-cevirmen\yedek\chapters-<tarih>.db`; son denemenin sonucu aynı klasörde `durum.txt`.
+`repos\novel-cevirmen\yedek\chapters-<tarih>.db`; son denemenin sonucu aynı klasörde `durum.txt`.
 Yalnız veritabanı alınır; `.env` anahtarları ve `cache/media` yedekte YOK.
 
 - Windows Görev Zamanlayıcı'daki "Novel Cevirmen yedek" görevi `scripts/yedek_al.py`yi saatte bir çalıştırır; son

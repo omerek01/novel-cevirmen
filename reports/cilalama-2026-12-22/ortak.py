@@ -1,7 +1,7 @@
 import json,re,subprocess,sys,time,pathlib,random
 from concurrent.futures import ThreadPoolExecutor
 S=pathlib.Path(__file__).parent
-sys.path.insert(0,r"C:\Users\OMEREK\Desktop\Calismalarim\novel-cevirmen\.worktrees\roman-baglam\app")
+sys.path.insert(0,r"C:\Users\OMEREK\Desktop\repos\novel-cevirmen\.worktrees\roman-baglam\app")
 def claude(ad,model,sistem,user):
     c=S/f"y_{ad}.json"
     if c.exists(): return json.loads(c.read_text(encoding="utf8"))
